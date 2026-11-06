@@ -3,16 +3,16 @@ export const ASSET_FILES: ReadonlyArray<{ path: string; type: string; sha256: st
   {
     path: "index.html",
     type: "text/html; charset=utf-8",
-    sha256: "c67577892f6c4f279cb5ae20c8fd8b93c6789e9721979e12dea9b2360687f43e",
+    sha256: "e699fed3c8260eca630d046ea823b36cbeb97ee1f7f164bf9acdcefb9a79556e",
   },
   {
-    path: "assets/index-B3vA-0HQ.css",
-    type: "text/css; charset=utf-8",
-    sha256: "a3eda5090b51dcba1d5504561e3dd702a860eab7fd75a9660972f0f67c05660d",
-  },
-  {
-    path: "assets/index-DA_dKs_4.js",
+    path: "assets/index-BT3IJmpt.js",
     type: "text/javascript; charset=utf-8",
-    sha256: "d23426b52e98829b5f8955c276ae842577646dbadbd04b82f73fc06d38bbe26e",
+    sha256: "328b99dc10812f7bea2fc2b1097f3eb3edfe631f32d98e235744e350b8f59718",
+  },
+  {
+    path: "assets/index-Deee37xz.css",
+    type: "text/css; charset=utf-8",
+    sha256: "cf8b52af910484251b5bcf3a50a5e18fc7208684899c37db8da99a1c4d47e61e",
   },
 ];
