@@ -3,35 +3,27 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=24.19.0 <25",
-    "npm": ">=11.5.1"
+    "node": ">=24.19.0"
   },
-  "packageManager": "npm@11.16.0",
+  "packageManager": "npm@12.2.3",
   "workspaces": [
     "apps/*",
     "packages/*"
   ],
   "scripts": {
     "build": "npm run build --workspaces --if-present",
-    "changeset": "changeset",
-    "changeset:check": "node scripts/check-changeset.mjs",
     "clean": "npm run clean --workspaces --if-present",
     "format": "biome format --write .",
     "format:check": "biome format .",
     "lint": "biome lint .",
     "lint:fix": "biome lint --write .",
     "prepare": "husky",
-    "publish:release": "changeset publish",
-    "test": "npm run test --workspaces --if-present",
-    "test:policy": "node --test scripts/changeset-policy.test.mjs scripts/check-changeset.test.mjs scripts/prerelease.test.mjs",
-    "test:smoke": "npm run test:smoke --workspace @abijith-suresh/outpost",
+    "test": "node scripts/check-lock.mjs npm run test --workspaces --if-present",
+    "test:smoke": "npm run test:smoke --workspace @abijith-suresh/outpost --",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "verify": "npm run format:check && npm run lint && npm run test:policy && npm run verify --workspaces --if-present",
-    "version:packages": "changeset version && npm install --package-lock-only --ignore-scripts",
-    "prepare:prerelease": "node scripts/prerelease.mjs",
-    "install:prerelease": "node scripts/install-prerelease.mjs",
-    "check:prerelease": "node scripts/check-prerelease.mjs",
-    "test:prerelease": "node --test scripts/prerelease.test.mjs"
+    "verify": "node scripts/check-lock.mjs npm run verify:steps",
+    "test:scripts": "node scripts/check-lock.mjs node --test scripts/check-lock.test.mjs",
+    "verify:steps": "npm run format:check && npm run lint && npm run test:scripts && npm run verify --workspace @abijith-suresh/outpost --workspace @outpost/manager && node scripts/verify-website.mjs"
   },
   "lint-staged": {
     "*.{js,mjs,cjs,jsx,ts,tsx,astro,css,json}": [
@@ -40,8 +32,6 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.2",
-    "@changesets/cli": "3.0.3",
-    "@changesets/parse": "1.0.0",
     "@commitlint/cli": "21.2.4",
     "@commitlint/config-conventional": "21.2.4",
     "@playwright/test": "1.64.1",

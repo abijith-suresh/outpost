@@ -148,7 +148,9 @@ export async function verifyManagerWorkflow({
   const writes = [...new Set([smokeRoot, canonical[1]])];
   // Linux's callback realpath checks ancestor /tmp. Add its test-only allowance
   // before the nested fixture: Node24's permission trie otherwise drops the parent.
-  const permissions = `--permission --allow-child-process${process.platform === "linux" ? " --allow-fs-read=/tmp" : ""} ${reads.map((root) => `--allow-fs-read=${quoted(root)}`).join(" ")} ${writes.map((root) => `--allow-fs-write=${quoted(root)}`).join(" ")}`;
+  // Newer Node versions also restrict loopback listeners under --permission.
+  const allowNetwork = process.allowedNodeEnvironmentFlags.has("--allow-net") ? " --allow-net" : "";
+  const permissions = `--permission --allow-child-process${allowNetwork}${process.platform === "linux" ? " --allow-fs-read=/tmp" : ""} ${reads.map((root) => `--allow-fs-read=${quoted(root)}`).join(" ")} ${writes.map((root) => `--allow-fs-write=${quoted(root)}`).join(" ")}`;
   const denied = spawnSync(
     process.execPath,
     [
