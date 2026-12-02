@@ -39,16 +39,18 @@ Run these from the repository root.
 | `npm run format`, `npm run lint:fix` | Applies Biome formatting or lint fixes. |
 | `npm run dev -w outpost-website` | Starts the Astro dev server. |
 
-Local verification, tests and smoke share a per-user lock and use at most four
-test workers. CI skips the lock and local cap. Set `OUTPOST_NO_TEST_LOCK=1` to
-opt out locally.
+Local verification, tests and smoke share a per-user lock so parallel agents
+take turns. CLI tests run one file at a time. CI skips the lock. Set
+`OUTPOST_NO_TEST_LOCK=1` to opt out locally.
 
 ## Branches and pull requests
 
 Use `feat/`, `fix/`, `chore/` or `docs/` branch prefixes and Conventional
 Commits. Use a Conventional Commit PR title of at most 72 characters without
-a trailing period. Keep PR bodies short. Use `## Summary` with a few bullets and
-`Closes #<number>` for the issue the PR completes. CI records test results.
+a trailing period. Keep PR bodies short: a `## Summary`, `## Evidence` only when
+a human must check something CI cannot, `## Merge Danger` only for a one-way
+door or wide blast radius, then `Closes #<number>`. No Testing section; CI
+records test results.
 
 Husky runs lint-staged on commit, commitlint on the commit message and verification
 before push. Never bypass hooks with `--no-verify`. Leave AI attribution out of
@@ -101,6 +103,8 @@ node apps/cli/dist/cli.js --version
 Use a disposable `OUTPOST_HOME` and temporary Git clones for manual lifecycle
 checks. For the packed CLI and bundled manager check, install Chromium once with
 `npm exec -- playwright install chromium`, then run `npm run test:smoke`.
+npm 12 ships the man page in the package but no longer links it into the
+global `man` directory; npm 11 still does.
 
 On Windows, run the installed smoke in native PowerShell. Use `npm.cmd` and
 `outpost.cmd` when execution policy blocks the PowerShell shims. Keep generated
