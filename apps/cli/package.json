@@ -56,7 +56,8 @@
     "test:smoke": "node ../../scripts/check-lock.mjs node scripts/smoke.mjs",
     "test:watch": "node ../../scripts/check-lock.mjs node scripts/vitest.mjs",
     "typecheck": "tsc -p tsconfig.typecheck.json",
-    "verify": "node ../../scripts/check-lock.mjs npm run typecheck && npm run docs:check && npm run test && npm run test:runtime-dependencies",
+    "verify": "node ../../scripts/check-lock.mjs npm run verify:steps",
+    "verify:steps": "npm run typecheck && npm run docs:check && npm run test && npm run test:runtime-dependencies",
     "docs:generate": "tsc -p tsconfig.json && node scripts/generate-docs.mjs && tsc -p tsconfig.json",
     "docs:check": "tsc -p tsconfig.json && node scripts/generate-docs.mjs --check",
     "test:runtime-dependencies": "node ../../scripts/check-lock.mjs node --test scripts/runtime-dependencies.test.mjs"
