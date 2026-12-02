@@ -552,6 +552,7 @@ describe("borrowed local NEW workspaces", () => {
               injected = true;
               git(f.source, "config", "filter.probe.clean", `echo called >> "${marker}"; cat`);
               const checkout = command.args[command.args.indexOf("-C") + 1];
+              if (typeof checkout !== "string") throw new Error("Expected a checkout path");
               writeFileSync(path.join(checkout, ".gitattributes"), "README filter=probe\n");
             }
           })

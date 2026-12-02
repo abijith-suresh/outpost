@@ -4,7 +4,7 @@ import { createTempDir, existsSync, path, setupAfterEach } from "./helpers.ts";
 
 setupAfterEach();
 
-describe.sequential("createTempDir", () => {
+describe("createTempDir", { concurrent: false }, () => {
   let previousTempDir: string | undefined;
 
   it("creates unique directories with the requested prefix", () => {

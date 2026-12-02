@@ -63,14 +63,14 @@
     "test:runtime-dependencies": "node ../../scripts/check-lock.mjs node --test scripts/runtime-dependencies.test.mjs"
   },
   "dependencies": {
-    "@effect/platform-node": "4.0.6",
-    "@effect/platform-node-shared": "4.0.6",
-    "effect": "4.0.6"
+    "@effect/platform-node": "4.2.0",
+    "@effect/platform-node-shared": "4.2.0",
+    "effect": "4.2.0"
   },
   "devDependencies": {
-    "@types/node": "24.19.2",
+    "@types/node": "24.19.4",
     "typescript": "7.0.2",
-    "vitest": "4.1.12"
+    "vitest": "5.1.2"
   },
   "man": [
     "man/outpost.1"
