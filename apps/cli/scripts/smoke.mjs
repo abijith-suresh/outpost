@@ -133,9 +133,8 @@ try {
   );
   const npmVersionResult = runNpm(["--version"]);
   assertSuccess(npmVersionResult, "read effective npm version");
-  process.stdout.write(
-    `Toolchain: Node ${process.versions.node}, npm ${npmVersionResult.stdout.trim()}\n`
-  );
+  const npmVersion = npmVersionResult.stdout.trim();
+  process.stdout.write(`Toolchain: Node ${process.versions.node}, npm ${npmVersion}\n`);
 
   let tarball = packedTarball;
   if (!tarball) {
@@ -342,9 +341,13 @@ try {
   assert.equal(refusal.stdout, "");
   validateInstalled("skill export", JSON.parse(refusal.stderr));
   assert.equal(readFileSync(portable, "utf8"), readFileSync(assets.skillPath, "utf8"));
-  if (process.platform !== "win32") {
+  assert.deepEqual(installedManifest.man, ["man/outpost.1"]);
+  const installedManPage = join(installedPackage, "man", "outpost.1");
+  assert.match(readFileSync(installedManPage, "utf8"), /^\.TH OUTPOST 1/m);
+  // npm 12 removed global man-page symlinks. npm 11 still creates one on Unix.
+  if (process.platform !== "win32" && npmVersion.startsWith("11.")) {
     const manLink = join(installPrefix, "share", "man", "man1", "outpost.1");
-    assert.equal(realpathSync(manLink), realpathSync(join(installedPackage, "man", "outpost.1")));
+    assert.equal(realpathSync(manLink), realpathSync(installedManPage));
   }
 
   console.log("Test: outpost --help");
