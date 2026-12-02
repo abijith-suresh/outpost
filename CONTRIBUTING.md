@@ -1,0 +1,131 @@
+# Contributing
+
+## Setup
+
+Use [mise](https://mise.jdx.dev/) and system Git. `mise.toml` pins Node 26 and npm
+12 for development. The published CLI supports Node 24.19.0 and newer.
+
+```sh
+mise install
+mise exec -- npm ci
+mise exec -- npm run verify
+```
+
+If mise is activated in your shell, drop the `mise exec --` prefix. Use the
+root npm lockfile for all workspaces.
+
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `apps/cli` | TypeScript and Effect CLI, tests and shipped guidance. The only published package, `@abijith-suresh/outpost`. |
+| `apps/manager` | Private Solid/Vite manager. The CLI build bundles its production assets. |
+| `apps/website` | Private Astro site deployed to GitHub Pages. |
+
+Use relative `.js` import specifiers for ESM. Model fallible command work with
+Effect and use typed errors. Keep Git and filesystem behavior covered by tests.
+
+## Commands
+
+Run these from the repository root.
+
+| Command | What it does |
+| --- | --- |
+| `npm run verify` | Checks formatting, lint, and all workspaces. Run it before pushing. |
+| `npm run build` | Builds the CLI, bundled manager and website. |
+| `npm run typecheck` | Typechecks the workspaces. |
+| `npm test` | Runs the workspace tests. CLI tests use Vitest and temporary Git fixtures. |
+| `npm run test:smoke` | Builds, packs and installs the CLI in a temporary prefix, then checks the installed package. |
+| `npm run format`, `npm run lint:fix` | Applies Biome formatting or lint fixes. |
+| `npm run dev -w outpost-website` | Starts the Astro dev server. |
+
+Local verification, tests and smoke share a per-user lock and use at most four
+test workers. CI skips the lock and local cap. Set `OUTPOST_NO_TEST_LOCK=1` to
+opt out locally.
+
+## Branches and pull requests
+
+Use `feat/`, `fix/`, `chore/` or `docs/` branch prefixes and Conventional
+Commits. Use a Conventional Commit PR title of at most 72 characters without
+a trailing period. Keep PR bodies short. Use `## Summary` with a few bullets and
+`Closes #<number>` for the issue the PR completes. CI records test results.
+
+Husky runs lint-staged on commit, commitlint on the commit message and verification
+before push. Never bypass hooks with `--no-verify`. Leave AI attribution out of
+commits, PRs and issues.
+
+## CI
+
+The `changes` job classifies changed paths. CLI checks run for CLI-relevant
+changes, including the bundled manager and shared build tooling. Website checks
+run for website-relevant changes. The `cli-minimum-runtime` job installs the
+packed CLI with npm 11 on Node 24.19.0 and runs the installed checks.
+
+Branch protection requires `gate` and `pr-title`. The `gate` job rolls up the
+CI results and accepts jobs skipped because their paths did not change.
+Pin reusable workflows and external actions to full commit SHAs with the
+release tag as a comment.
+
+## Releases
+
+`0.0.26` stays on npm's `latest` tag until the owner cuts `0.1.0`.
+`publish-dev.yml` runs on pushes to `main` that touch the CLI and can also run
+on demand from Actions on `main`. It builds, tests and checks the packed
+tarball. It stamps `0.0.27-dev.<YYYYMMDD>.<run>` in the runner and publishes to
+`dev` through npm trusted publishing when `NPM_PUBLISH_DEV` is `true`.
+PRs need no release-note files.
+
+### One-time npm setup for the owner
+
+1. Open the existing `@abijith-suresh/outpost` package settings on npmjs.com.
+2. Add a GitHub Actions trusted publisher for owner `abijith-suresh`,
+   repository `outpost`, and workflow `publish-dev.yml`. Leave the environment
+   blank and allow `npm publish`.
+3. Set the GitHub Actions repository variable `NPM_PUBLISH_DEV` to `true`.
+4. Run the workflow from Actions on `main`. Check the published version and its
+   provenance on npm and confirm the tags with
+   `npm view @abijith-suresh/outpost dist-tags`.
+
+Until the variable is set, the workflow builds and checks the package and skips
+publication.
+
+## Local testing
+
+Build the CLI and invoke it directly from the root.
+
+```sh
+npm run build -w @abijith-suresh/outpost
+node apps/cli/dist/cli.js --version
+```
+
+Use a disposable `OUTPOST_HOME` and temporary Git clones for manual lifecycle
+checks. For the packed CLI and bundled manager check, install Chromium once with
+`npm exec -- playwright install chromium`, then run `npm run test:smoke`.
+
+On Windows, run the installed smoke in native PowerShell. Use `npm.cmd` and
+`outpost.cmd` when execution policy blocks the PowerShell shims. Keep generated
+CLI assets LF as specified by `.gitattributes`. The build checks their exact
+bytes for installed integrity.
+
+### Windows Git path budgets
+
+- Managed Git directories and checkout `.git` paths have 220 UTF-8 bytes.
+  Git's explicit `GIT_DIR` guard reserves 40 bytes from its 260-byte limit.
+- Process working directories have 258 UTF-16 code units. Win32 needs room for
+  a trailing separator and NUL.
+- Linked worktree admin directories have 243 UTF-16 code units. Git can read
+  `/config.worktree` before loading `core.longpaths`, so reserve 17 units for
+  that suffix and NUL.
+
+Test both accepted and refused paths in native Windows, including spaces,
+Unicode and junctions. Outpost checks the path passed to Git and its canonical
+form before mutation.
+
+## Documentation
+
+Update [the CLI README](apps/cli/README.md) when commands or user-facing safety
+rules change. Update [the agent brief](AGENTS.md) when the project promise or a
+non-negotiable changes. Keep contributor workflow details here. When editing
+the command registry or result schemas, run
+`npm run docs:generate -w @abijith-suresh/outpost` and commit the generated
+reference, man page, schemas and digest map together.
