@@ -433,7 +433,7 @@ it("refuses mixed named fresh before transport/helper and preserves both selecti
   const spy = vi.spyOn(Child, "commandResult").mockImplementation((command, options) => {
     if (
       command._tag === "StandardCommand" &&
-      command.args.some((arg) => ["ls-remote", "fetch"].includes(arg))
+      command.args.some((arg) => arg === "fetch" || arg === "ls-remote")
     )
       transport++;
     return original(command, options);
@@ -846,7 +846,7 @@ it.each([205, 206])(
     const spy = vi.spyOn(Child, "commandResult").mockImplementation((command, options) => {
       if (
         command._tag === "StandardCommand" &&
-        command.args.some((arg) => ["fetch", "ls-remote"].includes(arg))
+        command.args.some((arg) => arg === "fetch" || arg === "ls-remote")
       )
         transports++;
       return original(command, options);
@@ -904,7 +904,7 @@ it.each(["pack-directory", "fanout", "pack", "idx", "rev", "keep", "midx", "midx
     const spy = vi.spyOn(Child, "commandResult").mockImplementation((command, options) => {
       if (
         command._tag === "StandardCommand" &&
-        command.args.some((arg) => ["ls-remote", "fetch"].includes(arg))
+        command.args.some((arg) => arg === "fetch" || arg === "ls-remote")
       )
         transports++;
       return original(command, options);
@@ -1024,7 +1024,7 @@ it("preflights every member's incoming store before the first transport", async 
   const spy = vi.spyOn(Child, "commandResult").mockImplementation((command, options) => {
     if (
       command._tag === "StandardCommand" &&
-      command.args.some((arg) => ["fetch", "ls-remote"].includes(arg))
+      command.args.some((arg) => arg === "fetch" || arg === "ls-remote")
     )
       transports++;
     return original(command, options);
