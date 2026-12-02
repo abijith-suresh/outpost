@@ -7,7 +7,8 @@ on:
     paths:
       - "apps/website/**"
       - ".github/workflows/pages.yml"
-      - ".node-version"
+      - "mise.toml"
+      - ".npmrc"
       - "package-lock.json"
       - "package.json"
   workflow_dispatch:
@@ -27,14 +28,22 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Setup Node.js from repository version file
+      - name: Read versions from mise.toml
+        run: |
+          set -euo pipefail
+          for tool in node npm; do
+            version="$(sed -nE "s/^${tool}[[:space:]]*=[[:space:]]*\"([0-9.]+)\".*/\1/p" mise.toml)"
+            test -n "$version"
+            echo "${tool}_version=$version" >> "$GITHUB_ENV"
+          done
+      - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: .node-version
+          node-version: ${{ env.node_version }}
           cache: npm
 
       - name: Setup npm
-        run: npm install --global npm@11.16.0
+        run: npm install --global "npm@${npm_version}"
 
       - name: Install dependencies
         run: npm ci
