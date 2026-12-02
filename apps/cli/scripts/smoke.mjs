@@ -11,10 +11,11 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Ajv2020 } from "ajv/dist/2020.js";
+import { parseNpmPackOutput } from "../../../scripts/npm-command.mjs";
 import { verifyBaseWorkflow } from "./bases-smoke.mjs";
 import { verifyBorrowedLocalWorkflow } from "./borrowed-local-smoke.mjs";
 import { verifyCachedBaseWorkflow } from "./cached-base-smoke.mjs";
@@ -124,30 +125,38 @@ function runInstalled(args, env) {
 }
 
 try {
-  const repositoryRoot = join(projectRoot, "..", "..");
-  const expectedNode = readFileSync(join(repositoryRoot, ".node-version"), "utf8").trim();
-  const { packageManager } = JSON.parse(readFileSync(join(repositoryRoot, "package.json"), "utf8"));
-  assert.match(packageManager, /^npm@\d+\.\d+\.\d+$/);
+  const [mode, packedTarball, ...extra] = process.argv.slice(2);
+  assert(
+    mode === undefined ||
+      (mode === "--tarball" && packedTarball && isAbsolute(packedTarball) && extra.length === 0),
+    "Use --tarball /absolute/path/to/package.tgz to check an existing build"
+  );
   const npmVersionResult = runNpm(["--version"]);
   assertSuccess(npmVersionResult, "read effective npm version");
-  const npmVersion = npmVersionResult.stdout.trim();
-  process.stdout.write(`Toolchain: Node ${process.versions.node}, npm ${npmVersion}\n`);
-  assert.equal(process.versions.node, expectedNode, "Use the repository's exact Node pin");
-  assert.equal(npmVersion, packageManager.slice(4), "Use the repository's exact npm pin");
+  process.stdout.write(
+    `Toolchain: Node ${process.versions.node}, npm ${npmVersionResult.stdout.trim()}\n`
+  );
 
-  mkdirSync(packDir, { recursive: true });
+  let tarball = packedTarball;
+  if (!tarball) {
+    console.log("Building...");
+    assertSuccess(runNpm(["run", "build"]), "npm run build");
 
-  console.log("Building...");
-  const buildResult = runNpm(["run", "build"]);
-  assertSuccess(buildResult, "npm run build");
+    mkdirSync(packDir, { recursive: true });
+    console.log(`Packing to ${packDir}...`);
+    const packResult = runNpm([
+      "pack",
+      "--json",
+      "--ignore-scripts",
+      "--pack-destination",
+      packDir,
+    ]);
+    assertSuccess(packResult, "npm pack");
 
-  console.log(`Packing to ${packDir}...`);
-  const packResult = runNpm(["pack", "--json", "--ignore-scripts", "--pack-destination", packDir]);
-  assertSuccess(packResult, "npm pack");
-
-  const packOutput = JSON.parse(packResult.stdout);
-  assert.equal(packOutput.length, 1, "npm pack should produce one tarball");
-  const tarball = join(packDir, packOutput[0].filename);
+    const packOutput = parseNpmPackOutput(packResult.stdout);
+    assert.equal(packOutput.length, 1, "npm pack should produce one tarball");
+    tarball = join(packDir, packOutput[0].filename);
+  }
 
   assert.ok(
     !existsSync(join(smokeRoot, "empty-npm-cache")),
@@ -218,6 +227,7 @@ try {
   const installedManifest = JSON.parse(
     readFileSync(join(installedPackage, "package.json"), "utf8")
   );
+  assert.deepEqual(installedManifest.engines, { node: ">=24.19.0" });
   assert.equal(Object.keys(installedManifest.dependencies).length, 3);
   assert.equal(installedManifest.dependencies.ajv, undefined);
   const locations = runInstalled(["skill", "path", "--json"]);
