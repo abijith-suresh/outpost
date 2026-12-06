@@ -62,6 +62,16 @@
       "path": "skill-export.output.json"
     },
     {
+      "command": "new",
+      "kind": "input",
+      "path": "new.input.json"
+    },
+    {
+      "command": "new",
+      "kind": "output",
+      "path": "new.output.json"
+    },
+    {
       "command": "create",
       "kind": "input",
       "path": "create.input.json"

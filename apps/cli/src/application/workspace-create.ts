@@ -120,6 +120,23 @@ export type CreateArgsInput = {
   dryRun: boolean;
 };
 
+export type ResolvedCreateRequest = {
+  ticket: string;
+  type: string;
+  repoIds: ReadonlyArray<string>;
+  tags?: ReadonlyArray<string>;
+  tagOnly?: boolean;
+  base?: string;
+  remote?: string;
+  reuseBranch?: string;
+  baseSource: BaseSource;
+  baseSourceExplicit?: boolean;
+  dryRun: boolean;
+  operation?: "create" | "new";
+};
+
+export type WorkspaceCreateResult = CommandOutput<"create">["data"];
+
 type CreationRepo =
   | RepoRecord
   | (BorrowedRecord & {
@@ -281,7 +298,7 @@ function requireCreateArgs(parsedArgs: CreateArgsInput): Effect.Effect<CreateArg
   });
 }
 
-function validateBranchName(
+export function validateBranchName(
   branchName: string
 ): Effect.Effect<void, CreateError, ChildProcessSpawner.ChildProcessSpawner> {
   return commandExitCode(gitCommand("check-ref-format", "--branch", branchName)).pipe(
@@ -301,7 +318,7 @@ function validateBranchName(
   );
 }
 
-function validateCreateArgs(parsedArgs: CreateArgsInput): Effect.Effect<void, CreateError> {
+export function validateCreateArgs(parsedArgs: CreateArgsInput): Effect.Effect<void, CreateError> {
   return Effect.gen(function* () {
     if (parsedArgs.ticket !== undefined) {
       yield* validateSemanticIdentifier("--ticket", parsedArgs.ticket).pipe(
@@ -1286,17 +1303,44 @@ function prepareCreate(
   );
 }
 
-export function createWorkspace(
-  input: CreateArgsInput,
-  options: { interactive: boolean }
-): Effect.Effect<
-  CommandOutput<"create">,
-  CreateError,
-  FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
-> {
+export function checkEarlyManifestConflict(
+  outpostHome: string,
+  ticket: string
+): Effect.Effect<void, CreateError, FileSystem.FileSystem | Path.Path> {
   return Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    let parsedArgsInput = input;
+    // Invalid input follows the established validation below. Only a safe
+    // ticket may be used for this earlier, read-only manifest lookup.
+    const lookup = yield* validateSemanticIdentifier("--ticket", ticket).pipe(
+      Effect.andThen(validatePathSegment("--ticket", ticket)),
+      Effect.result
+    );
+    if (
+      lookup._tag === "Success" &&
+      (yield* manifestExists(outpostHome, ticket).pipe(
+        Effect.mapError(
+          (error) => new CreateError({ ...domainDetails(error), message: error.message })
+        )
+      ))
+    ) {
+      return yield* Effect.fail(
+        new CreateError({
+          ...reasonDetails("invalid-state"),
+          message: `A workspace manifest already exists for ticket ${ticket}. Use outpost workspace resume <ticket> --json to inspect its frozen membership and current work. For invalid metadata, run outpost doctor --json. No base refresh was performed.`,
+        })
+      );
+    }
+  });
+}
+
+function validateCreatePreconditions(input: {
+  repoIds: ReadonlyArray<string>;
+  reuseBranch?: string;
+  base?: string;
+  baseSource: BaseSource;
+  baseSourceExplicit?: boolean;
+  remote?: string;
+}): Effect.Effect<void, CreateError> {
+  return Effect.gen(function* () {
     if (new Set(input.repoIds).size !== input.repoIds.length)
       return yield* usageError("Duplicate repository selection.");
     if (
@@ -1307,80 +1351,34 @@ export function createWorkspace(
     if (!["local", "cached-remote", "fresh-remote"].includes(input.baseSource))
       return yield* usageError("--base-source must be local, cached-remote or fresh-remote.");
     if (
-      parsedArgsInput.baseSource === "fresh-remote" &&
-      parsedArgsInput.remote !== undefined &&
+      input.baseSource === "fresh-remote" &&
+      input.remote !== undefined &&
       Object.entries(process.env).some(
         ([key, value]) => value && (/^GIT_TRACE/.test(key) || key === "GIT_CURL_VERBOSE")
       )
     )
       return yield* freshError("Inherited Git transport tracing is unsupported");
+  }).pipe(
+    Effect.mapError((error) => new CreateError({ message: error.message, ...domainDetails(error) }))
+  );
+}
 
+export function createResolvedWorkspace(
+  request: ResolvedCreateRequest
+): Effect.Effect<
+  WorkspaceCreateResult,
+  CreateError,
+  FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
+> {
+  return Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    yield* validateCreatePreconditions(request);
     const outpostHome = yield* resolveOutpostHome();
     // Existing membership is frozen: current tags, registrations and base refs
     // must not hide the explicit resume path or authorize a fresh fetch.
-    if (parsedArgsInput.ticket) {
-      // Invalid input follows the established validation below. Only a safe
-      // ticket may be used for this earlier, read-only manifest lookup.
-      const lookup = yield* validateSemanticIdentifier("--ticket", parsedArgsInput.ticket).pipe(
-        Effect.andThen(validatePathSegment("--ticket", parsedArgsInput.ticket)),
-        Effect.result
-      );
-      if (
-        lookup._tag === "Success" &&
-        (yield* manifestExists(outpostHome, parsedArgsInput.ticket).pipe(
-          Effect.mapError(
-            (error) => new CreateError({ ...domainDetails(error), message: error.message })
-          )
-        ))
-      )
-        return yield* Effect.fail(
-          new CreateError({
-            ...reasonDetails("invalid-state"),
-            message: `A workspace manifest already exists for ticket ${parsedArgsInput.ticket}. Use outpost workspace resume <ticket> --json to inspect its frozen membership and current work. For invalid metadata, run outpost doctor --json. No base refresh was performed.`,
-          })
-        );
-    }
-    const tagOnly = !!parsedArgsInput.tags?.length && !parsedArgsInput.repoIds.length;
-    // Resolve tag-only input for prompt handling; selection is repeated under the mutation lock.
-    if (parsedArgsInput.tags?.length && !parsedArgsInput.repoIds.length) {
-      for (const tag of parsedArgsInput.tags)
-        yield* validateTag(tag).pipe(Effect.mapError((error) => usageError(error.message)));
-      const registry = yield* loadRepoRegistry(outpostHome).pipe(
-        Effect.mapError((error) => usageError(error.message))
-      );
-      const repoIds = [...registry.repos, ...(registry.borrowedRepositories ?? [])]
-        .filter((repo) => matchesTags(repo, parsedArgsInput.tags ?? []))
-        .map((repo) => repo.id);
-      if (!repoIds.length)
-        return yield* Effect.fail(usageError("No repositories match all selected tags."));
-      parsedArgsInput = { ...parsedArgsInput, repoIds };
-    }
-
-    let parsedArgs: CreateArgs;
-
-    if (!hasMissingCreateArgs(parsedArgsInput)) {
-      yield* validateCreateArgs(parsedArgsInput);
-      parsedArgs = yield* requireCreateArgs(parsedArgsInput);
-    } else {
-      if (!options.interactive) {
-        yield* requireCreateArgs(parsedArgsInput);
-      }
-
-      yield* validateCreateArgs(parsedArgsInput);
-      const earlyRegistry = yield* loadRepoRegistry(outpostHome).pipe(
-        Effect.mapError(
-          (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-        )
-      );
-      parsedArgs = yield* resolveCreateArgs(parsedArgsInput, {
-        interactive: options.interactive,
-        availableRepos: earlyRegistry.repos.map((repo) => ({
-          id: repo.id,
-          name: repo.name,
-        })),
-      });
-      yield* validateCreateArgs(parsedArgs);
-    }
+    yield* checkEarlyManifestConflict(outpostHome, request.ticket);
+    yield* validateCreateArgs(request);
+    const parsedArgs = yield* requireCreateArgs(request);
 
     yield* validateWindowsInvocationCwd().pipe(
       Effect.mapError(
@@ -1414,7 +1412,7 @@ export function createWorkspace(
 
     const mutation = parsedArgs.dryRun
       ? undefined
-      : yield* acquireHomeMutationLock(outpostHome, "create").pipe(
+      : yield* acquireHomeMutationLock(outpostHome, request.operation ?? "create").pipe(
           Effect.mapError(
             (error) => new CreateError({ message: error.message, ...domainDetails(error) })
           )
@@ -1446,7 +1444,7 @@ export function createWorkspace(
           managedRepoPath: record.common.path,
         })),
       ],
-      tagOnly
+      request.tagOnly
         ? [...registry.repos, ...(registry.borrowedRepositories ?? [])]
             .filter((repo) => matchesTags(repo, parsedArgs.tags ?? []))
             .map((repo) => repo.id)
@@ -1497,26 +1495,23 @@ export function createWorkspace(
       );
 
       return {
-        command: "create",
-        data: {
-          ticket: parsedArgs.ticket,
-          ticketDirectory,
-          type: parsedArgs.type,
-          branch: branchName,
-          dryRun: true,
-          worktrees: plans.map((plan) => ({
-            repoId: plan.repoId,
-            repoName: plan.repoName,
-            path: plan.worktreePath,
-            branch: plan.branch,
-            base: plan.base,
-            ...(plan.borrowed
-              ? { storageKind: "borrowed" as const, commonDirectory: plan.managedRepoPath }
-              : {}),
-            ...baseOutput(plan),
-          })),
-        },
-      } satisfies CommandOutput<"create">;
+        ticket: parsedArgs.ticket,
+        ticketDirectory,
+        type: parsedArgs.type,
+        branch: branchName,
+        dryRun: true,
+        worktrees: plans.map((plan) => ({
+          repoId: plan.repoId,
+          repoName: plan.repoName,
+          path: plan.worktreePath,
+          branch: plan.branch,
+          base: plan.base,
+          ...(plan.borrowed
+            ? { storageKind: "borrowed" as const, commonDirectory: plan.managedRepoPath }
+            : {}),
+          ...baseOutput(plan),
+        })),
+      } satisfies WorkspaceCreateResult;
     }
 
     yield* Effect.acquireRelease(
@@ -1967,30 +1962,27 @@ export function createWorkspace(
           );
         }
         return {
-          command: "create",
-          data: {
-            ticket: parsedArgs.ticket,
-            ticketDirectory,
-            type: parsedArgs.type,
-            branch: branchName,
-            dryRun: false,
-            ...(plans.some((plan) => plan.fetchReceipt) && mutation
-              ? { receiptInventory: { operationId: mutation.id, path: mutation.journalPath } }
+          ticket: parsedArgs.ticket,
+          ticketDirectory,
+          type: parsedArgs.type,
+          branch: branchName,
+          dryRun: false,
+          ...(plans.some((plan) => plan.fetchReceipt) && mutation
+            ? { receiptInventory: { operationId: mutation.id, path: mutation.journalPath } }
+            : {}),
+          workspacePath,
+          worktrees: plans.map((plan) => ({
+            repoId: plan.repoId,
+            repoName: plan.repoName,
+            path: plan.worktreePath,
+            branch: plan.branch,
+            base: plan.base,
+            ...(plan.borrowed
+              ? { storageKind: "borrowed" as const, commonDirectory: plan.managedRepoPath }
               : {}),
-            workspacePath,
-            worktrees: plans.map((plan) => ({
-              repoId: plan.repoId,
-              repoName: plan.repoName,
-              path: plan.worktreePath,
-              branch: plan.branch,
-              base: plan.base,
-              ...(plan.borrowed
-                ? { storageKind: "borrowed" as const, commonDirectory: plan.managedRepoPath }
-                : {}),
-              ...baseOutput(plan),
-            })),
-          },
-        } satisfies CommandOutput<"create">;
+            ...baseOutput(plan),
+          })),
+        } satisfies WorkspaceCreateResult;
       }).pipe(
         Effect.mapError(
           (error) => new CreateError({ ...domainDetails(error), message: error.message })
@@ -2026,6 +2018,80 @@ export function createWorkspace(
     return result;
   }).pipe(
     Effect.scoped,
+    Effect.mapError((error) => new CreateError({ ...domainDetails(error), message: error.message }))
+  );
+}
+
+export function createWorkspace(
+  input: CreateArgsInput,
+  options: { interactive: boolean }
+): Effect.Effect<
+  CommandOutput<"create">,
+  CreateError,
+  FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
+> {
+  return Effect.gen(function* () {
+    let parsedArgsInput = input;
+    yield* validateCreatePreconditions(input);
+
+    const outpostHome = yield* resolveOutpostHome();
+    if (parsedArgsInput.ticket) {
+      yield* checkEarlyManifestConflict(outpostHome, parsedArgsInput.ticket);
+    }
+    const tagOnly = !!parsedArgsInput.tags?.length && !parsedArgsInput.repoIds.length;
+    // Resolve tag-only input for prompt handling; selection is repeated under the mutation lock.
+    if (parsedArgsInput.tags?.length && !parsedArgsInput.repoIds.length) {
+      for (const tag of parsedArgsInput.tags)
+        yield* validateTag(tag).pipe(Effect.mapError((error) => usageError(error.message)));
+      const registry = yield* loadRepoRegistry(outpostHome).pipe(
+        Effect.mapError((error) => usageError(error.message))
+      );
+      const repoIds = [...registry.repos, ...(registry.borrowedRepositories ?? [])]
+        .filter((repo) => matchesTags(repo, parsedArgsInput.tags ?? []))
+        .map((repo) => repo.id);
+      if (!repoIds.length)
+        return yield* Effect.fail(usageError("No repositories match all selected tags."));
+      parsedArgsInput = { ...parsedArgsInput, repoIds };
+    }
+
+    let parsedArgs: CreateArgs;
+
+    if (!hasMissingCreateArgs(parsedArgsInput)) {
+      yield* validateCreateArgs(parsedArgsInput);
+      parsedArgs = yield* requireCreateArgs(parsedArgsInput);
+    } else {
+      if (!options.interactive) {
+        yield* requireCreateArgs(parsedArgsInput);
+      }
+
+      yield* validateCreateArgs(parsedArgsInput);
+      const earlyRegistry = yield* loadRepoRegistry(outpostHome).pipe(
+        Effect.mapError(
+          (error) => new CreateError({ message: error.message, ...domainDetails(error) })
+        )
+      );
+      parsedArgs = yield* resolveCreateArgs(parsedArgsInput, {
+        interactive: options.interactive,
+        availableRepos: earlyRegistry.repos.map((repo) => ({
+          id: repo.id,
+          name: repo.name,
+        })),
+      });
+      yield* validateCreateArgs(parsedArgs);
+    }
+
+    const data = yield* createResolvedWorkspace({
+      ...parsedArgs,
+      tagOnly,
+      baseSourceExplicit: input.baseSourceExplicit,
+      operation: "create",
+    });
+
+    return {
+      command: "create",
+      data,
+    } satisfies CommandOutput<"create">;
+  }).pipe(
     Effect.mapError((error) => new CreateError({ ...domainDetails(error), message: error.message }))
   );
 }

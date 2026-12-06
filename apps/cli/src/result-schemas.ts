@@ -138,6 +138,37 @@ const borrowedTransfer = Schema.Struct({
   dryRun: Schema.Boolean,
   recoveryCommand: Schema.String,
 });
+const createResultSchema = Schema.Struct({
+  receiptInventory: Schema.optional(
+    Schema.Struct({ operationId: Schema.String, path: Schema.String })
+  ),
+  ticket: Schema.String,
+  ticketDirectory: Schema.String,
+  type: Schema.String,
+  branch: Schema.String,
+  dryRun: Schema.Boolean,
+  workspacePath: optionalString,
+  worktrees: Schema.Array(
+    Schema.Struct({
+      storageKind: Schema.optional(Schema.Literals(["managed", "borrowed"])),
+      commonDirectory: optionalString,
+      repoId: Schema.String,
+      repoName: Schema.String,
+      path: Schema.String,
+      branch: Schema.String,
+      branchDisposition: Schema.Literals(["created", "existing"]),
+      base: Schema.String,
+      baseSource: BaseSourceSchema,
+      requestedBase: Schema.NullOr(Schema.String),
+      baseRef: Schema.String,
+      fetchReceipt: Schema.optional(FetchReceiptSchema),
+      baseRemote: optionalString,
+      remoteRef: optionalString,
+      baseCommit: Schema.NullOr(CommitSchema),
+      baseResolution: Schema.Literals(["resolved", "fetch-required"]),
+    })
+  ),
+});
 export const ResultSchemas = {
   "repo register": Schema.Struct({
     action: Schema.Literals(["registered", "already-registered"]),
@@ -189,37 +220,8 @@ export const ResultSchemas = {
     configFilePath: Schema.String,
     initialized: Schema.Boolean,
   }),
-  create: Schema.Struct({
-    receiptInventory: Schema.optional(
-      Schema.Struct({ operationId: Schema.String, path: Schema.String })
-    ),
-    ticket: Schema.String,
-    ticketDirectory: Schema.String,
-    type: Schema.String,
-    branch: Schema.String,
-    dryRun: Schema.Boolean,
-    workspacePath: optionalString,
-    worktrees: Schema.Array(
-      Schema.Struct({
-        storageKind: Schema.optional(Schema.Literals(["managed", "borrowed"])),
-        commonDirectory: optionalString,
-        repoId: Schema.String,
-        repoName: Schema.String,
-        path: Schema.String,
-        branch: Schema.String,
-        branchDisposition: Schema.Literals(["created", "existing"]),
-        base: Schema.String,
-        baseSource: BaseSourceSchema,
-        requestedBase: Schema.NullOr(Schema.String),
-        baseRef: Schema.String,
-        fetchReceipt: Schema.optional(FetchReceiptSchema),
-        baseRemote: optionalString,
-        remoteRef: optionalString,
-        baseCommit: Schema.NullOr(CommitSchema),
-        baseResolution: Schema.Literals(["resolved", "fetch-required"]),
-      })
-    ),
-  }),
+  create: createResultSchema,
+  new: createResultSchema,
   doctor: Schema.Struct({
     cwd: Schema.String,
     initialized: Schema.Boolean,

@@ -69,6 +69,7 @@
                 "INVALID_ARGUMENT",
                 "UNKNOWN_COMMAND",
                 "CREATE_FAILED",
+                "NEW_FAILED",
                 "DOCTOR_FAILED",
                 "INIT_FAILED",
                 "REPO_ADD_FAILED",

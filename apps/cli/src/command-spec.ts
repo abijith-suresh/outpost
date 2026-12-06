@@ -186,6 +186,48 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
     dryRun: false,
   },
   {
+    path: ["new"],
+    description:
+      "Create a ticket workspace using feat/<ticket> by default and interactive repository selection",
+    arguments: [
+      {
+        name: "ticket",
+        description: "Ticket identifier",
+        required: true,
+      },
+    ],
+    options: [
+      {
+        name: "--type",
+        valueName: "branch-type",
+        description: "Branch type prefix (defaults to feat)",
+        required: false,
+      },
+      {
+        name: "--repo",
+        valueName: "id",
+        description: "Repository identifier (repeatable; prompts interactively when omitted)",
+        required: false,
+        repeatable: true,
+      },
+      {
+        name: "--base",
+        valueName: "ref",
+        description: "Base ref (defaults to each repository's recorded managed HEAD branch)",
+        required: false,
+      },
+      {
+        name: "--dry-run",
+        description: "Validate without creating",
+        required: false,
+      },
+    ],
+    mutation: true,
+    interactive: true,
+    json: true,
+    dryRun: true,
+  },
+  {
     path: ["create"],
     description:
       "Create worktrees; explicit local borrowed clones trust configured Git conversions",
@@ -672,11 +714,13 @@ export function parseCommandInput(
       !(interactive && spec.path.join(" ") === "create") &&
       !(option.name in options)
   );
+  const commandName = spec.path.join(" ");
   const selectionMissing =
     !interactive &&
-    ["create", "guidance preview"].includes(spec.path.join(" ")) &&
-    !("--repo" in options) &&
-    !("--tag" in options);
+    ((["create", "guidance preview"].includes(commandName) &&
+      !("--repo" in options) &&
+      !("--tag" in options)) ||
+      (commandName === "new" && !("--repo" in options)));
   if (missing.length || selectionMissing)
     throw new Error(
       [
@@ -685,7 +729,13 @@ export function parseCommandInput(
             ? `At least one ${option.name} is required.`
             : `${option.name} is required.`
         ),
-        ...(selectionMissing ? ["At least one --repo or --tag is required."] : []),
+        ...(selectionMissing
+          ? [
+              commandName === "new"
+                ? "At least one --repo is required in non-interactive mode. Pass --repo <id> or run interactively to select repositories."
+                : "At least one --repo or --tag is required.",
+            ]
+          : []),
       ].join("\n")
     );
   return { arguments: commandArguments, options };
@@ -753,7 +803,11 @@ export function commandInputSchema(spec: CommandSpec) {
                 { properties: { "--tag": {} }, required: ["--tag"] },
               ],
             }
-          : {}),
+          : spec.path.join(" ") === "new"
+            ? {
+                required: ["--repo"],
+              }
+            : {}),
       },
     },
   };
@@ -782,28 +836,30 @@ export function commandPolicy(spec: CommandSpec) {
           ? name === "workspace resume"
             ? ["trusted-borrowed-git-programs"]
             : []
-          : name === "create"
-            ? [
-                "explicit-fresh-remote-fetch",
-                "remote-tracking-refs",
-                "local-branches",
-                "worktrees",
-                "workspace-metadata",
-                "trusted-borrowed-git-programs",
-              ]
-            : name === "workspace remove"
-              ? ["worktrees", "workspace-metadata", "trusted-borrowed-git-programs"]
-              : name === "skill export"
-                ? ["exported-guidance"]
-                : name === "init"
-                  ? ["configuration", "directories"]
-                  : name === "config set" || name === "guidance set" || name === "guidance clear"
-                    ? ["configuration"]
-                    : name === "repo tag" || name === "repo remove" || name === "repo register"
-                      ? ["configuration", "registry"]
-                      : name === "repo restore"
-                        ? ["registry"]
-                        : ["managed-repositories", "registry"],
+          : name === "new"
+            ? ["local-branches", "worktrees", "workspace-metadata"]
+            : name === "create"
+              ? [
+                  "explicit-fresh-remote-fetch",
+                  "remote-tracking-refs",
+                  "local-branches",
+                  "worktrees",
+                  "workspace-metadata",
+                  "trusted-borrowed-git-programs",
+                ]
+              : name === "workspace remove"
+                ? ["worktrees", "workspace-metadata", "trusted-borrowed-git-programs"]
+                : name === "skill export"
+                  ? ["exported-guidance"]
+                  : name === "init"
+                    ? ["configuration", "directories"]
+                    : name === "config set" || name === "guidance set" || name === "guidance clear"
+                      ? ["configuration"]
+                      : name === "repo tag" || name === "repo remove" || name === "repo register"
+                        ? ["configuration", "registry"]
+                        : name === "repo restore"
+                          ? ["registry"]
+                          : ["managed-repositories", "registry"],
     dryRun: spec.dryRun ? { mutations: false, locks: false, advisory: true } : null,
   };
 }
