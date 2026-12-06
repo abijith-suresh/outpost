@@ -1,12 +1,14 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir, userInfo } from "node:os";
+import { availableParallelism, tmpdir, userInfo } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const DEFAULT_POLL_MS = 1000;
 const MISSING_PID_GRACE_MS = 2000;
 const STALE_TAKEOVER_GRACE_MS = 5000;
+const TERMINATION_GRACE_MS = 1000;
+export const LOCAL_CONCURRENCY = Math.min(4, availableParallelism());
 
 /** Parse boolean-like environment variables such as `CI` and `OUTPOST_NO_TEST_LOCK`. */
 export function isTruthyEnv(value) {
@@ -160,7 +162,12 @@ export async function acquireLock({
   throw error;
 }
 
-function resolveSpawnSpec(command, args, env) {
+function resolveSpawnSpec(command, args, env, useShell) {
+  if (useShell) {
+    return process.platform === "win32"
+      ? { executable: command, spawnArgs: [], shell: true }
+      : { executable: "/bin/sh", spawnArgs: ["-c", command], shell: false };
+  }
   if (command === "node") {
     return { executable: process.execPath, spawnArgs: args, shell: false };
   }
@@ -182,19 +189,88 @@ function signalExitCode(signal) {
   return 1;
 }
 
-export function runChild(command, args, env = process.env, stderr = process.stderr) {
-  const { executable, spawnArgs, shell } = resolveSpawnSpec(command, args, env);
+function escapedDescendants(rootPid) {
+  // Some tools, including Playwright, start subprocesses in their own process group.
+  const { stdout } = spawnSync("ps", ["-A", "-o", "pid=,ppid=,pgid="], { encoding: "utf8" });
+  const children = new Map();
+  for (const line of stdout?.trim().split("\n") ?? []) {
+    const [pid, parent, group] = line.trim().split(/\s+/).map(Number);
+    if (!children.has(parent)) children.set(parent, []);
+    children.get(parent).push({ pid, group });
+  }
+  const descendants = [];
+  const pending = [...(children.get(rootPid) ?? [])];
+  while (pending.length > 0) {
+    const child = pending.pop();
+    if (child.group !== rootPid) descendants.push(child.pid);
+    pending.push(...(children.get(child.pid) ?? []));
+  }
+  return descendants;
+}
+
+function signalProcess(pid, signal) {
+  try {
+    process.kill(pid, signal);
+    return true;
+  } catch (error) {
+    if (error?.code !== "ESRCH") throw error;
+    return false;
+  }
+}
+
+async function terminateTree(pid, signal) {
+  if (process.platform === "win32") {
+    const result = spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], {
+      windowsHide: true,
+      stdio: "ignore",
+      timeout: 5000,
+    });
+    if (result.error) throw result.error;
+    if (result.status !== 0) throw new Error(`taskkill failed for check process ${pid}`);
+    return;
+  }
+
+  let targets = [...escapedDescendants(pid), -pid].filter((target) =>
+    signalProcess(target, signal)
+  );
+  const deadline = Date.now() + TERMINATION_GRACE_MS;
+  while (targets.length > 0 && Date.now() < deadline) {
+    await delay(25);
+    targets = targets.filter((target) => signalProcess(target, 0));
+  }
+  for (const target of targets) signalProcess(target, "SIGKILL");
+}
+
+export function runChild(
+  command,
+  args,
+  env = process.env,
+  stderr = process.stderr,
+  { ownTree = false, useShell = false } = {}
+) {
+  const { executable, spawnArgs, shell } = resolveSpawnSpec(command, args, env, useShell);
   return new Promise((resolvePromise) => {
     let interruptedSignal;
-    let settled = false;
-    const child = spawn(executable, spawnArgs, { stdio: "inherit", env, shell });
+    let termination;
+    const child = spawn(executable, spawnArgs, {
+      stdio: "inherit",
+      env,
+      shell,
+      detached: ownTree && process.platform !== "win32",
+    });
     const forward = (signal) => {
-      if (!interruptedSignal) interruptedSignal = signal;
-      if (child.exitCode === null && child.signalCode === null) {
-        try {
-          child.kill(signal);
-        } catch {}
+      if (interruptedSignal || !child.pid || child.exitCode !== null || child.signalCode !== null) {
+        return;
       }
+      interruptedSignal = signal;
+      if (!ownTree) {
+        child.kill(signal);
+        return;
+      }
+      termination = terminateTree(child.pid, signal).catch((error) => {
+        stderr.write(`${error.message}\n`);
+        child.kill(signal);
+      });
     };
     const cleanupListeners = () => {
       process.off("SIGINT", onSigint);
@@ -205,26 +281,20 @@ export function runChild(command, args, env = process.env, stderr = process.stde
     process.on("SIGINT", onSigint);
     process.on("SIGTERM", onSigterm);
 
-    child.once("error", (error) => {
-      if (settled) return;
-      settled = true;
+    child.once("error", (error) => stderr.write(`${error.message}\n`));
+    child.once("close", async (code, signal) => {
+      await termination;
       cleanupListeners();
-      stderr.write(`${error.message}\n`);
-      resolvePromise(1);
-    });
-    child.once("exit", (code, signal) => {
-      if (settled) return;
-      settled = true;
-      cleanupListeners();
-      if (code !== null) resolvePromise(code);
-      else resolvePromise(signalExitCode(signal ?? interruptedSignal));
+      if (!child.pid) resolvePromise(1);
+      else if (interruptedSignal) resolvePromise(signalExitCode(interruptedSignal));
+      else resolvePromise(code ?? signalExitCode(signal));
     });
   });
 }
 
 /** Replace the current process on POSIX when safe, or spawn a child with inherited stdio. */
-export function execOrRun(command, args, env = process.env, stderr = process.stderr) {
-  const { executable, spawnArgs, shell } = resolveSpawnSpec(command, args, env);
+export function execOrRun(command, args, env = process.env, stderr = process.stderr, options) {
+  const { executable, spawnArgs, shell } = resolveSpawnSpec(command, args, env, options?.useShell);
   if (
     !shell &&
     isAbsolute(executable) &&
@@ -234,7 +304,18 @@ export function execOrRun(command, args, env = process.env, stderr = process.std
   ) {
     process.execve(executable, [executable, ...spawnArgs], env);
   }
-  return runChild(command, args, env, stderr);
+  return runChild(command, args, env, stderr, options);
+}
+
+export function localCheckEnv(env) {
+  if (isTruthyEnv(env.CI)) return env;
+  const result = { ...env };
+  for (const name of ["BIOME_THREADS", "RAYON_NUM_THREADS"]) {
+    const requested = Number(env[name]);
+    const threads = Number.isInteger(requested) && requested > 0 ? requested : LOCAL_CONCURRENCY;
+    result[name] = String(Math.min(threads, LOCAL_CONCURRENCY));
+  }
+  return result;
 }
 
 /** Run `command` with `args` under the per-user lock unless bypassed by env vars. */
@@ -248,16 +329,18 @@ export async function runWithLock(
     missingPidGraceMs = MISSING_PID_GRACE_MS,
     stderr = process.stderr,
     allowExecve = false,
+    useShell = false,
   } = {}
 ) {
+  env = localCheckEnv(env);
   const skip =
     isTruthyEnv(env.CI) ||
     isTruthyEnv(env.OUTPOST_NO_TEST_LOCK) ||
     isTruthyEnv(env.OUTPOST_CHECK_LOCK_HELD);
   if (skip) {
     return allowExecve
-      ? execOrRun(command, args, env, stderr)
-      : runChild(command, args, env, stderr);
+      ? execOrRun(command, args, env, stderr, { useShell })
+      : runChild(command, args, env, stderr, { useShell });
   }
 
   const controller = new AbortController();
@@ -293,7 +376,10 @@ export async function runWithLock(
   process.off("SIGTERM", onSigterm);
   process.on("exit", release);
   try {
-    return await runChild(command, args, { ...env, OUTPOST_CHECK_LOCK_HELD: "1" }, stderr);
+    return await runChild(command, args, { ...env, OUTPOST_CHECK_LOCK_HELD: "1" }, stderr, {
+      ownTree: true,
+      useShell,
+    });
   } finally {
     release();
     process.off("exit", release);
@@ -302,12 +388,27 @@ export async function runWithLock(
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const rawArgs = process.argv.slice(2);
-  const commandArgs = rawArgs[0] === "--" ? rawArgs.slice(1) : rawArgs;
-  if (commandArgs.length === 0) {
-    process.stderr.write("Usage: node scripts/check-lock.mjs [--] <command> [args...]\n");
+  const useShell = rawArgs[0] === "--shell";
+  const commandArgs = useShell || rawArgs[0] === "--" ? rawArgs.slice(1) : rawArgs;
+  if (commandArgs.length === 0 || (useShell && commandArgs.length !== 1)) {
+    process.stderr.write(
+      "Usage: node scripts/check-lock.mjs [--] <command> [args...]\n" +
+        "       node scripts/check-lock.mjs --shell <script>\n"
+    );
     process.exit(2);
   }
   const [command, ...args] = commandArgs;
-  const code = await runWithLock(command, args, { allowExecve: true });
+  if (process.platform !== "win32" && process.env.npm_lifecycle_event) {
+    // npm forwards a PID-targeted signal to its shell. If the shell exits
+    // without forwarding it, the lock runner is reparented by the OS.
+    const parentPid = process.ppid;
+    const watchParent = setInterval(() => {
+      if (process.ppid === parentPid) return;
+      clearInterval(watchParent);
+      process.kill(process.pid, "SIGTERM");
+    }, 250);
+    watchParent.unref();
+  }
+  const code = await runWithLock(command, args, { allowExecve: true, useShell });
   process.exit(code);
 }

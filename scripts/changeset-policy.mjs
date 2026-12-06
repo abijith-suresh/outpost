@@ -236,8 +236,11 @@ function tryParseChangeset(content) {
  * A changeset satisfies the policy when at least one of the supplied files
  * — each a non-generated `.changeset/*.md` added or modified by the PR and
  * still present at head — contains exactly one release entry:
- * `@abijith-suresh/outpost` with a patch, minor, or major bump. Malformed
- * changesets and entries for other packages do not satisfy the policy.
+ * `@abijith-suresh/outpost` with a patch, minor, or major bump, or no
+ * release entries at all. An empty changeset (`npx changeset --empty`) is an
+ * explicit statement that a releasable-path change ships nothing to users,
+ * such as a script-only edit to the package manifest. Malformed changesets
+ * and entries for other packages do not satisfy the policy.
  *
  * @param {Array<{ path: string, content: string }>} changesetFiles
  * @returns {{ ok: boolean, reason?: string }}
@@ -258,6 +261,7 @@ export function changesetSatisfies(changesetFiles) {
       failureReasons.push(`${file.path}: ${parsed.reason}`);
       continue;
     }
+    if (parsed.releases.length === 0) return { ok: true };
     const [release] = parsed.releases;
     if (
       parsed.releases.length === 1 &&
