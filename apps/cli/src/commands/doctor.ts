@@ -21,6 +21,17 @@ function formatErrorStatus(diagnostics: ReadonlyArray<string>): string {
   return `error: ${summaries.join("; ")}`;
 }
 
+/**
+ * Inspect local Outpost state and report health diagnostics.
+ *
+ * Health statuses and exit codes:
+ * - `"ok"` (exit 0): initialized with valid config/registry, all repos present,
+ *   all workspaces ready, and no pending operations or held locks.
+ * - `"not-initialized"` (exit 1): Outpost home has not been initialized.
+ * - `"degraded"` (exit 1): missing managed repos, unhealthy workspaces, or
+ *   pending operations / held locks requiring inspection.
+ * - `"error: ..."` (exit 1): corrupt or invalid config, registry, or manifest state.
+ */
 export function runDoctor(): Effect.Effect<
   CommandOutput<"doctor">,
   never,
@@ -55,6 +66,7 @@ export function runDoctor(): Effect.Effect<
           ...(operationRecords.length > 0 ? { operationRecords } : {}),
           status: "not-initialized",
         },
+        exitCode: 1,
       } satisfies CommandOutput<"doctor">;
     }
 
@@ -144,6 +156,7 @@ export function runDoctor(): Effect.Effect<
         status,
         worktreesRoot: configResult.config.worktreesRoot,
       },
+      exitCode: status === "ok" ? 0 : 1,
     } satisfies CommandOutput<"doctor">;
   });
 }

@@ -23,7 +23,7 @@ describe("run", () => {
 
     const exitCode = await runCli(["doctor"]);
 
-    expect(exitCode).toBe(0);
+    expect(exitCode).toBe(1);
     expect(infoSpy).toHaveBeenNthCalledWith(1, "outpost doctor");
     expect(infoSpy).toHaveBeenNthCalledWith(2, "status: not-initialized");
     expect(infoSpy).toHaveBeenNthCalledWith(3, `resolved outpost home: ${tempHome}`);
@@ -39,10 +39,10 @@ describe("run", () => {
 
     const exitCode = await runCli(["doctor", "--json"]);
 
-    expect(exitCode).toBe(0);
+    expect(exitCode).toBe(1);
     expect(infoSpy).toHaveBeenCalledTimes(1);
-    expect(infoSpy.mock.calls[0]?.[0]).toContain('"ok": true');
-    expect(infoSpy.mock.calls[0]?.[0]).toContain('"exitCode": 0');
+    expect(infoSpy.mock.calls[0]?.[0]).toContain('"ok": false');
+    expect(infoSpy.mock.calls[0]?.[0]).toContain('"exitCode": 1');
     expect(infoSpy.mock.calls[0]?.[0]).toContain('"command": "doctor"');
     expect(infoSpy.mock.calls[0]?.[0]).toContain('"status": "not-initialized"');
     expect(infoSpy.mock.calls[0]?.[0]).toContain('"initialized": false');
@@ -83,6 +83,40 @@ describe("run", () => {
     expect(infoSpy).toHaveBeenNthCalledWith(10, "repo count: 0");
   });
 
+  it("prints initialized doctor output as json", async () => {
+    const tempHome = createTempDir("outpost-test-");
+    process.env.OUTPOST_HOME = tempHome;
+
+    await runCli(["init"]);
+
+    const infoSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
+
+    const exitCode = await runCli(["doctor", "--json"]);
+    const output = JSON.parse(String(infoSpy.mock.calls[0]?.[0])) as {
+      ok: boolean;
+      command: string;
+      exitCode: number;
+      data: {
+        diagnostics: Array<string>;
+        initialized: boolean;
+        missingRepoCount: number;
+        repoCount: number;
+        status: string;
+      };
+    };
+
+    expect(exitCode).toBe(0);
+    expect(infoSpy).toHaveBeenCalledTimes(1);
+    expect(output.ok).toBe(true);
+    expect(output.exitCode).toBe(0);
+    expect(output.command).toBe("doctor");
+    expect(output.data.initialized).toBe(true);
+    expect(output.data.status).toBe("ok");
+    expect(output.data.missingRepoCount).toBe(0);
+    expect(output.data.repoCount).toBe(0);
+    expect(output.data.diagnostics).toEqual([]);
+  });
+
   it("prints degraded doctor output when managed repos are missing", async () => {
     const tempHome = createTempDir("outpost-test-");
     process.env.OUTPOST_HOME = tempHome;
@@ -120,7 +154,7 @@ describe("run", () => {
 
     const exitCode = await runCli(["doctor"]);
 
-    expect(exitCode).toBe(0);
+    expect(exitCode).toBe(1);
     expect(infoSpy).toHaveBeenNthCalledWith(2, "status: degraded");
     expect(infoSpy).toHaveBeenNthCalledWith(5, "missing repos: 1");
     expect(infoSpy).toHaveBeenNthCalledWith(11, `missing managed repo: ${missingManagedRepoPath}`);
@@ -151,10 +185,10 @@ describe("run", () => {
 
     const exitCode = await runCli(["doctor", "--json"]);
 
-    expect(exitCode).toBe(0);
+    expect(exitCode).toBe(1);
     expect(infoSpy).toHaveBeenCalledTimes(1);
-    expect(infoSpy.mock.calls[0]?.[0]).toContain('"ok": true');
-    expect(infoSpy.mock.calls[0]?.[0]).toContain('"exitCode": 0');
+    expect(infoSpy.mock.calls[0]?.[0]).toContain('"ok": false');
+    expect(infoSpy.mock.calls[0]?.[0]).toContain('"exitCode": 1');
     expect(infoSpy.mock.calls[0]?.[0]).toContain('"command": "doctor"');
     expect(infoSpy.mock.calls[0]?.[0]).toContain('"status": "degraded"');
     expect(infoSpy.mock.calls[0]?.[0]).toContain('"missingRepoCount": 1');
@@ -176,7 +210,7 @@ describe("run", () => {
 
     const exitCode = await runCli(["doctor"]);
 
-    expect(exitCode).toBe(0);
+    expect(exitCode).toBe(1);
     expect(infoSpy).toHaveBeenNthCalledWith(1, "outpost doctor");
     expect(infoSpy.mock.calls[1]?.[0]).toContain("status: error:");
     expect(infoSpy.mock.calls[1]?.[0]).toContain(`Invalid JSON in config file ${configPath}`);
@@ -204,9 +238,9 @@ describe("run", () => {
       };
     };
 
-    expect(exitCode).toBe(0);
-    expect(output.ok).toBe(true);
-    expect(output.exitCode).toBe(0);
+    expect(exitCode).toBe(1);
+    expect(output.ok).toBe(false);
+    expect(output.exitCode).toBe(1);
     expect(output.data.initialized).toBe(true);
     expect(output.data.status).toContain("error:");
     expect(output.data.status).not.toBe("ok");
@@ -227,7 +261,7 @@ describe("run", () => {
 
     const exitCode = await runCli(["doctor"]);
 
-    expect(exitCode).toBe(0);
+    expect(exitCode).toBe(1);
     expect(infoSpy.mock.calls[1]?.[0]).toContain("status: error:");
     expect(infoSpy.mock.calls[1]?.[0]).toContain(`Invalid JSON in repo registry ${registryPath}`);
   });
@@ -254,9 +288,9 @@ describe("run", () => {
       };
     };
 
-    expect(exitCode).toBe(0);
-    expect(output.ok).toBe(true);
-    expect(output.exitCode).toBe(0);
+    expect(exitCode).toBe(1);
+    expect(output.ok).toBe(false);
+    expect(output.exitCode).toBe(1);
     expect(output.data.initialized).toBe(true);
     expect(output.data.status).toContain("error:");
     expect(output.data.status).not.toBe("ok");

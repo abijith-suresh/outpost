@@ -500,7 +500,11 @@ describe("explicit existing managed branch reuse", () => {
     expect(existsSync(path.join(f.home, "worktrees", "FAIL"))).toBe(false);
     expect(journal(f.home)).toContain("borrow-existing-branch");
     expect(journal(f.home)).not.toContain('"action": "create-branch"');
-    expect(JSON.stringify(await ok("doctor"))).toContain("borrow-existing-branch");
+    const doctor = await cli("doctor");
+    expect(doctor.code, doctor.diagnostic).toBe(1);
+    expect(doctor.envelope.ok).toBe(false);
+    expect(doctor.envelope.data.status).toBe("degraded");
+    expect(JSON.stringify(doctor.envelope.data)).toContain("borrow-existing-branch");
     expect(branch(f)).toBe(f.local);
   });
   it("preserves a raced user file instead of overwriting it while populating a new checkout", async () => {

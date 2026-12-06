@@ -116,8 +116,19 @@ describe("agent command contract", () => {
     const home = createTempDir();
     process.env.OUTPOST_HOME = home;
     const run = capture();
-    await run(["doctor"]);
+    expect(await run(["doctor"], 1)).toMatchObject({
+      ok: false,
+      command: "doctor",
+      data: { status: "not-initialized", initialized: false },
+      exitCode: 1,
+    });
     await run(["init"]);
+    expect(await run(["doctor"])).toMatchObject({
+      ok: true,
+      command: "doctor",
+      data: { status: "ok", initialized: true },
+      exitCode: 0,
+    });
     const source = await createManagedRepoFixture({ defaultBranch: "main" });
     await run(["repo", "add", "--remote", "origin", source.tempRepo]);
     const repo = readRegistry(home).repos[0];

@@ -1141,7 +1141,9 @@ it("keeps completed receipt inventory discoverable when config is absent without
   const f = await fixture();
   const made = await ok(...args(f.repo.id));
   unlinkSync(path.join(f.home, "config.json"));
-  const doctor = await ok("doctor");
+  const doctorResult = await cli("doctor");
+  expect(doctorResult.code, doctorResult.output).toBe(1);
+  const doctor = doctorResult.data;
   expect(doctor.initialized).toBe(false);
   expect(doctor.operationRecords.some((r: { kind: string }) => r.kind === "completed-fresh")).toBe(
     true

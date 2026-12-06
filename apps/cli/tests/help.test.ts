@@ -468,6 +468,7 @@ describe("run", () => {
   it("returns an exact JSON success envelope on stdout only", async () => {
     const tempHome = createTempDir("outpost-test-");
     process.env.OUTPOST_HOME = tempHome;
+    await runCli(["init"]);
     const infoSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
@@ -481,14 +482,15 @@ describe("run", () => {
       command: "doctor",
       data: {
         cwd: process.cwd(),
-        initialized: false,
+        initialized: true,
         missingRepoCount: 0,
         missingRepos: [],
         node: process.version,
         outpostHome: tempHome,
         platform: process.platform,
         diagnostics: [],
-        status: "not-initialized",
+        repoCount: 0,
+        status: "ok",
       },
       exitCode: 0,
     });

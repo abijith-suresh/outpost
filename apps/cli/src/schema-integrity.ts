@@ -14,7 +14,7 @@ export const SCHEMA_ASSET_SHA256: Readonly<Record<string, string>> = {
   "guidance-set.output.json": "d28d37b92cea1265c732dcb96163a0c26fcae8cc9d0489a8534e9b9df3a5418c",
   "guidance-clear.output.json": "10ed6515a2d1f3c3f7144e15a679375896037ccc1c561b0bb1aa873841925980",
   "repo-tag.output.json": "9dc6a53af8ddc771bd5a1e21c579666768a30936cc066b0ae93c6c95547fd18a",
-  "doctor.output.json": "a43558cc77c4983a6a92e62addcdd3d068e43895d59d6d2ad61cdb136cacf415",
+  "doctor.output.json": "8893930ab0d51b20836f331c9cf95036ab843cc4fdc9c4bcaa550eec978f9d7e",
   "init.output.json": "511d97c861bedd206ad5734ac1dad4549c019e499596fae6f0368a40610fa9c3",
   "repo-register.output.json": "d5133e9917cab5662186a22d6be30851180fe504fd03d4e791aeff29111a71be",
   "repo-add.output.json": "37d69a9769da98cd6d29883010d85d062540945b009407085a6d2b50ba7e461c",

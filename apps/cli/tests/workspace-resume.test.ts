@@ -593,7 +593,7 @@ describe("safe existing workspace resume", () => {
     expect(result.worktrees[0].diagnostics[0].code).toBe("head-unavailable");
     await cli(["workspace", "show", "RESUME"]);
     await cli(["workspace", "list"]);
-    await cli(["doctor"]);
+    await cli(["doctor"], 1);
     delete process.env.GIT_TRACE;
     expect(readFileSync(trace, "utf8")).not.toMatch(/\bfetch\b/);
   });

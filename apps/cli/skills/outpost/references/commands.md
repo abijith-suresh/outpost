@@ -570,4 +570,4 @@ Side effects: none.
 
 ## Exit and recovery contract
 
-Success uses stdout and exit 0. Partial fetch/removal and partial/not-ready resume use stdout, `ok: false`, `data` and exit 1. Errors without results use stderr and exit 1, with `code`, `reason`, `retryable` and `action`. See [recovery](recovery.md) before retrying.
+Success uses stdout and exit 0. Partial fetch/removal, partial/not-ready resume and unhealthy doctor (`not-initialized`, `degraded` or `error: ...`) use stdout, `ok: false`, `data` and exit 1. Errors without results use stderr and exit 1, with `code`, `reason`, `retryable` and `action`. See [recovery](recovery.md) before retrying.

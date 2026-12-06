@@ -273,6 +273,21 @@ retrying. Retained storage is still owned state; do not delete it or replace its
 Git metadata to bypass a refusal. A missing or changed directory remains
 inspectable but cannot be restored until its recorded ownership is validated.
 
+### Doctor
+
+`outpost doctor [--json]`
+
+Inspects the resolved `OUTPOST_HOME`, configuration, repository registry, managed repository directories, workspace manifests and heads, and recorded operation or lock files. It never mutates state.
+
+| `status` | Meaning | Exit code |
+| --- | --- | --- |
+| `ok` | Initialized with valid configuration and registry, all registered managed repositories present, all workspaces `ready`, and no held locks or pending operations. | `0` |
+| `not-initialized` | `config.json` is absent in `OUTPOST_HOME`. | `1` |
+| `degraded` | Initialized with valid configuration and registry, but at least one managed repository is missing, at least one workspace is unhealthy (`missing`, `invalid`, or `unmanaged`), or incomplete operations or held locks require inspection. | `1` |
+| `error: <summary>` | Initialized, but configuration, repository registry, or workspace manifest listing failed validation (for example, corrupt JSON, invalid shape, or unsupported version). | `1` |
+
+When unhealthy (`status` other than `ok`), `doctor` exits `1` while keeping the complete diagnostic report on stdout in human mode and the full result `data` document on stdout with `"ok": false` and `"exitCode": 1` in `--json` mode. Retained completed fresh-receipt inventory (`completed-fresh`) does not degrade a healthy home.
+
 ### Interactive vs non-interactive
 
 Interactive mode is enabled when stdin and stdout are both terminals and `--json` is not used. In non-interactive mode, all required arguments must be provided, and operations that need user confirmation (e.g., deleting a modified `AGENTS.md`) fail with a clear error message.
@@ -297,7 +312,7 @@ All state lives under `$OUTPOST_HOME`:
 Commands support `--json` for a stable machine-readable contract. JSON output is a single document with the following envelope:
 
 - **Success:** `{ "ok": true, "command": "...", "data": { ... }, "exitCode": 0 }` written to stdout
-- **Partial failure:** `{ "ok": false, "command": "...", "data": { ... }, "exitCode": 1 }` written to stdout
+- **Partial failure / unhealthy check:** `{ "ok": false, "command": "...", "data": { ... }, "exitCode": 1 }` written to stdout
 - **Error:** `{ "ok": false, "command": "...", "error": { "code": "...", "message": "..." }, "exitCode": 1 }` written to stderr
 
 Known-command errors use the canonical command name, such as `repo show`. Unknown or unresolvable commands use `null`. Router and parser errors use `INVALID_ARGUMENT`, unknown commands use `UNKNOWN_COMMAND`, and command-handler failures use stable command-specific codes such as `CREATE_FAILED` or `REPO_SHOW_FAILED`. The error object may include a `diagnostics` array of structured objects when additional machine-readable context is available.
@@ -362,10 +377,11 @@ normalization; named values are arrays, and boolean options are `true`.
 JSON errors keep command-level `code` and add `reason`, `retryable` and `action`.
 Inspect these fields instead of matching prose. A held lock can be retried after
 its owner finishes. Crash recovery still requires inspection and manual action.
-For partial results, inspect `data.results` or `data.completed` and `data.remaining`
-before choosing a recovery action. Partial JSON stays on stdout with exit code 1;
-errors without a result stay on stderr. `--json` remains opt-in, and help/version
-remain text.
+For partial or unhealthy results, inspect `data.results`, `data.completed` and
+`data.remaining`, or doctor `data.status` and `data.diagnostics` before choosing a
+recovery action. Partial, not-ready and unhealthy doctor JSON stays on stdout with
+exit code 1; errors without a result stay on stderr. `--json` remains opt-in, and
+help/version remain text.
 
 `outpost repo remove <id> --dry-run --json` and
 `outpost workspace remove <ticket> --dry-run --json` preview removal without
