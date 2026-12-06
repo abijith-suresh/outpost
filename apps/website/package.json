@@ -5,11 +5,11 @@
   "version": "0.0.0",
   "scripts": {
     "dev": "astro dev",
-    "build": "astro build",
+    "build": "node ../../scripts/check-lock.mjs --shell \"astro build\"",
     "preview": "astro preview",
-    "check": "astro check",
-    "typecheck": "tsc --noEmit",
-    "verify": "npm run check && npm run typecheck"
+    "check": "node ../../scripts/check-lock.mjs --shell \"astro check\"",
+    "typecheck": "node ../../scripts/check-lock.mjs --shell \"tsc --noEmit\"",
+    "verify": "node ../../scripts/check-lock.mjs --shell \"npm run check && npm run typecheck\""
   },
   "dependencies": {
     "astro": "^7.4.14"

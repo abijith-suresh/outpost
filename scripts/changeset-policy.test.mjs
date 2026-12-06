@@ -198,6 +198,17 @@ for (const bump of ["minor", "major"]) {
   });
 }
 
+test("an empty changeset satisfies policy as an explicit no-release", () => {
+  const path = ".changeset/tooling-only.md";
+  const result = classifyChangesetPolicy({
+    diffEntries: [entry("M", "apps/cli/package.json"), entry("A", path)],
+    changesetFiles: [{ path, content: "---\n---\n" }],
+    headRef: "chore/tooling",
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.changesetRequired, true);
+});
+
 test("a release type outside semver does not satisfy policy", () => {
   const result = changesetSatisfies([
     { path: ".changeset/no-release.md", content: rawChangeset(`"${PKG}": none`) },
