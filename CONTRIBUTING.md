@@ -61,7 +61,8 @@ commits, PRs and issues.
 The `changes` job classifies changed paths. CLI checks run for CLI-relevant
 changes, including the bundled manager and shared build tooling. Website checks
 run for website-relevant changes. The `cli-minimum-runtime` job installs the
-packed CLI with npm 11 on Node 24.19.0 and runs the installed checks.
+packed CLI with npm 11 on Node 24.19.0 and runs the installed checks. The
+`Changeset policy` job checks release notes on PRs.
 
 Branch protection requires `gate` and `pr-title`. The `gate` job rolls up the
 CI results and accepts jobs skipped because their paths did not change.
@@ -70,26 +71,33 @@ release tag as a comment.
 
 ## Releases
 
-`0.0.26` stays on npm's `latest` tag until the owner cuts `0.1.0`.
-`publish-dev.yml` runs on pushes to `main` that touch the CLI and can also run
-on demand from Actions on `main`. It builds, tests and checks the packed
-tarball. It stamps `0.0.27-dev.<YYYYMMDD>.<run>` in the runner and publishes to
-`dev` through npm trusted publishing when `NPM_PUBLISH_DEV` is `true`.
-PRs need no release-note files.
+Run `npx changeset` for every PR that changes releasable CLI code. Choose patch,
+minor or major by semver. Website-only and docs-only PRs are exempt.
+
+### Dev builds
+
+Pushes to `main` with pending CLI changesets build and test the CLI at
+`<pending version>-dev.<YYYYMMDD UTC>.<run_number>`. Publish uploads the tarball
+under `dev` when `NPM_PUBLISH_DEV` is `true`. You can also run Publish manually
+on `main` to build dev. Install with `npm i -g @abijith-suresh/outpost@dev`.
+
+### Stable releases
+
+Changesets opens or updates the "Version Packages" PR titled
+`chore: version packages` with the version bump and CLI changelog. Merging it
+publishes to `latest` through npm trusted publishing and creates the git tag
+and GitHub Release. The changeset for the first stable release, 1.0.0, is
+already pending.
 
 ### One-time npm setup for the owner
 
 1. Open the existing `@abijith-suresh/outpost` package settings on npmjs.com.
-2. Add a GitHub Actions trusted publisher for owner `abijith-suresh`,
-   repository `outpost`, and workflow `publish-dev.yml`. Leave the environment
-   blank and allow `npm publish`.
+2. Configure the GitHub Actions trusted publisher for owner `abijith-suresh`,
+   repository `outpost` and workflow `publish.yml`. Leave the environment
+   blank and allow `npm publish`. See [#181](https://github.com/abijith-suresh/outpost/issues/181).
 3. Set the GitHub Actions repository variable `NPM_PUBLISH_DEV` to `true`.
-4. Run the workflow from Actions on `main`. Check the published version and its
-   provenance on npm and confirm the tags with
-   `npm view @abijith-suresh/outpost dist-tags`.
-
-Until the variable is set, the workflow builds and checks the package and skips
-publication.
+4. Run Publish on `main`. Check the dev build's provenance on npm and confirm
+   the tag with `npm view @abijith-suresh/outpost dist-tags`.
 
 ## Local testing
 
