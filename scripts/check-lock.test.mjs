@@ -87,6 +87,11 @@ test("acquire and release create the lock directory with pid and clean up on suc
   assert.equal(failCode, 7);
   assert.equal(existsSync(lockDir), false);
 
+  const missing = await spawnLocked([join(temp, "missing-command")], cleanLockEnv(lockDir)).exited;
+  assert.equal(missing.code, 1);
+  assert.match(missing.stderr, /ENOENT/);
+  assert.equal(existsSync(lockDir), false);
+
   assert(defaultLockDir({ OUTPOST_CHECK_LOCK_DIR: lockDir }).endsWith("lock"));
   assert(defaultLockDir({}).startsWith(tmpdir()));
 });

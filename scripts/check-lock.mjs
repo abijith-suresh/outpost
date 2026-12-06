@@ -285,9 +285,9 @@ export function runChild(
     child.once("close", async (code, signal) => {
       await termination;
       cleanupListeners();
-      resolvePromise(
-        interruptedSignal ? signalExitCode(interruptedSignal) : (code ?? signalExitCode(signal))
-      );
+      if (!child.pid) resolvePromise(1);
+      else if (interruptedSignal) resolvePromise(signalExitCode(interruptedSignal));
+      else resolvePromise(code ?? signalExitCode(signal));
     });
   });
 }
