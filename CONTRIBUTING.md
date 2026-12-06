@@ -39,9 +39,11 @@ Run these from the repository root.
 | `npm run format`, `npm run lint:fix` | Applies Biome formatting or lint fixes. |
 | `npm run dev -w outpost-website` | Starts the Astro dev server. |
 
-Local verification, tests and smoke share a per-user lock so parallel agents
-take turns. CLI tests run one file at a time. CI skips the lock. Set
-`OUTPOST_NO_TEST_LOCK=1` to opt out locally.
+Local builds, verification, typechecks, tests and installed smoke share a
+per-user lock so parallel agents take turns. CLI tests run one file at a time.
+Local TypeScript 7 checks and native build and lint tools use at most four
+workers per pool. CI uses the tools' defaults and skips the lock. Set
+`OUTPOST_NO_TEST_LOCK=1` to bypass the lock locally.
 
 ## Branches and pull requests
 

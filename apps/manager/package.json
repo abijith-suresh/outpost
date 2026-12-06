@@ -3,9 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build",
-    "typecheck": "tsc --noEmit",
-    "verify": "npm run typecheck && npm run build"
+    "build": "node ../../scripts/check-lock.mjs --shell \"vite build\"",
+    "typecheck": "node ../../scripts/check-lock.mjs --shell \"tsc --noEmit\"",
+    "verify": "node ../../scripts/check-lock.mjs --shell \"npm run typecheck && npm run build\""
   },
   "dependencies": {
     "solid-js": "1.9.20"

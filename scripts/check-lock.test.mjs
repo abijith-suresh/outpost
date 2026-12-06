@@ -5,7 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { acquireLock, defaultLockDir, runWithLock } from "./check-lock.mjs";
+import {
+  acquireLock,
+  defaultLockDir,
+  LOCAL_CONCURRENCY,
+  localCheckEnv,
+  runWithLock,
+} from "./check-lock.mjs";
+import { buildTscArgs } from "./tsc.mjs";
 
 const lockScript = fileURLToPath(new URL("./check-lock.mjs", import.meta.url));
 
@@ -212,7 +219,7 @@ test("CI and OUTPOST_NO_TEST_LOCK bypass the lock without waiting or touching lo
   assert.equal(existsSync(lockDir), false);
 });
 
-test("SIGINT and SIGTERM forward to the child and release the lock", {
+test("SIGINT and SIGTERM reach the child and its descendants before releasing the lock", {
   skip: process.platform === "win32",
 }, async (t) => {
   const temp = mkdtempSync(join(tmpdir(), "outpost-lock-signal-"));
@@ -222,28 +229,45 @@ test("SIGINT and SIGTERM forward to the child and release the lock", {
     const lockDir = join(temp, `lock-${signal}`);
     const marker = join(temp, `ready-${signal}`);
     const childMarker = join(temp, `child-${signal}`);
+    const descendants = [false, true].map((detached) => ({
+      detached,
+      ready: join(temp, `ready-${signal}-${detached}`),
+      caught: join(temp, `caught-${signal}-${detached}`),
+    }));
+    const descendantCode = ({ ready, caught }) => `
+      const fs = require("node:fs");
+      process.on(${JSON.stringify(signal)}, () => {
+        fs.writeFileSync(${JSON.stringify(caught)}, "caught");
+        process.exit(0);
+      });
+      fs.writeFileSync(${JSON.stringify(ready)}, "ready");
+      setInterval(() => {}, 1000);`;
     const proc = spawnLocked(
       [
         process.execPath,
         "-e",
         `const fs = require("node:fs");
+         const { spawn } = require("node:child_process");
+         const descendants = ${JSON.stringify(descendants.map((config) => [config.detached, descendantCode(config)]))};
+         for (const [detached, code] of descendants) {
+           spawn(process.execPath, ["-e", code], { detached, stdio: "ignore" });
+         }
          process.on(${JSON.stringify(signal)}, () => {
            fs.writeFileSync(${JSON.stringify(childMarker)}, "caught");
-           setTimeout(() => process.exit(${signal === "SIGINT" ? 130 : 143}), 50);
          });
-         fs.writeFileSync(${JSON.stringify(marker)}, "ready");
-         setInterval(() => {}, 1000);`,
+         fs.writeFileSync(${JSON.stringify(marker)}, "ready");`,
       ],
       cleanLockEnv(lockDir)
     );
     await waitUntil(
-      () => existsSync(marker) && existsSync(join(lockDir, "pid")),
-      "Locked child did not start"
+      () => existsSync(marker) && descendants.every(({ ready }) => existsSync(ready)),
+      "Locked process tree did not start"
     );
     proc.child.kill(signal);
     const result = await proc.exited;
     assert.equal(result.code, signal === "SIGINT" ? 130 : 143);
     assert.equal(readFileSync(childMarker, "utf8"), "caught");
+    for (const { caught } of descendants) assert.equal(readFileSync(caught, "utf8"), "caught");
     assert.equal(existsSync(lockDir), false);
   }
 
@@ -263,4 +287,104 @@ test("SIGINT and SIGTERM forward to the child and release the lock", {
   } finally {
     release();
   }
+});
+
+test("SIGTERM escalates when the wrapped process ignores it", {
+  skip: process.platform === "win32",
+  timeout: 10000,
+}, async (t) => {
+  const temp = mkdtempSync(join(tmpdir(), "outpost-lock-escalate-"));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const lockDir = join(temp, "lock");
+  const proc = spawnLocked(
+    [
+      "node",
+      "-e",
+      'process.on("SIGTERM", () => {}); console.log(process.pid); setInterval(() => {}, 1000);',
+    ],
+    cleanLockEnv(lockDir)
+  );
+  await waitUntil(() => /^\d+\n$/.test(proc.getStdout()), "Wrapped process did not start");
+  const pid = Number(proc.getStdout());
+  t.after(() => {
+    if (proc.child.exitCode === null) proc.child.kill("SIGTERM");
+  });
+  proc.child.kill("SIGTERM");
+  assert.equal((await proc.exited).code, 143);
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  assert.equal(existsSync(lockDir), false);
+});
+
+test("terminating the top-level npm command cleans up its lock and child", {
+  skip: process.platform === "win32",
+  timeout: 10000,
+}, async (t) => {
+  const temp = mkdtempSync(join(tmpdir(), "outpost-lock-npm-signal-"));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const lockDir = join(temp, "lock");
+  const ready = join(temp, "ready");
+  writeFileSync(
+    join(temp, "package.json"),
+    JSON.stringify({ scripts: { check: 'node "$LOCK_SCRIPT" node child.cjs' } })
+  );
+  writeFileSync(
+    join(temp, "child.cjs"),
+    'require("node:fs").writeFileSync("ready", String(process.pid)); setInterval(() => {}, 1000);'
+  );
+  const npm = spawn("npm", ["run", "check"], {
+    cwd: temp,
+    env: cleanLockEnv(lockDir, { LOCK_SCRIPT: lockScript }),
+    stdio: "ignore",
+  });
+  const exited = new Promise((resolve, reject) => {
+    npm.once("error", reject);
+    npm.once("exit", resolve);
+  });
+  t.after(() => {
+    if (npm.exitCode === null && npm.signalCode === null) npm.kill("SIGTERM");
+  });
+  await waitUntil(() => existsSync(ready), "npm did not start the wrapped command");
+  const pid = Number(readFileSync(ready, "utf8"));
+  npm.kill("SIGTERM");
+  await exited;
+  await waitUntil(() => !existsSync(lockDir), "npm left the lock held after exiting");
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+});
+
+test("shell scripts run in order and keep the lock through the last command", async (t) => {
+  const temp = mkdtempSync(join(tmpdir(), "outpost-lock-shell-"));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const lockDir = join(temp, "lock");
+  const result = await spawnLocked(
+    [
+      "--shell",
+      'node -e "console.log(process.env.OUTPOST_CHECK_LOCK_HELD)" && node -e "process.exit(process.env.OUTPOST_CHECK_LOCK_HELD ? 7 : 3)"',
+    ],
+    cleanLockEnv(lockDir)
+  ).exited;
+  assert.equal(result.stdout.trim(), "1");
+  assert.equal(result.code, 7);
+  assert.equal(existsSync(lockDir), false);
+});
+
+test("local compiler and native thread pools are capped, including with the lock disabled", () => {
+  assert(LOCAL_CONCURRENCY >= 1 && LOCAL_CONCURRENCY <= 4);
+  const cap = String(LOCAL_CONCURRENCY);
+  assert.deepEqual(buildTscArgs(["-p", "tsconfig.json"], {}), [
+    "-p",
+    "tsconfig.json",
+    "--checkers",
+    cap,
+  ]);
+  assert.deepEqual(buildTscArgs(["--build"], {}), [
+    "--build",
+    "--checkers",
+    cap,
+    "--builders",
+    cap,
+  ]);
+  assert.deepEqual(buildTscArgs(["-p", "tsconfig.json"], { CI: "true" }), ["-p", "tsconfig.json"]);
+  const env = { OUTPOST_NO_TEST_LOCK: "1", BIOME_THREADS: "1", RAYON_NUM_THREADS: "100" };
+  assert.deepEqual(localCheckEnv(env), { ...env, RAYON_NUM_THREADS: cap });
+  assert.deepEqual(localCheckEnv({ ...env, CI: "true" }), { ...env, CI: "true" });
 });
