@@ -27,7 +27,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          persist-credentials: false
+          # changesets/action pushes the version branch with git; using the PAT
+          # here makes that push trigger CI on the Version Packages PR.
+          token: ${{ secrets.RELEASE_TOKEN }}
       - name: Read versions from mise.toml
         run: |
           set -euo pipefail
