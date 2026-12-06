@@ -74,7 +74,7 @@ release tag as a comment.
 ## Releases
 
 Run `npx changeset` for every PR that changes releasable CLI code. Choose patch,
-minor or major by semver. Website-only and docs-only PRs are exempt.
+minor or major by semver. Website-only and docs-only PRs are exempt. When a CLI-path change ships nothing to users, such as a script-only manifest edit, add an empty changeset with `npx changeset --empty`.
 
 ### Dev builds
 
