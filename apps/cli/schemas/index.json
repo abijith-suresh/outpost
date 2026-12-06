@@ -1,5 +1,5 @@
 {
-  "contractVersion": "4.4.0",
+  "contractVersion": "4.5.0",
   "schemas": [
     {
       "command": "manage",
@@ -60,6 +60,16 @@
       "command": "skill export",
       "kind": "output",
       "path": "skill-export.output.json"
+    },
+    {
+      "command": "new",
+      "kind": "input",
+      "path": "new.input.json"
+    },
+    {
+      "command": "new",
+      "kind": "output",
+      "path": "new.output.json"
     },
     {
       "command": "create",

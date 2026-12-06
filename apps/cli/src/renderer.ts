@@ -115,8 +115,9 @@ export function printCommandOutput(output: CommandOutput, asJson: boolean): Effe
         Console.log(`worktrees root: ${String(output.data.worktreesRoot)}`),
       ]).pipe(Effect.asVoid);
     case "create":
+    case "new":
       return Effect.all([
-        Console.log("outpost create"),
+        Console.log(`outpost ${output.command}`),
         Console.log(`ticket: ${String(output.data.ticket)}`),
         Console.log(`branch: ${String(output.data.branch)}`),
         ...(typeof output.data.dryRun === "boolean" && output.data.dryRun

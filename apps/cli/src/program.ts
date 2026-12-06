@@ -17,6 +17,7 @@ import { runDescribe } from "./commands/describe.js";
 import { runDoctor } from "./commands/doctor.js";
 import { runDocs, runSkillExport, runSkillPath, runSkillShow } from "./commands/guidance.js";
 import { runInit } from "./commands/init.js";
+import { runNew } from "./commands/new.js";
 import { runRepoAdd } from "./commands/repo-add.js";
 import { runRepoFetch } from "./commands/repo-fetch.js";
 import { runRepoList } from "./commands/repo-list.js";
@@ -167,9 +168,10 @@ function resolveCommand(
       ];
     } catch (error) {
       let usage = formatCommandDetail(spec).split("\n\n")[0].replace("Usage:\n  ", "Usage: ");
-      if (command === "repo add" || command === "create") usage = usage.replace(" [--json]", "");
+      if (command === "repo add" || command === "create" || command === "new")
+        usage = usage.replace(" [--json]", "");
       // Existing no-argument commands keep their concise usage-only error.
-      const message = `${usage}${command !== "create" && command !== "repo add" ? "" : `\n${error instanceof Error ? error.message : String(error)}`}`;
+      const message = `${usage}${command !== "create" && command !== "repo add" && command !== "new" ? "" : `\n${error instanceof Error ? error.message : String(error)}`}`;
       return Effect.fail(
         cliError(
           legacyCodes[command] ?? "INVALID_ARGUMENT",
@@ -235,6 +237,10 @@ function resolveCommand(
         return Effect.fail(cliError("INVALID_ARGUMENT", "Usage: outpost doctor [--json]"));
       }
       return runDoctor();
+    case "new":
+      return runNew(positionalArgs.slice(1), {
+        interactive: options.interactive,
+      }).pipe(Effect.mapError((error) => cliError("NEW_FAILED", error.message, undefined, error)));
     case "create":
       return runCreate(positionalArgs.slice(1), {
         interactive: options.interactive,

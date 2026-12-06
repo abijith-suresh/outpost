@@ -15,7 +15,8 @@ npm install -g @abijith-suresh/outpost
 ```bash
 outpost init                          # create ~/.outpost
 outpost repo add ./my-project         # import a repo
-outpost create --ticket PROJ-123 --type feat --repo <id>
+outpost new PROJ-123                  # interactive repo selection, branch feat/PROJ-123
+outpost new PROJ-123 --repo <id>      # non-interactive daily workspace creation
 outpost workspace list                # see your workspaces
 outpost workspace resume PROJ-123     # inspect existing work before continuing
 outpost workspace remove PROJ-123     # clean up when done
@@ -40,6 +41,8 @@ Commands:
   guidance clear [--json] Clear extra instructions for future workspaces
   guidance preview --ticket <id> --type <branch-type> [--repo <id> ...] [--tag <tag> ...] [--base-source <source>] [--base <ref>] [--json]
                        Preview factual workspace AGENTS.md without writing
+  new <ticket> [--type <branch-type>] [--repo <id> ...] [--base <ref>] [--dry-run] [--json]
+                         Create a ticket workspace for managed repositories using feat/<ticket> by default; use outpost create with --base-source for registered local clones
   create --ticket <id> --type <branch-type> [--repo <id> ...] [--tag <tag> ...] [--base-source <source>] [--base <ref>] [--reuse-branch <name>] [--dry-run] [--json]
                          Create worktrees for imported repositories
   doctor [--json]      Report local CLI environment status
@@ -75,6 +78,25 @@ Global options:
 ```
 
 Use `outpost help <command>` or `outpost <command> --help` for command-level help, such as `outpost help repo add`. Use `outpost describe --json` or `outpost describe <command> --json` when an agent needs the command surface as structured data.
+
+### Core vs support commands
+
+Outpost separates daily workspace workflows from explicit lower-level and setup commands:
+
+- **Core workspace commands:** `outpost new`, `outpost workspace list`, `outpost workspace show`, `outpost workspace resume`, and `outpost workspace remove`. Use `outpost new` for everyday workspace creation.
+- **Explicit lower-level and support commands:** `outpost create` (explicit flags including `--base-source`, `--tag`, `--remote`, and `--reuse-branch`), `outpost init`, `outpost repo ...`, `outpost config ...`, `outpost guidance ...`, `outpost doctor`, `outpost manage`, `outpost describe`, `outpost docs`, and `outpost skill ...`.
+
+### New
+
+`outpost new <ticket> [--type <branch-type>] [--repo <id> ...] [--base <ref>] [--dry-run] [--json]`
+
+Low-friction daily workspace creation built on the same validated creation core, locking, rollback, manifest writing, and generated `AGENTS.md` behavior as `outpost create`:
+
+- **Branch naming:** Defaults `--type` to `feat`, creating `<type>/<ticket>` (for example, `feat/PROJ-123`). Pass `--type <branch-type>` to override `feat`.
+- **Base selection and network safety:** Uses cached remote refs (`cached-remote`) and never fetches implicitly. Pass `--base <ref>` to override each repository's recorded managed HEAD branch.
+- **Interactive repository selection:** On an interactive terminal (without `--json`) when no `--repo` flag is provided, opens a multi-select checkbox prompt listing active managed repositories in registry order. Every repository starts unchecked, at least one selection is required, and you may deliberately select all repositories. Selected repositories are returned in deterministic registry/display order. Cancelling (`SIGINT`, `Ctrl+C`, `Ctrl+D`/EOF, or closed input) aborts cleanly without mutating state.
+- **Explicit non-interactive selection:** Repeated `--repo <id>` flags bypass the interactive prompt and preserve CLI argument order. Non-interactive or `--json` invocations without at least one `--repo` fail with an actionable error and never prompt.
+- **Managed repositories only:** `outpost new` operates on managed mirrors (`repo add`). Use `outpost create` with `--base-source` for registered local clones (`local:<id>`), `--tag`, `--remote`, or `--reuse-branch`.
 
 ### Create
 

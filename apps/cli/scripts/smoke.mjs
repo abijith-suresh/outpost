@@ -227,7 +227,7 @@ try {
     readFileSync(join(installedPackage, "package.json"), "utf8")
   );
   assert.deepEqual(installedManifest.engines, { node: ">=24.19.0" });
-  assert.equal(Object.keys(installedManifest.dependencies).length, 3);
+  assert.equal(Object.keys(installedManifest.dependencies).length, 4);
   assert.equal(installedManifest.dependencies.ajv, undefined);
   const locations = runInstalled(["skill", "path", "--json"]);
   assertSuccess(locations, "installed guidance paths");
@@ -394,7 +394,7 @@ try {
   assertSuccess(discovery, "installed describe");
   const contract = JSON.parse(discovery.stdout).data;
   assert.equal(contract.cliVersion, version);
-  assert.equal(contract.contractVersion, "4.4.0");
+  assert.equal(contract.contractVersion, "4.5.0");
   assert.equal(contract.network, "explicit");
   assert.ok(contract.inputSchema.properties.options.properties["--ticket"]);
   assert.ok(contract.outputSchema.anyOf.length >= 2);

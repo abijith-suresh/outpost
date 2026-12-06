@@ -139,6 +139,33 @@ Options:
 Network: none. Retry: inspect-before-retry.
 Side effects: exported-guidance.
 
+## new
+
+```text
+Usage:
+  outpost new <ticket> [--type <branch-type>] [--repo <id> ...] [--base <ref>] [--dry-run] [--json]
+
+Create a ticket workspace for managed repositories using feat/<ticket> by default; use outpost create with --base-source for registered local clones
+
+  mutation: true
+  interactive: yes
+  json output: yes
+  dry-run: yes
+
+Arguments:
+  <ticket>  Ticket identifier (required)
+
+Options:
+  --type <branch-type>  Branch type prefix (defaults to feat)
+  --repo <id>  Managed repository identifier (repeatable; prompts interactively when omitted) (repeatable)
+  --base <ref>  Base ref (defaults to each repository's recorded managed HEAD branch)
+  --dry-run  Validate without creating
+  --json  Output as JSON
+```
+
+Network: none. Retry: inspect-before-retry.
+Side effects: local-branches, worktrees, workspace-metadata.
+
 ## create
 
 ```text
