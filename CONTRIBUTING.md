@@ -70,26 +70,35 @@ release tag as a comment.
 
 ## Releases
 
-`0.0.26` stays on npm's `latest` tag until the owner cuts `0.1.0`.
-`publish-dev.yml` runs on pushes to `main` that touch the CLI and can also run
-on demand from Actions on `main`. It builds, tests and checks the packed
-tarball. It stamps `0.0.27-dev.<YYYYMMDD>.<run>` in the runner and publishes to
-`dev` through npm trusted publishing when `NPM_PUBLISH_DEV` is `true`.
+The Publish workflow builds, tests and checks the packed CLI before publishing
+either channel through npm trusted publishing.
+
+### Dev builds
+
+Pushes to `main` that affect the CLI trigger dev builds. You can also run Publish
+on `main` with channel `dev`. The runner stamps the next patch version with
+`-dev.<YYYYMMDD UTC>.<run_number>` and publishes it under the `dev` tag when
+`NPM_PUBLISH_DEV` is `true`. Install with `npm i -g @abijith-suresh/outpost@dev`.
+
+### Stable releases
+
+1. Run `npm version <x> --no-git-tag-version --workspace @abijith-suresh/outpost`.
+   Open a PR with the updated `apps/cli/package.json` and `package-lock.json`.
+2. Merge the PR, then run Publish from Actions on `main` with channel `stable`.
+   The workflow publishes the manifest version under `latest` and pushes
+   `v<version>` on the released commit.
+
 PRs need no release-note files.
 
 ### One-time npm setup for the owner
 
 1. Open the existing `@abijith-suresh/outpost` package settings on npmjs.com.
-2. Add a GitHub Actions trusted publisher for owner `abijith-suresh`,
-   repository `outpost`, and workflow `publish-dev.yml`. Leave the environment
-   blank and allow `npm publish`.
+2. Configure a GitHub Actions trusted publisher for owner `abijith-suresh`,
+   repository `outpost`, and workflow `publish.yml`. Leave the environment
+   blank and allow `npm publish`. This setup is tracked in [#181](https://github.com/abijith-suresh/outpost/issues/181).
 3. Set the GitHub Actions repository variable `NPM_PUBLISH_DEV` to `true`.
-4. Run the workflow from Actions on `main`. Check the published version and its
-   provenance on npm and confirm the tags with
-   `npm view @abijith-suresh/outpost dist-tags`.
-
-Until the variable is set, the workflow builds and checks the package and skips
-publication.
+4. Run Publish on `main` with channel `dev`. Check the published version and its
+   provenance on npm and confirm the tags with `npm view @abijith-suresh/outpost dist-tags`.
 
 ## Local testing
 

@@ -17,12 +17,8 @@ Outpost creates deterministic ticket workspaces across repositories using Git wo
 - Keep ordinary CLI commands daemon-free. Start the manager only on explicit foreground invocation.
 - Use system Git. Ship no native dependencies.
 - Support native Windows with canonical path budgets checked before mutation.
-- Publish one package, `@abijith-suresh/outpost`. Dev builds publish from `main` under the `dev` tag.
+- Publish one package, `@abijith-suresh/outpost`. Dev builds publish automatically from `main` under `dev`. Stable releases publish manually from `main` under `latest`.
 - No AI attribution lines in commits, PRs or issues.
-
-## Status
-
-`0.0.26` is on `latest`. The dev channel comes next. The owner decides when to cut `0.1.0`.
 
 ## Terms
 

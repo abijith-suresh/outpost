@@ -1,0 +1,144 @@
+name: Publish
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/cli/**"
+      - "apps/manager/**"
+      - "package.json"
+      - "package-lock.json"
+      - "scripts/**"
+      - "LICENSE"
+      - "mise.toml"
+      - ".npmrc"
+      - ".github/workflows/publish.yml"
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Release channel
+        type: choice
+        required: true
+        default: stable
+        options:
+          - stable
+          - dev
+
+permissions: {}
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: publish
+    if: github.repository == 'abijith-suresh/outpost' && (github.ref == 'refs/heads/main' || inputs.channel == 'stable')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CHANNEL: ${{ inputs.channel || 'dev' }}
+      NPM_TAG: ${{ inputs.channel == 'stable' && 'latest' || 'dev' }}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Require main for stable releases
+        if: inputs.channel == 'stable' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Stable releases must run on main (selected ref: $GITHUB_REF)."
+          exit 1
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read versions from mise.toml
+        run: |
+          set -euo pipefail
+          for tool in node npm; do
+            version="$(sed -nE "s/^${tool}[[:space:]]*=[[:space:]]*\"([0-9.]+)\".*/\1/p" mise.toml)"
+            test -n "$version"
+            echo "${tool}_version=$version" >> "$GITHUB_ENV"
+          done
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.node_version }}
+          registry-url: https://registry.npmjs.org
+      - name: Install pinned npm
+        run: npm install --global "npm@${npm_version}"
+      - name: Resolve release version
+        id: version
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./apps/cli/package.json").version')"
+          if [[ "$CHANNEL" == stable ]]; then
+            package="@abijith-suresh/outpost@$version"
+            if result="$(npm view "$package" version 2>&1)"; then
+              echo "::error::$package already exists on npm. Merge a version bump before publishing."
+              exit 1
+            elif ! grep -q '^npm error code E404$' <<< "$result"; then
+              printf '%s\n' "$result" >&2
+              echo "::error::Could not check whether $package exists on npm."
+              exit 1
+            fi
+          else
+            next_patch="$(node -p '
+              const [major, minor, patch] = process.argv[1].split(/[.+-]/);
+              [major, minor, Number(patch) + 1].join(".");
+            ' "$version")"
+            version="$next_patch-dev.$(date -u +%Y%m%d).$GITHUB_RUN_NUMBER"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+      - name: Stamp dev version
+        if: inputs.channel != 'stable'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: npm pkg set version="$VERSION" --workspace @abijith-suresh/outpost
+      - name: Build and test CLI
+        run: |
+          npm run build --workspace @abijith-suresh/outpost
+          npm test
+      - name: Install Chromium for bundled manager acceptance
+        run: npm exec -- playwright install chromium
+      - name: Pack and smoke-test the installed CLI
+        run: |
+          set -euo pipefail
+          tarball="$(npm pack --ignore-scripts --workspace @abijith-suresh/outpost --pack-destination "$RUNNER_TEMP")"
+          echo "OUTPOST_TARBALL=$RUNNER_TEMP/$tarball" >> "$GITHUB_ENV"
+          npm run test:smoke -- --tarball "$RUNNER_TEMP/$tarball"
+      - name: Publish to npm
+        id: publish
+        if: inputs.channel == 'stable' || vars.NPM_PUBLISH_DEV == 'true'
+        run: npm publish "$OUTPOST_TARBALL" --tag "$NPM_TAG" --provenance --access public --ignore-scripts
+      - name: Summary
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          PUBLISHED: ${{ steps.publish.outcome == 'success' }}
+        run: |
+          if [[ "$PUBLISHED" == true ]]; then
+            echo "Published \`@abijith-suresh/outpost@$VERSION\` on the \`$CHANNEL\` channel under \`$NPM_TAG\`." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Built and tested \`$VERSION\` on the \`$CHANNEL\` channel. Set \`NPM_PUBLISH_DEV=true\` to publish dev builds." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  tag:
+    name: Tag stable release
+    needs: publish
+    if: inputs.channel == 'stable'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Push release tag
+        env:
+          VERSION: ${{ needs.publish.outputs.version }}
+        run: |
+          git tag "v$VERSION" "$GITHUB_SHA"
+          git push origin "refs/tags/v$VERSION"
