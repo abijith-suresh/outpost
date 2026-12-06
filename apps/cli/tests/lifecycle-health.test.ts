@@ -100,7 +100,7 @@ it("marks broken HEAD invalid in show and doctor while accepting changed branche
   git("symbolic-ref", "HEAD", "refs/heads/broken-unborn");
   expect(await showStatus()).toBe("invalid");
   output.mockClear();
-  expect(await runCli(["doctor", "--json"])).toBe(0);
+  expect(await runCli(["doctor", "--json"])).toBe(1);
   const doctor = JSON.parse(String(output.mock.calls[0][0])).data;
   expect(doctor.status).toBe("degraded");
   expect(doctor.unhealthyWorkspaceCount).toBe(1);

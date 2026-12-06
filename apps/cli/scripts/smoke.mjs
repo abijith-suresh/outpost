@@ -394,7 +394,7 @@ try {
   assertSuccess(discovery, "installed describe");
   const contract = JSON.parse(discovery.stdout).data;
   assert.equal(contract.cliVersion, version);
-  assert.equal(contract.contractVersion, "4.3.0");
+  assert.equal(contract.contractVersion, "4.4.0");
   assert.equal(contract.network, "explicit");
   assert.ok(contract.inputSchema.properties.options.properties["--ticket"]);
   assert.ok(contract.outputSchema.anyOf.length >= 2);
@@ -431,11 +431,31 @@ try {
   assert.ok(createError.error.message.includes("--type is required."));
   assert.ok(createError.error.message.includes("At least one --repo or --tag is required."));
 
-  console.log("Test: structured partial result exits 1");
+  console.log("Test: structured partial and doctor health results");
   const commandEnv = { OUTPOST_HOME: outpostHome };
+  const uninitializedDoctorResult = runInstalled(["doctor", "--json"], commandEnv);
+  assert.equal(uninitializedDoctorResult.status, 1);
+  assert.equal(uninitializedDoctorResult.stderr, "");
+  const uninitializedDoctor = JSON.parse(uninitializedDoctorResult.stdout);
+  assert.equal(uninitializedDoctor.ok, false);
+  assert.equal(uninitializedDoctor.command, "doctor");
+  assert.equal(uninitializedDoctor.exitCode, 1);
+  assert.equal(uninitializedDoctor.data.status, "not-initialized");
+  validateInstalled("doctor", uninitializedDoctor);
+
   const initResult = runInstalled(["init", "--json"], commandEnv);
   assert.equal(initResult.status, 0);
   assert.equal(initResult.stderr, "");
+
+  const healthyDoctorResult = runInstalled(["doctor", "--json"], commandEnv);
+  assert.equal(healthyDoctorResult.status, 0);
+  assert.equal(healthyDoctorResult.stderr, "");
+  const healthyDoctor = JSON.parse(healthyDoctorResult.stdout);
+  assert.equal(healthyDoctor.ok, true);
+  assert.equal(healthyDoctor.command, "doctor");
+  assert.equal(healthyDoctor.exitCode, 0);
+  assert.equal(healthyDoctor.data.status, "ok");
+  validateInstalled("doctor", healthyDoctor);
 
   const now = new Date(0).toISOString();
   const missingRemote = pathToFileURL(join(smokeRoot, "missing-repo")).href;
@@ -460,6 +480,17 @@ try {
       2
     )}\n`
   );
+
+  const degradedDoctorResult = runInstalled(["doctor", "--json"], commandEnv);
+  assert.equal(degradedDoctorResult.status, 1);
+  assert.equal(degradedDoctorResult.stderr, "");
+  const degradedDoctor = JSON.parse(degradedDoctorResult.stdout);
+  assert.equal(degradedDoctor.ok, false);
+  assert.equal(degradedDoctor.command, "doctor");
+  assert.equal(degradedDoctor.exitCode, 1);
+  assert.equal(degradedDoctor.data.status, "degraded");
+  assert.equal(degradedDoctor.data.missingRepoCount, 1);
+  validateInstalled("doctor", degradedDoctor);
 
   const partialResult = runInstalled(["repo", "fetch", "--all", "--json"], commandEnv);
   assert.equal(partialResult.status, 1);

@@ -22,12 +22,16 @@ setupAfterEach();
 function capture() {
   const info = vi.spyOn(console, "log").mockImplementation(() => undefined);
   const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
-  return async (args: string[], expected = 0) => {
+  return async (
+    args: string[],
+    expected = 0,
+    stream: "stdout" | "stderr" = expected ? "stderr" : "stdout"
+  ) => {
     info.mockClear();
     error.mockClear();
     expect(await runCli([...args, "--json"])).toBe(expected);
-    expect(expected ? info : error).not.toHaveBeenCalled();
-    const output = JSON.parse(String((expected ? error : info).mock.calls[0][0]));
+    expect(stream === "stderr" ? info : error).not.toHaveBeenCalled();
+    const output = JSON.parse(String((stream === "stderr" ? error : info).mock.calls[0][0]));
     const schema = JSON.parse(
       readFileSync(
         path.join(GUIDANCE_PATHS.schemasPath, `${output.command.replaceAll(" ", "-")}.output.json`),
@@ -116,7 +120,7 @@ describe("bundled offline guidance", () => {
 
   it("describes counts as finite nonnegative safe integers", async () => {
     process.env.OUTPOST_HOME = path.join(createTempDir(), "not-initialized");
-    const result = await capture()(["doctor"]);
+    const result = await capture()(["doctor"], 1, "stdout");
     const schema = JSON.parse(
       readFileSync(path.join(GUIDANCE_PATHS.schemasPath, "doctor.output.json"), "utf8")
     );

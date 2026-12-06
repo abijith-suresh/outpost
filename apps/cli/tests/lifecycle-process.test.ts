@@ -212,6 +212,7 @@ describe("cancellation and recovery subprocesses", () => {
     for (const repo of repos)
       expect(git(repo.managedRepoPath, "for-each-ref", "refs/heads/fix/TERM")).toBe("");
     const doctor = await launch(["doctor"]).done;
+    expect(doctor.code).toBe(1);
     expect(doctor.stderr).toBe("");
     expect(
       JSON.parse(doctor.stdout).data.operationRecords.some(
@@ -284,7 +285,9 @@ describe("cancellation and recovery subprocesses", () => {
       phase: "intent",
       managedRepoPath: repos[1].managedRepoPath,
     });
-    const doctor = JSON.parse((await launch(["doctor"]).done).stdout).data;
+    const doctorResult = await launch(["doctor"]).done;
+    expect(doctorResult.code).toBe(1);
+    const doctor = JSON.parse(doctorResult.stdout).data;
     expect(doctor.status).toBe("degraded");
     expect(doctor.operationRecords.map((record: { kind: string }) => record.kind)).toEqual(
       expect.arrayContaining(["home-lock", "ticket-lock", "operation"])
@@ -496,7 +499,9 @@ describe("create rollback operation ownership", () => {
         expect(existsSync(path.join(home, ".mutation.lock"))).toBe(false);
         expect(existsSync(path.join(home, "workspaces", ".foreign.lock"))).toBe(false);
         expect(existsSync(path.join(home, "workspaces", "FOREIGN.json"))).toBe(false);
-        const doctor = JSON.parse((await launch(["doctor"]).done).stdout).data;
+        const doctorResult = await launch(["doctor"]).done;
+        expect(doctorResult.code).toBe(1);
+        const doctor = JSON.parse(doctorResult.stdout).data;
         expect(doctor.status).toBe("degraded");
         const operation = doctor.operationRecords.find(
           (record: { kind: string }) => record.kind === "operation"

@@ -92,11 +92,12 @@ Read [commands](references/commands.md) for syntax and
 
 ## Interpret the result before retrying
 
-Success JSON has `ok: true` and exit code 0. Partial fetch/removal or a resume
-result that is partial/not-ready has
-`ok: false`, `data` and exit code 1 on stdout. Inspect per-repository results or
-`completed`, `remaining` and diagnostics; do not treat a partial result as a
-complete rollback. Errors without results are JSON on stderr with a stable
+Success JSON has `ok: true` and exit code 0. Partial fetch/removal, a resume
+result that is partial/not-ready, or an unhealthy doctor result
+(`not-initialized`, `degraded`, or `error: ...`) has
+`ok: false`, `data` and exit code 1 on stdout. Inspect per-repository results,
+`completed`/`remaining`, or doctor `status` and `diagnostics`; do not treat a
+partial result as a complete rollback. Errors without results are JSON on stderr with a stable
 command `code` plus `reason`, `retryable` and `action`.
 
 A dry run is an advisory snapshot. Execution rechecks state under locks.
