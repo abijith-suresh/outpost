@@ -42,7 +42,7 @@ Commands:
   guidance preview --ticket <id> --type <branch-type> [--repo <id> ...] [--tag <tag> ...] [--base-source <source>] [--base <ref>] [--json]
                        Preview factual workspace AGENTS.md without writing
   new <ticket> [--type <branch-type>] [--repo <id> ...] [--base <ref>] [--dry-run] [--json]
-                         Create a ticket workspace with default feat/<ticket> and interactive repo selection
+                         Create a ticket workspace for managed repositories using feat/<ticket> by default; use outpost create with --base-source for registered local clones
   create --ticket <id> --type <branch-type> [--repo <id> ...] [--tag <tag> ...] [--base-source <source>] [--base <ref>] [--reuse-branch <name>] [--dry-run] [--json]
                          Create worktrees for imported repositories
   doctor [--json]      Report local CLI environment status
@@ -94,9 +94,9 @@ Low-friction daily workspace creation built on the same validated creation core,
 
 - **Branch naming:** Defaults `--type` to `feat`, creating `<type>/<ticket>` (for example, `feat/PROJ-123`). Pass `--type <branch-type>` to override `feat`.
 - **Base selection and network safety:** Uses cached remote refs (`cached-remote`) and never fetches implicitly. Pass `--base <ref>` to override each repository's recorded managed HEAD branch.
-- **Interactive repository selection:** On an interactive terminal (without `--json`) when no `--repo` flag is provided, opens a multi-select checkbox prompt listing active repositories in registry / `repo list` order. Every repository starts unchecked, at least one selection is required, and you may deliberately select all repositories. Selected repositories are returned in deterministic registry/display order. Cancelling (`SIGINT`, `Ctrl+C`, `Ctrl+D`/EOF, or closed input) aborts cleanly without mutating state.
+- **Interactive repository selection:** On an interactive terminal (without `--json`) when no `--repo` flag is provided, opens a multi-select checkbox prompt listing active managed repositories in registry order. Every repository starts unchecked, at least one selection is required, and you may deliberately select all repositories. Selected repositories are returned in deterministic registry/display order. Cancelling (`SIGINT`, `Ctrl+C`, `Ctrl+D`/EOF, or closed input) aborts cleanly without mutating state.
 - **Explicit non-interactive selection:** Repeated `--repo <id>` flags bypass the interactive prompt and preserve CLI argument order. Non-interactive or `--json` invocations without at least one `--repo` fail with an actionable error and never prompt.
-- **Advanced options:** Use `outpost create` when you need `--tag`, `--base-source local` or `fresh-remote`, `--remote`, or `--reuse-branch`.
+- **Managed repositories only:** `outpost new` operates on managed mirrors (`repo add`). Use `outpost create` with `--base-source` for registered local clones (`local:<id>`), `--tag`, `--remote`, or `--reuse-branch`.
 
 ### Create
 

@@ -91,6 +91,14 @@ export function runNew(
     });
     yield* validateBranchName(`${parsedArgs.type}/${parsedArgs.ticket}`);
 
+    if (parsedArgs.repoIds.some((id) => id.startsWith("local:"))) {
+      return yield* Effect.fail(
+        newUsageError(
+          "Registered local clones (local:<id>) are not supported by `outpost new`. Use `outpost create` with `--base-source` for registered local clones."
+        )
+      );
+    }
+
     const outpostHome = yield* resolveOutpostHome();
     yield* checkEarlyManifestConflict(outpostHome, parsedArgs.ticket);
 
@@ -109,18 +117,17 @@ export function runNew(
           (error) => new CreateError({ message: error.message, ...domainDetails(error) })
         )
       );
-      const availableRepos = [...registry.repos, ...(registry.borrowedRepositories ?? [])].map(
-        (repo) => ({
-          id: repo.id,
-          name: repo.name,
-        })
-      );
+      const availableRepos = registry.repos.map((repo) => ({
+        id: repo.id,
+        name: repo.name,
+      }));
 
       if (availableRepos.length === 0) {
         return yield* Effect.fail(
           new CreateError({
             ...reasonDetails("repo-missing"),
-            message: "No repos are available. Run `outpost repo add <path>` first.",
+            message:
+              "No repos are available. Run `outpost repo add <path>` first, or use `outpost create` with `--base-source` for registered local clones.",
           })
         );
       }

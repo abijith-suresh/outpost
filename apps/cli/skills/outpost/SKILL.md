@@ -29,10 +29,12 @@ Read [commands](references/commands.md) for syntax and
   `outpost new <ticket> --repo <id> --dry-run --json` (defaults `--type` to
   `feat` and `--base-source` to `cached-remote`, never fetches, and requires
   explicit `--repo` flags when non-interactive or `--json`; interactive terminal
-  invocations without `--repo` prompt with nothing preselected). Use repeated
+  invocations without `--repo` prompt with nothing preselected). `outpost new`
+  supports managed repositories only. Use repeated
   `--repo` options for multiple repositories (preserving CLI order), then run
-  without `--dry-run`. For explicit `--tag`, `--base-source` (`local` or
-  `fresh-remote`), `--remote`, or `--reuse-branch`, use the lower-level
+  without `--dry-run`. For registered local clones (`local:<id>`), `--tag`,
+  `--base-source` (`local` or `fresh-remote`), `--remote`, or `--reuse-branch`,
+  use the lower-level
   `outpost create --ticket <ticket> --type <type> --repo <id> --dry-run --json`
   command. Both commands share the same creation core.
   Use `--base <ref>` to choose a ref; omitted refs use each repository's recorded

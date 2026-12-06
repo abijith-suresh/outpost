@@ -145,7 +145,7 @@ Side effects: exported-guidance.
 Usage:
   outpost new <ticket> [--type <branch-type>] [--repo <id> ...] [--base <ref>] [--dry-run] [--json]
 
-Create a ticket workspace using feat/<ticket> by default and interactive repository selection
+Create a ticket workspace for managed repositories using feat/<ticket> by default; use outpost create with --base-source for registered local clones
 
   mutation: true
   interactive: yes
@@ -157,7 +157,7 @@ Arguments:
 
 Options:
   --type <branch-type>  Branch type prefix (defaults to feat)
-  --repo <id>  Repository identifier (repeatable; prompts interactively when omitted) (repeatable)
+  --repo <id>  Managed repository identifier (repeatable; prompts interactively when omitted) (repeatable)
   --base <ref>  Base ref (defaults to each repository's recorded managed HEAD branch)
   --dry-run  Validate without creating
   --json  Output as JSON

@@ -193,7 +193,7 @@ describe("outpost new", () => {
     }
   });
 
-  it("prompts interactively with all active repos unchecked and returns deterministic registry order", async () => {
+  it("prompts interactively with managed repos unchecked, excludes borrowed clones, and returns deterministic registry order", async () => {
     const tempHome = createTempDir("outpost-test-");
     process.env.OUTPOST_HOME = tempHome;
     await runCli(["init"]);
@@ -223,11 +223,12 @@ describe("outpost new", () => {
     Object.defineProperty(process.stdin, "isTTY", { configurable: true, value: true });
     Object.defineProperty(process.stdout, "isTTY", { configurable: true, value: true });
 
-    // Simulate click order returning [betaId, alphaId] instead of registry order [alphaId, betaId].
+    // Selector must only list managed repositories (excluding borrowed clones like gammaId).
     const selectSpy = vi
       .spyOn(NewSelector, "selectReposForNew")
       .mockImplementation(async ({ availableRepos }) => {
-        expect(availableRepos.map((r) => r.id)).toEqual([alphaId, betaId, gammaId]);
+        expect(availableRepos.map((r) => r.id)).toEqual([alphaId, betaId]);
+        expect(availableRepos.some((r) => r.id === gammaId)).toBe(false);
         const choices = NewSelector.buildRepoSelectionChoices(availableRepos);
         expect(choices.every((c) => c.checked === false)).toBe(true);
         expect(choices[0]?.name).toContain("alpha");
@@ -515,6 +516,71 @@ describe("outpost new", () => {
       restoreTtyProperty(process.stdin, stdinDescriptor);
       restoreTtyProperty(process.stdout, stdoutDescriptor);
     }
+  });
+
+  it("fails clearly when interactive new has no managed repos even if borrowed clones are registered", async () => {
+    const tempHome = createTempDir("outpost-test-");
+    process.env.OUTPOST_HOME = tempHome;
+    await runCli(["init"]);
+
+    const gamma = createTempDir("outpost-borrowed-");
+    execFileSync("git", ["init"], { cwd: gamma });
+    execFileSync("git", ["config", "user.name", "Outpost Test"], { cwd: gamma });
+    execFileSync("git", ["config", "user.email", "outpost@example.com"], { cwd: gamma });
+    await commitFile(gamma, "README.md", "# gamma\n", "initial");
+    await runCli(["repo", "register", gamma, "--name", "gamma"]);
+
+    const stdinDescriptor = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
+    const stdoutDescriptor = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
+    Object.defineProperty(process.stdin, "isTTY", { configurable: true, value: true });
+    Object.defineProperty(process.stdout, "isTTY", { configurable: true, value: true });
+
+    const selectSpy = vi.spyOn(NewSelector, "selectReposForNew");
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    try {
+      const exitCode = await runCli(["new", "NOMANAGED-1"]);
+      expect(exitCode).toBe(1);
+      expect(selectSpy).not.toHaveBeenCalled();
+      expect(errorSpy.mock.calls[0]?.[0]).toContain("No repos are available.");
+      expect(errorSpy.mock.calls[0]?.[0]).toContain("outpost create");
+      expect(errorSpy.mock.calls[0]?.[0]).toContain("--base-source");
+      expect(existsSync(path.join(tempHome, "worktrees", "NOMANAGED-1"))).toBe(false);
+      expect(existsSync(path.join(tempHome, "workspaces", "NOMANAGED-1.json"))).toBe(false);
+    } finally {
+      restoreTtyProperty(process.stdin, stdinDescriptor);
+      restoreTtyProperty(process.stdout, stdoutDescriptor);
+    }
+  });
+
+  it("refuses explicit --repo local:<id> before mutation and directs to outpost create with --base-source", async () => {
+    const tempHome = createTempDir("outpost-test-");
+    process.env.OUTPOST_HOME = tempHome;
+    await runCli(["init"]);
+
+    const gamma = createTempDir("outpost-borrowed-");
+    execFileSync("git", ["init"], { cwd: gamma });
+    execFileSync("git", ["config", "user.name", "Outpost Test"], { cwd: gamma });
+    execFileSync("git", ["config", "user.email", "outpost@example.com"], { cwd: gamma });
+    await commitFile(gamma, "README.md", "# gamma\n", "initial");
+
+    const infoSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    expect(await runCli(["repo", "register", gamma, "--name", "gamma", "--json"])).toBe(0);
+    const localId = JSON.parse(String(infoSpy.mock.calls[0]?.[0])).data.repository.id as string;
+
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const exitCode = await runCli(["new", "BORROWED-1", "--repo", localId, "--json"]);
+    expect(exitCode).toBe(1);
+    const parsed = JSON.parse(String(errorSpy.mock.calls[0]?.[0]));
+    expect(parsed.ok).toBe(false);
+    expect(parsed.command).toBe("new");
+    expect(parsed.error.code).toBe("NEW_FAILED");
+    expect(parsed.error.reason).toBe("invalid-arguments");
+    expect(parsed.error.message).toContain("outpost create");
+    expect(parsed.error.message).toContain("--base-source");
+    expect(existsSync(path.join(tempHome, "worktrees", "BORROWED-1"))).toBe(false);
+    expect(existsSync(path.join(tempHome, "workspaces", "BORROWED-1.json"))).toBe(false);
+    expect(existsSync(path.join(tempHome, ".mutation.lock"))).toBe(false);
   });
 
   it("supports --dry-run without writing directories, branches, or manifests", async () => {

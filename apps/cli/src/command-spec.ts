@@ -188,7 +188,7 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
   {
     path: ["new"],
     description:
-      "Create a ticket workspace using feat/<ticket> by default and interactive repository selection",
+      "Create a ticket workspace for managed repositories using feat/<ticket> by default; use outpost create with --base-source for registered local clones",
     arguments: [
       {
         name: "ticket",
@@ -206,7 +206,8 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
       {
         name: "--repo",
         valueName: "id",
-        description: "Repository identifier (repeatable; prompts interactively when omitted)",
+        description:
+          "Managed repository identifier (repeatable; prompts interactively when omitted)",
         required: false,
         repeatable: true,
       },
