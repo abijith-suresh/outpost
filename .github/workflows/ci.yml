@@ -45,7 +45,7 @@ jobs:
               echo "$1=false" >> "$GITHUB_OUTPUT"
             fi
           }
-          filter cli 'apps/(cli|manager)/|scripts/|LICENSE$|\.github/workflows/publish\.yml$'
+          filter cli 'apps/(cli|manager)/|packages/design/|scripts/|LICENSE$|\.github/workflows/publish\.yml$'
           filter website 'apps/website/'
 
   dependency-review:
@@ -56,50 +56,15 @@ jobs:
     with:
       fail-on-severity: high
 
-  changeset-policy:
-    name: Changeset policy
-    if: github.event_name == 'pull_request'
+  changeset:
+    name: changeset
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 5
     permissions:
       contents: read
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Read versions from mise.toml
-        run: |
-          set -euo pipefail
-          for tool in node npm; do
-            version="$(sed -nE "s/^${tool}[[:space:]]*=[[:space:]]*\"([0-9.]+)\".*/\1/p" mise.toml)"
-            test -n "$version"
-            echo "${tool}_version=$version" >> "$GITHUB_ENV"
-          done
-      - name: Setup Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: ${{ env.node_version }}
-          cache: npm
-      - name: Install pinned npm and dependencies
-        run: |
-          npm install --global "npm@${npm_version}"
-          npm ci --ignore-scripts
-      - name: Check Changeset policy
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          BASE_REPO: ${{ github.event.pull_request.base.repo.full_name }}
-        run: |
-          npm run changeset:check -- \
-            --base "$BASE_SHA" \
-            --head "$HEAD_SHA" \
-            --head-ref "$HEAD_REF" \
-            --head-repo "$HEAD_REPO" \
-            --base-repo "$BASE_REPO"
+      - name: Require a changeset for changed versioned packages
+        uses: abijith-suresh/workflows/.github/actions/changeset@17bb343baf493ec40eebfa542a83e929affd5d1d # v0.10.0
 
   cli-quality:
     name: cli-quality
@@ -339,25 +304,12 @@ jobs:
   gate:
     name: gate
     if: ${{ !cancelled() }}
-    needs: [changes, dependency-review, changeset-policy, cli, website]
+    needs: [changes, dependency-review, changeset, cli, website]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: Collect required job results
-        id: required
-        env:
-          NEEDS_JSON: ${{ toJSON(needs) }}
-        run: |
-          set -euo pipefail
-          required="$(jq -c --arg event "$GITHUB_EVENT_NAME" '
-            if $event != "pull_request" and .["changeset-policy"].result == "skipped"
-            then del(.["changeset-policy"])
-            else .
-            end
-          ' <<< "$NEEDS_JSON")"
-          echo "needs=$required" >> "$GITHUB_OUTPUT"
       - name: Require every job to succeed
         uses: abijith-suresh/workflows/.github/actions/gate@c299f85c6c0c73fff9b2a1e420484f5bdb482ff1 # v0.9.0
         with:
-          needs: ${{ steps.required.outputs.needs }}
+          needs: ${{ toJSON(needs) }}

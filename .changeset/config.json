@@ -8,5 +8,25 @@
   "baseBranch": "main",
   "updateInternalDependencies": "patch",
   "ignore": [],
-  "privatePackages": false
+  "privatePackages": false,
+  "changedFilePatterns": [
+    "src/**",
+    "scripts/**",
+    "skills/**",
+    "man/**",
+    "schemas/**",
+    "fonts/**",
+    "package.json",
+    "tsconfig.json",
+    "index.html",
+    "vite.config.ts",
+    "*.css",
+    "!**/*.test.*",
+    "!scripts/*smoke*.mjs",
+    "!scripts/fresh-fixtures.*",
+    "!scripts/fixtures/**",
+    "!scripts/benchmark.mjs",
+    "!scripts/vitest.mjs",
+    "!scripts/runtime-dependencies.mjs"
+  ]
 }
