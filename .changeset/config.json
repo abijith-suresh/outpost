@@ -26,6 +26,7 @@
     "!scripts/fresh-fixtures.*",
     "!scripts/fixtures/**",
     "!scripts/benchmark.mjs",
-    "!scripts/vitest.mjs"
+    "!scripts/vitest.mjs",
+    "!scripts/runtime-dependencies.mjs"
   ]
 }
