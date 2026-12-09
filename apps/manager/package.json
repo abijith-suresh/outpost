@@ -8,6 +8,7 @@
     "verify": "node ../../scripts/check-lock.mjs --shell \"npm run typecheck && npm run build\""
   },
   "dependencies": {
+    "@outpost/design": "*",
     "solid-js": "1.9.20"
   },
   "devDependencies": {
