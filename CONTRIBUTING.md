@@ -20,7 +20,7 @@ root npm lockfile for all workspaces.
 | --- | --- |
 | `apps/cli` | TypeScript and Effect CLI, tests and shipped guidance. The only published package, `@abijith-suresh/outpost`. |
 | `apps/manager` | Private Solid/Vite manager. The CLI build bundles its production assets. |
-| `apps/website` | Private Astro site deployed to GitHub Pages. |
+| `apps/website` | Private Astro site deployed to Vercel (previews on every PR). |
 
 Use relative `.js` import specifiers for ESM. Model fallible command work with
 Effect and use typed errors. Keep Git and filesystem behavior covered by tests.

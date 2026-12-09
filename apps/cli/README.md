@@ -386,7 +386,7 @@ Initialization writes the registry before the config marker. If the config write
 
 ## Website
 
-The marketing landing page is built with Astro and deployed to GitHub Pages at [abijith-suresh.github.io/outpost](https://abijith-suresh.github.io/outpost/). See the [Pages workflow](https://github.com/abijith-suresh/outpost/blob/main/.github/workflows/pages.yml) for deployment behavior.
+The marketing landing page is built with Astro and deployed to Vercel, with a preview deployment for every pull request that touches it.
 
 ### Machine contract and removal previews
 

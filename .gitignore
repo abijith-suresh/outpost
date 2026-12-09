@@ -3,3 +3,5 @@ dist/
 coverage/
 .astro/
 .changeset/pre.json
+.vercel
+.env*
