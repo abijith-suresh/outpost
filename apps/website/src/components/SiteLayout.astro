@@ -53,21 +53,16 @@ const schema = JSON.stringify(
   </head>
   <body>
     <a href="#main-content" class="skip-link">Skip to content</a>
-    <header class="site-nav" data-nav>
+    <header class="site-header">
       <div class="wrap">
         <a class="brand" href="/" aria-label="Outpost home">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M5 22V3" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-            <path d="M6 3.5h12l-3 4 3 4H6z" fill="oklch(62% 0.19 40)" />
+            <path d="M6 3.5h12l-3 4 3 4H6z" fill="oklch(55% 0.17 38)" />
           </svg>
           Outpost
         </a>
-        <nav class="nav-links" aria-label="Primary">
-          <a class="nav-section" href="#problem">Why</a>
-          <a class="nav-section" href="#day">How it works</a>
-          <a class="nav-section" href="#fit">Is it for you</a>
-          <a href={repoUrl}>GitHub</a>
-        </nav>
+        <nav aria-label="Primary"><a href={repoUrl}>GitHub</a></nav>
       </div>
     </header>
     <main id="main-content">
@@ -75,7 +70,7 @@ const schema = JSON.stringify(
     </main>
     <footer class="site-footer">
       <div class="wrap">
-        <span>Outpost · MIT licensed · Runs on your machine</span>
+        <a class="brand" href="/" aria-label="Outpost home">Outpost</a>
         <nav aria-label="Footer">
           <a href={repoUrl}>GitHub</a>
           <a href="https://www.npmjs.com/package/@abijith-suresh/outpost">npm</a>
@@ -101,11 +96,6 @@ const schema = JSON.stringify(
     button.setAttribute("data-copied", "");
     window.setTimeout(() => button.removeAttribute("data-copied"), 1600);
   });
-
-  const nav = document.querySelector("[data-nav]");
-  const onScroll = () => nav?.toggleAttribute("data-scrolled", window.scrollY > 8);
-  onScroll();
-  window.addEventListener("scroll", onScroll, { passive: true });
 
   const reveal = new IntersectionObserver(
     (entries) => {

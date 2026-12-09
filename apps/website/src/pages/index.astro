@@ -3,68 +3,77 @@ import Contours from "../components/Contours.astro";
 import Install from "../components/Install.astro";
 import SiteLayout from "../components/SiteLayout.astro";
 
-const repoUrl = "https://github.com/abijith-suresh/outpost";
-
 const pains = [
   {
     title: "You stop to switch.",
-    body: "A review lands on yesterday's ticket. You stash, switch branches, reinstall, lose your place, then do it all again in reverse.",
+    body: "A review lands on yesterday's ticket. You stash, switch branches, reinstall and lose your place.",
   },
   {
-    title: "Agents share one desk.",
-    body: "Two coding agents in one checkout edit the same files and run each other's half-finished tests. Each needs its own folder, not just its own branch.",
+    title: "Agents share one checkout.",
+    body: "Two coding agents in one folder edit the same files and run each other's half-finished tests.",
   },
   {
-    title: "Tickets don't stay in one repo.",
-    body: "The fix touches the API, the web app and a shared library. That's three branches to name the same way and three places to clean up afterwards.",
+    title: "Tickets span repos.",
+    body: "One fix touches the API, the web app and a shared library: three branches to create and clean up.",
   },
 ];
 
 const steps = [
   {
     title: "Start",
-    when: "Morning",
     command: "outpost new PROJ-123",
-    body: "Pick the repos the ticket needs from a list. Each one gets its own checkout on feat/PROJ-123, together in one folder.",
+    body: "Pick the repos the ticket needs. Each gets its own checkout on feat/PROJ-123, together in one folder.",
   },
   {
-    title: "Hand off",
-    when: "All day",
+    title: "Work",
     command: "cd ~/.outpost/worktrees/PROJ-123",
-    body: "Open the folder in your editor or point an agent at it. Start the next ticket in another folder while this one runs.",
+    body: "Open the folder in your editor or hand it to an agent. Start the next ticket alongside it.",
   },
   {
-    title: "Come back",
-    when: "Next day",
+    title: "Resume",
     command: "outpost workspace resume PROJ-123",
-    body: "See where every repo stands before you continue: branch, new commits, uncommitted work. It only reads, never changes.",
+    body: "See where every repo stands before you continue. It only reads.",
   },
   {
     title: "Clean up",
-    when: "Merged",
     command: "outpost workspace remove PROJ-123",
-    body: "Remove the checkouts once the work has landed. If anything is still uncommitted, Outpost stops and tells you where.",
+    body: "Remove the checkouts once the work has landed.",
+  },
+];
+
+const agentPoints = [
+  {
+    title: "A map in every workspace",
+    body: "Each workspace has an AGENTS.md with the ticket, the branch and every repo folder, so agents don't have to guess.",
+  },
+  {
+    title: "One folder per agent",
+    body: "Separate folders mean separate files, builds and test runs. Agents on different tickets never collide.",
+  },
+  {
+    title: "Agents can drive it",
+    body: "Every command can answer in JSON, and Outpost ships a skill that teaches agents to use it.",
   },
 ];
 
 const promises = [
   {
     title: "Uncommitted work stops a removal.",
-    body: "Outpost checks every repo in the workspace first. One dirty checkout and nothing gets deleted.",
+    body: "One dirty checkout and nothing gets deleted.",
     refusal:
       "Worktree ~/.outpost/worktrees/PROJ-123/web has uncommitted changes. Refusing removal. Commit or discard changes first.",
   },
   {
     title: "It only deletes what it made.",
-    body: "A folder that happens to have the right name isn't proof. If Outpost can't show it created something, it leaves it alone and says so.",
+    body: "If Outpost can't show it created something, it leaves it alone.",
   },
   {
     title: "No surprise network calls.",
-    body: "New workspaces start from what you already fetched. Outpost talks to your remote only when you ask for a fresh base.",
+    body: "New workspaces start from what you've already fetched, unless you ask for a fresh base.",
   },
   {
-    title: "Nothing runs in the background.",
-    body: "No account, no server, no daemon. It's plain Git on your machine. The optional browser view runs only while you keep `outpost manage` open.",
+    title: "Nothing in the background.",
+    body: "No account, no server, no daemon. Plain Git on your machine.",
   },
 ];
 ---
@@ -77,32 +86,21 @@ const promises = [
     <Contours />
     <div class="wrap hero-grid">
       <div>
-        <span class="label rise" style="--i:0">Local CLI for multi-repo work</span>
-        <h1 class="rise" style="--i:1">
+        <h1 class="rise" style="--i:0">
           Every ticket gets its own workspace, <em>across every repo it touches.</em>
         </h1>
-        <p class="lede rise" style="--i:2">
-          Outpost sets up one folder per ticket with a fresh branch in each repository the work
-          needs. Run three tickets, or three coding agents, side by side without stashing, switching
-          branches or overwriting each other's changes.
+        <p class="lede rise" style="--i:1">
+          One folder per ticket, with a fresh branch in each repository the work needs. Run several
+          tickets, or several coding agents, side by side without stashing or switching branches.
         </p>
-        <div class="cta-row rise" style="--i:3">
+        <div class="rise" style="--i:2">
           <Install />
-          <a class="button-quiet" href={repoUrl}>
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-              <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"></path>
-            </svg>
-            View on GitHub
-          </a>
         </div>
-        <p class="fine rise" style="--i:4">
-          Needs Node.js 24 and Git. macOS, Linux and Windows. Free and MIT licensed.
-        </p>
       </div>
 
-      <div class="specimen rise" style="--i:3">
+      <div class="specimen rise" style="--i:2">
         <div class="terminal" role="img" aria-label="Terminal running outpost new PROJ-123, creating three checkouts on branch feat/PROJ-123">
-          <div class="terminal-bar"><i></i><i></i><i></i><span>~/code</span></div>
+          <div class="terminal-bar"><i></i><i></i><i></i></div>
           <pre><span class="t-prompt">$</span> outpost new PROJ-123
 <span class="t-ok">?</span> Select repositories for this workspace: <span class="t-ok">api, web, shared</span>
 
@@ -115,32 +113,29 @@ const promises = [
 <span class="t-dim">-</span> shared  <span class="t-dim">base: main</span></pre>
         </div>
         <div class="tree-card" aria-label="Two ticket workspaces side by side">
-          <span class="label">Your week, in folders</span>
           <pre>~/.outpost/worktrees/
-├── PROJ-123/  <span class="tree-branch">feat/PROJ-123</span>
+├── PROJ-123/  <span class="accent">feat/PROJ-123</span>
 │   ├── AGENTS.md
 │   ├── api/
 │   ├── web/
 │   └── shared/
-└── PROJ-140/  <span class="tree-branch">fix/PROJ-140</span>
+└── PROJ-140/  <span class="accent">fix/PROJ-140</span>
     ├── AGENTS.md
-    └── api/   <span class="tree-faint">← same repo, own copy</span></pre>
+    └── api/</pre>
         </div>
       </div>
     </div>
   </section>
 
-  <section class="section" id="problem" aria-labelledby="problem-title">
+  <section class="section" aria-labelledby="problem-title">
     <div class="wrap">
-      <div class="section-head" data-reveal>
-        <span class="label">The problem</span>
-        <h2 id="problem-title">A checkout can be on one branch. <em>Your week can't.</em></h2>
-      </div>
-      <div class="pains">
+      <h2 id="problem-title" data-reveal>
+        A checkout can be on one branch. <em>Your week can't.</em>
+      </h2>
+      <div class="grid-3">
         {
           pains.map((pain, i) => (
-            <article class="pain" data-reveal style={`--i:${i}`}>
-              <span class="num">0{i + 1}</span>
+            <article class="cell" data-reveal style={`--i:${i}`}>
               <h3>{pain.title}</h3>
               <p>{pain.body}</p>
             </article>
@@ -150,25 +145,15 @@ const promises = [
     </div>
   </section>
 
-  <section class="section" id="day" aria-labelledby="day-title">
+  <section class="section" aria-labelledby="day-title">
     <div class="wrap">
-      <div class="section-head" data-reveal>
-        <span class="label">How it fits your day</span>
-        <h2 id="day-title">One ticket, one folder, <em>start to finish.</em></h2>
-        <p class="section-intro">
-          Your own clones stay where they are. Outpost keeps its copies in a folder of its own, so
-          nothing you're doing in <code>~/code</code> changes.
-        </p>
-      </div>
-      <ol class="day">
+      <h2 id="day-title" data-reveal>One ticket, one folder, <em>start to finish.</em></h2>
+      <ol class="grid-4">
         {
           steps.map((step, i) => (
-            <li class="step" data-reveal style={`--i:${i}`}>
-              <div class="step-top">
-                <h3>{step.title}</h3>
-                <span class="when">{step.when}</span>
-              </div>
-              <code translate="no">{step.command}</code>
+            <li class="card" data-reveal style={`--i:${i}`}>
+              <h3>{step.title}</h3>
+              <code class="cmd" translate="no">{step.command}</code>
               <p>{step.body}</p>
             </li>
           ))
@@ -177,43 +162,23 @@ const promises = [
     </div>
   </section>
 
-  <section class="section" id="agents" aria-labelledby="agents-title">
+  <section class="section" aria-labelledby="agents-title">
     <div class="wrap split">
       <div data-reveal>
-        <span class="label">Made for coding agents</span>
-        <h2 id="agents-title" style="margin: 1rem 0 2rem">
-          Your agent starts out <em>knowing where it is.</em>
-        </h2>
-        <ul class="points">
-          <li>
-            <span class="mark">A</span>
-            <strong>A map in every workspace.</strong>
-            <p>
-              Each workspace has an <code>AGENTS.md</code> listing the ticket, the branch and every
-              repo folder. Agents that follow the AGENTS.md convention read it on startup, so they
-              don't have to guess.
-            </p>
-          </li>
-          <li>
-            <span class="mark">B</span>
-            <strong>One agent per ticket, no collisions.</strong>
-            <p>
-              Separate folders mean separate files, builds and test runs. Start a second agent on
-              another ticket without touching the first one's work.
-            </p>
-          </li>
-          <li>
-            <span class="mark">C</span>
-            <strong>Agents can drive it too.</strong>
-            <p>
-              Every command can answer in JSON, and Outpost ships a skill file that teaches agents
-              how to create, check and clean up workspaces on their own.
-            </p>
-          </li>
+        <h2 id="agents-title">Your agent starts out <em>knowing where it is.</em></h2>
+        <ul class="stack">
+          {
+            agentPoints.map((point) => (
+              <li>
+                <h3>{point.title}</h3>
+                <p>{point.body}</p>
+              </li>
+            ))
+          }
         </ul>
       </div>
-      <figure class="doc-card" data-reveal style="--i:1; margin: 0">
-        <header><span>PROJ-123/AGENTS.md</span><span>written by Outpost</span></header>
+      <figure class="doc-card" data-reveal style="--i:1">
+        <header>PROJ-123/AGENTS.md</header>
         <pre><span class="h"># Outpost Workspace</span>
 
 This directory coordinates one ticket workspace.
@@ -228,36 +193,27 @@ It is not a Git repository.
 
 <span class="h">## Workspace</span>
 
-    <span class="k">ticket:</span> "PROJ-123"
-    <span class="k">expectedBranch:</span> "feat/PROJ-123"
+    <span class="accent">ticket:</span> "PROJ-123"
+    <span class="accent">expectedBranch:</span> "feat/PROJ-123"
 
 <span class="h">### Repository 1</span>
 
-    <span class="k">name:</span> "api"
-    <span class="k">worktree:</span> "./api"
-    <span class="k">baseSelection:</span> "main"
-<span class="c">…</span></pre>
+    <span class="accent">name:</span> "api"
+    <span class="accent">worktree:</span> "./api"</pre>
       </figure>
     </div>
   </section>
 
-  <section class="section band" id="safety" aria-labelledby="safety-title">
+  <section class="section band" aria-labelledby="safety-title">
     <Contours rings={9} />
     <div class="wrap">
-      <div class="section-head" data-reveal>
-        <span class="label">Safe by default</span>
-        <h2 id="safety-title">It won't throw away <em>your work.</em></h2>
-        <p class="section-intro">
-          Cleaning up after a dozen tickets is where work usually gets lost. Outpost assumes anything
-          it can't account for is yours.
-        </p>
-      </div>
-      <div class="promises">
+      <h2 id="safety-title" data-reveal>It won't throw away <em>your work.</em></h2>
+      <div class="grid-2">
         {
           promises.map((promise, i) => (
-            <article class="promise" data-reveal style={`--i:${i % 2}`}>
+            <article class="cell" data-reveal style={`--i:${i % 2}`}>
               <h3>{promise.title}</h3>
-              <p set:html={promise.body.replace(/`([^`]+)`/g, "<code>$1</code>")} />
+              <p>{promise.body}</p>
               {promise.refusal && <p class="refusal">{promise.refusal}</p>}
             </article>
           ))
@@ -266,52 +222,41 @@ It is not a Git repository.
     </div>
   </section>
 
-  <section class="section" id="fit" aria-labelledby="fit-title">
+  <section class="section" aria-labelledby="fit-title">
     <div class="wrap">
-      <div class="section-head" data-reveal>
-        <span class="label">Is it for you?</span>
-        <h2 id="fit-title">A sharp tool for <em>one kind of mess.</em></h2>
-      </div>
-      <div class="fit">
-        <div class="fit-col yes" data-reveal>
+      <h2 id="fit-title" data-reveal>Is it for you?</h2>
+      <div class="grid-2 fit">
+        <div class="card" data-reveal>
           <h3>Good fit</h3>
           <ul>
-            <li><span><strong>Your tickets span several repos.</strong> Services, a frontend, a shared library.</span></li>
-            <li><span><strong>You juggle work in parallel.</strong> Several tickets, or several coding agents, at once.</span></li>
-            <li><span><strong>You want it local.</strong> Your machine, your Git, your terminal. Nothing to sign up for.</span></li>
+            <li>Your tickets span several repositories.</li>
+            <li>You run several tickets, or coding agents, at once.</li>
+            <li>You want it local, in your terminal, with nothing to sign up for.</li>
           </ul>
         </div>
-        <div class="fit-col no" data-reveal style="--i:1">
+        <div class="card muted" data-reveal style="--i:1">
           <h3>Probably not</h3>
           <ul>
-            <li><span><strong>One repo, one task at a time.</strong> Plain <code>git worktree</code> covers you.</span></li>
-            <li><span><strong>You want agents run for you.</strong> Outpost prepares workspaces. It doesn't host or supervise agents.</span></li>
-            <li><span><strong>You need team features.</strong> Shared workspaces, code review and merge queues live elsewhere.</span></li>
+            <li>You work in one repo on one task at a time. Plain <code>git worktree</code> is enough.</li>
+            <li>You want a service that runs and supervises agents for you.</li>
+            <li>You need team features like shared workspaces or code review.</li>
           </ul>
         </div>
       </div>
     </div>
   </section>
 
-  <section class="section start" id="start" aria-labelledby="start-title">
-    <div class="wrap start-grid">
+  <section class="section" aria-labelledby="start-title">
+    <div class="wrap split center">
       <div data-reveal>
-        <span class="label">Get started</span>
-        <h2 id="start-title" style="margin-top: 1rem">Your first workspace, <em>in a minute.</em></h2>
-        <p>
-          Install the CLI, tell Outpost which repos you work in, then start a ticket. Your existing
-          clones aren't moved or changed.
-        </p>
+        <h2 id="start-title">Your first workspace, <em>in a minute.</em></h2>
         <Install />
       </div>
-      <div class="terminal" data-reveal style="--i:1" role="img" aria-label="Four commands to set up Outpost and create a first workspace">
-        <div class="terminal-bar"><i></i><i></i><i></i><span>first run</span></div>
-        <pre><span class="t-dim"># one-time setup</span>
-<span class="t-prompt">$</span> outpost init
+      <div class="terminal" data-reveal style="--i:1" role="img" aria-label="Commands to set up Outpost and create a first workspace">
+        <div class="terminal-bar"><i></i><i></i><i></i></div>
+        <pre><span class="t-prompt">$</span> outpost init
 <span class="t-prompt">$</span> outpost repo add ~/code/api
 <span class="t-prompt">$</span> outpost repo add ~/code/web
-
-<span class="t-dim"># every ticket after that</span>
 <span class="t-prompt">$</span> outpost new PROJ-123</pre>
       </div>
     </div>
