@@ -64,7 +64,7 @@ The `changes` job classifies changed paths. CLI checks run for CLI-relevant
 changes, including the bundled manager and shared build tooling. Website checks
 run for website-relevant changes. The `cli-minimum-runtime` job installs the
 packed CLI with npm 11 on Node 24.19.0 and runs the installed checks. The
-`Changeset policy` job checks release notes on PRs.
+`changeset` job runs the shared changeset action from `abijith-suresh/workflows`.
 
 Branch protection requires `gate` and `pr-title`. The `gate` job rolls up the
 CI results and accepts jobs skipped because their paths did not change.
@@ -74,7 +74,11 @@ release tag as a comment.
 ## Releases
 
 Run `npx changeset` for every PR that changes releasable CLI code. Choose patch,
-minor or major by semver. Website-only and docs-only PRs are exempt. When a CLI-path change ships nothing to users, such as a script-only manifest edit, add an empty changeset with `npx changeset --empty`.
+minor or major by semver. `changedFilePatterns` in `.changeset/config.json`
+decides which files count, including the bundled manager and design tokens.
+Tests, docs and website changes need none, and neither do Dependabot PRs. When a
+counted change ships nothing to users, add an empty changeset with
+`npx changeset --empty`.
 
 ### Dev builds
 

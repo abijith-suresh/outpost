@@ -13,7 +13,6 @@
   "scripts": {
     "build": "node scripts/check-lock.mjs npm run build --workspaces --if-present",
     "changeset": "changeset",
-    "changeset:check": "node scripts/check-changeset.mjs",
     "clean": "npm run clean --workspaces --if-present",
     "format": "biome format --write .",
     "format:check": "node scripts/check-lock.mjs --shell \"biome format .\"",
@@ -22,11 +21,10 @@
     "prepare": "husky",
     "publish:release": "changeset publish",
     "test": "node scripts/check-lock.mjs npm run test --workspaces --if-present",
-    "test:policy": "node scripts/check-lock.mjs node --test scripts/changeset-policy.test.mjs scripts/check-changeset.test.mjs",
     "test:scripts": "node scripts/check-lock.mjs node --test scripts/check-lock.test.mjs",
     "test:smoke": "node scripts/check-lock.mjs npm run test:smoke --workspace @abijith-suresh/outpost --",
     "typecheck": "node scripts/check-lock.mjs npm run typecheck --workspaces --if-present",
-    "verify": "node scripts/check-lock.mjs --shell \"npm run format:check && npm run lint && npm run test:scripts && npm run test:policy && npm run verify --workspace @abijith-suresh/outpost --workspace @outpost/manager && node scripts/verify-website.mjs\"",
+    "verify": "node scripts/check-lock.mjs --shell \"npm run format:check && npm run lint && npm run test:scripts && npm run verify --workspace @abijith-suresh/outpost --workspace @outpost/manager && node scripts/verify-website.mjs\"",
     "version:packages": "changeset version && npm install --package-lock-only --ignore-scripts"
   },
   "lint-staged": {
@@ -37,7 +35,6 @@
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",
     "@changesets/cli": "3.1.0",
-    "@changesets/parse": "1.1.0",
     "@commitlint/cli": "21.3.0",
     "@commitlint/config-conventional": "21.3.0",
     "@playwright/test": "1.65.2",
