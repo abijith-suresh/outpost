@@ -1,6 +1,7 @@
 ---
-import plexMonoUrl from "../assets/fonts/IBMPlexMono-Regular.woff2";
-import plexSansUrl from "../assets/fonts/IBMPlexSansVar-Roman.woff2";
+import displayFontUrl from "@outpost/design/fonts/InstrumentSerif-Regular.woff2?url";
+import sansFontUrl from "@outpost/design/fonts/IBMPlexSansVar-Roman.woff2?url";
+import "../styles/global.css";
 
 export interface Props {
   title: string;
@@ -8,6 +9,7 @@ export interface Props {
 }
 const { title, description } = Astro.props;
 const siteUrl = new URL("/", Astro.site).href;
+const repoUrl = "https://github.com/abijith-suresh/outpost";
 
 const schema = JSON.stringify(
   {
@@ -15,9 +17,10 @@ const schema = JSON.stringify(
     "@type": "SoftwareApplication",
     name: "Outpost",
     applicationCategory: "DeveloperApplication",
-    operatingSystem: "Linux, macOS",
-    description: description,
+    operatingSystem: "Linux, macOS, Windows",
+    description,
     url: siteUrl,
+    license: "https://opensource.org/licenses/MIT",
   },
   null,
   2
@@ -25,33 +28,18 @@ const schema = JSON.stringify(
 ---
 
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1, viewport-fit=cover"
-    />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="description" content={description} />
     <meta name="generator" content={Astro.generator} />
-    <meta name="theme-color" content="#1c1c1c" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#f4efe4" />
+    <meta name="color-scheme" content="light" />
     <link rel="canonical" href={siteUrl} />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link
-      rel="preload"
-      as="font"
-      type="font/woff2"
-      crossorigin="anonymous"
-      href={plexSansUrl}
-    />
-    <link
-      rel="preload"
-      as="font"
-      type="font/woff2"
-      crossorigin="anonymous"
-      href={plexMonoUrl}
-    />
+    <link rel="preload" as="font" type="font/woff2" crossorigin="anonymous" href={sansFontUrl} />
+    <link rel="preload" as="font" type="font/woff2" crossorigin="anonymous" href={displayFontUrl} />
     <title>{title}</title>
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
@@ -61,48 +49,71 @@ const schema = JSON.stringify(
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
     <script type="application/ld+json" is:inline set:html={schema} />
+    <script is:inline>document.documentElement.classList.add("js");</script>
   </head>
   <body>
     <a href="#main-content" class="skip-link">Skip to content</a>
+    <header class="site-header">
+      <div class="wrap">
+        <a class="brand" href="/" aria-label="Outpost home">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M5 22V3" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            <path d="M6 3.5h12l-3 4 3 4H6z" fill="oklch(55% 0.17 38)" />
+          </svg>
+          Outpost
+        </a>
+        <nav aria-label="Primary">
+          <a href={`${repoUrl}/blob/main/apps/cli/README.md`}>Docs</a>
+          <a href={repoUrl}>GitHub</a>
+        </nav>
+      </div>
+    </header>
     <main id="main-content">
       <slot />
     </main>
     <footer class="site-footer">
-      <a href="https://github.com/abijith-suresh/outpost">GitHub</a>
-      <a href="https://www.npmjs.com/package/@abijith-suresh/outpost">npm</a>
+      <div class="wrap">
+        <a class="brand" href="/" aria-label="Outpost home">Outpost</a>
+        <nav aria-label="Footer">
+          <a href={repoUrl}>GitHub</a>
+          <a href="https://www.npmjs.com/package/@abijith-suresh/outpost">npm</a>
+          <a href={`${repoUrl}/blob/main/apps/cli/CHANGELOG.md`}>Changelog</a>
+          <a href={`${repoUrl}/issues`}>Issues</a>
+        </nav>
+      </div>
     </footer>
   </body>
 </html>
+
 <script>
   document.addEventListener("click", async (event) => {
-    const target = event.target as HTMLElement | null;
-    const button = target?.closest("[data-copy-command]") as HTMLElement | null;
-    if (!button) return;
-    const command = button.getAttribute("data-copy-command");
-    if (!command) return;
-
+    const button = (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-copy]");
+    const command = button?.dataset.copy;
+    if (!button || !command) return;
     try {
       await navigator.clipboard.writeText(command);
     } catch {
       window.prompt("Copy this command:", command);
       return;
     }
-
-    const copyIcon = button.querySelector("[data-copy-icon]");
-    const checkIcon = button.querySelector("[data-check-icon]");
-
-    copyIcon?.classList.add("hidden");
-    checkIcon?.classList.remove("hidden");
-
-    const existing = button.getAttribute("data-copy-timeout");
-    if (existing) clearTimeout(Number(existing));
-
-    const timeout = window.setTimeout(() => {
-      copyIcon?.classList.remove("hidden");
-      checkIcon?.classList.add("hidden");
-      button.removeAttribute("data-copy-timeout");
+    const status = button.parentElement?.querySelector("[data-copy-status]");
+    button.setAttribute("data-copied", "");
+    if (status) status.textContent = "Copied";
+    window.setTimeout(() => {
+      button.removeAttribute("data-copied");
+      if (status) status.textContent = "";
     }, 1600);
-
-    button.setAttribute("data-copy-timeout", String(timeout));
   });
+
+  const reveal = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        entry.target.setAttribute("data-shown", "");
+        reveal.unobserve(entry.target);
+      }
+    },
+    { rootMargin: "0px 0px -8% 0px" }
+  );
+  for (const el of document.querySelectorAll("[data-reveal]")) reveal.observe(el);
 </script>

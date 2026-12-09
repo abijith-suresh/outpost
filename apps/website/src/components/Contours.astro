@@ -1,0 +1,39 @@
+---
+// Topographic contour rings drawn from a fixed seed, so every build matches.
+interface Props {
+  rings?: number;
+  class?: string;
+}
+const { rings = 11, class: className } = Astro.props;
+
+function ring(index: number): string {
+  const steps = 72;
+  const base = 70 + index * 34;
+  const points: string[] = [];
+  for (let s = 0; s <= steps; s++) {
+    const a = (s / steps) * Math.PI * 2;
+    const wobble =
+      Math.sin(a * 3 + index * 0.7) * (10 + index * 2.2) +
+      Math.sin(a * 5 - index * 0.4) * (5 + index * 0.9) +
+      Math.cos(a * 2 + index * 0.25) * (8 + index * 1.6);
+    const r = base + wobble;
+    const x = 600 + Math.cos(a) * r * 1.25;
+    const y = 420 + Math.sin(a) * r;
+    points.push(`${s === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`);
+  }
+  return `${points.join(" ")}Z`;
+}
+const paths = Array.from({ length: rings }, (_, i) => ring(i));
+---
+
+<svg class:list={["contours", className]} viewBox="0 0 1200 840" fill="none" aria-hidden="true">
+  {
+    paths.map((d, i) => (
+      <path d={d} stroke="currentColor" stroke-width={i % 4 === 3 ? 1.6 : 1} style={`--d:${i}`} />
+    ))
+  }
+  <g transform="translate(600 420)" stroke="oklch(62% 0.19 40)" stroke-width="1.5">
+    <path d="M-9 0h18M0 -9v18" />
+    <circle r="4" fill="oklch(62% 0.19 40)" stroke="none" />
+  </g>
+</svg>

@@ -1,0 +1,17 @@
+---
+const command = "npm i -g @abijith-suresh/outpost";
+---
+
+<div class="install">
+  <code translate="no">{command}</code>
+  <button type="button" class="copy" data-copy={command} aria-label="Copy install command">
+    <svg class="idle" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+      <rect x="5.5" y="5.5" width="8" height="8" rx="1"></rect>
+      <path d="M3 10.5V3a1 1 0 0 1 1-1h7.5"></path>
+    </svg>
+    <svg class="done" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <path d="M3 8l3.5 3.5L13 4"></path>
+    </svg>
+  </button>
+  <span class="visually-hidden" role="status" data-copy-status></span>
+</div>
