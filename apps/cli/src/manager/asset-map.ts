@@ -3,16 +3,36 @@ export const ASSET_FILES: ReadonlyArray<{ path: string; type: string; sha256: st
   {
     path: "index.html",
     type: "text/html; charset=utf-8",
-    sha256: "e699fed3c8260eca630d046ea823b36cbeb97ee1f7f164bf9acdcefb9a79556e",
+    sha256: "4b7715127915709cbbb2fa0df45e2730460ce5afcfd6640c3ae3d6e171a8e1ce",
   },
   {
-    path: "assets/index-BT3IJmpt.js",
-    type: "text/javascript; charset=utf-8",
-    sha256: "328b99dc10812f7bea2fc2b1097f3eb3edfe631f32d98e235744e350b8f59718",
+    path: "assets/IBMPlexMono-Regular-Du0PCiXT.woff2",
+    type: "font/woff2",
+    sha256: "ba204497f16b6d334cee9d1e963a831b73e3a56e1d6300a8489d18df7214b350",
   },
   {
-    path: "assets/index-Deee37xz.css",
+    path: "assets/IBMPlexSansVar-Roman-DKYrB2Yq.woff2",
+    type: "font/woff2",
+    sha256: "e978248b6b56da9e372975322a98dd9a51135d1b375e32ed6d5ca69f3aab792d",
+  },
+  {
+    path: "assets/InstrumentSerif-Italic-DKMiL14s.woff2",
+    type: "font/woff2",
+    sha256: "5a51946dfffa82972bc98745359c46761515641fda557c25116459a9f83da4a7",
+  },
+  {
+    path: "assets/InstrumentSerif-Regular-DnYpCC2O.woff2",
+    type: "font/woff2",
+    sha256: "5eb09b5ac0e28b67c2f041c8ba6d244604ca0c0980d65912ab2d47fed84ddc31",
+  },
+  {
+    path: "assets/index-BbIIUkpV.css",
     type: "text/css; charset=utf-8",
-    sha256: "cf8b52af910484251b5bcf3a50a5e18fc7208684899c37db8da99a1c4d47e61e",
+    sha256: "5f23f994758bed51aee19233b8b6bbab190bddb0348dd0c771d5114275b36db4",
+  },
+  {
+    path: "assets/index-DfzysSXZ.js",
+    type: "text/javascript; charset=utf-8",
+    sha256: "276681d05e148076a19418d1721cdc3957baf81a2ba37b4723eb56ff6d777a06",
   },
 ];

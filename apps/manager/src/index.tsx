@@ -458,7 +458,7 @@ function App() {
       >
         <div class="shell">
           <aside>
-            <strong>Outpost</strong>
+            <Brand />
             <nav aria-label="Main navigation">
               <For each={["repositories", "workspaces", "settings"] as const}>
                 {(item) => (
@@ -486,7 +486,7 @@ function App() {
             </div>
           </aside>
           <header class="mobile">
-            <strong>Outpost</strong>
+            <Brand />
             <button type="button" onClick={() => setMenu(!menu())} aria-expanded={menu()}>
               Menu
             </button>
@@ -765,13 +765,15 @@ function App() {
                 when={!detail()}
                 fallback={
                   <>
-                    <button type="button" onClick={() => setDetail(undefined)}>
+                    <button type="button" class="back" onClick={() => setDetail(undefined)}>
                       ← Workspaces
                     </button>
-                    <h1>{detail()?.ticket}</h1>
-                    <button type="button" onClick={() => void copyPath(detail()?.ticket)}>
-                      Copy ticket ID
-                    </button>
+                    <div class="title">
+                      <h1>{detail()?.ticket}</h1>
+                      <button type="button" onClick={() => void copyPath(detail()?.ticket)}>
+                        Copy ticket ID
+                      </button>
+                    </div>
                     <p class="muted">
                       Recorded metadata. Working state is checked only on request.
                     </p>
@@ -837,36 +839,38 @@ function App() {
                       </dd>
                     </dl>
                     <h2>Repositories</h2>
-                    <For each={detail()?.members}>
-                      {(m) => (
-                        <div class="row">
-                          <div>
-                            <strong>{m.name}</strong>
-                            <p class="mono meta">
-                              {m.path}
-                              <Show when={m.path}>
-                                <button type="button" onClick={() => void copyPath(m.path)}>
-                                  Copy path
-                                </button>
-                              </Show>
-                            </p>
-                            <details>
-                              <summary>Original base provenance</summary>
-                              <p class="meta">
-                                Original base:{" "}
-                                {[
-                                  m.originalBase?.source,
-                                  m.originalBase?.ref,
-                                  m.originalBase?.commit,
-                                ]
-                                  .filter(Boolean)
-                                  .join(" · ") || "Not recorded"}
+                    <div class="list">
+                      <For each={detail()?.members}>
+                        {(m) => (
+                          <div class="row">
+                            <div>
+                              <strong>{m.name}</strong>
+                              <p class="mono meta">
+                                {m.path}
+                                <Show when={m.path}>
+                                  <button type="button" onClick={() => void copyPath(m.path)}>
+                                    Copy path
+                                  </button>
+                                </Show>
                               </p>
-                            </details>
+                              <details>
+                                <summary>Original base provenance</summary>
+                                <p class="meta">
+                                  Original base:{" "}
+                                  {[
+                                    m.originalBase?.source,
+                                    m.originalBase?.ref,
+                                    m.originalBase?.commit,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" · ") || "Not recorded"}
+                                </p>
+                              </details>
+                            </div>
                           </div>
-                        </div>
-                      )}
-                    </For>
+                        )}
+                      </For>
+                    </div>
                   </>
                 }
               >
@@ -893,7 +897,13 @@ function App() {
                           <div>
                             <strong>{w.ticket}</strong>
                             <div class="meta">
-                              {w.repositoryCount} repositories · {w.metadataState}
+                              {w.repositoryCount} repositories ·{" "}
+                              <span
+                                class="state"
+                                classList={{ invalid: w.metadataState === "invalid" }}
+                              >
+                                {w.metadataState}
+                              </span>
                               <span> · Created {w.createdAt ?? "Not recorded"}</span>
                               {w.diagnostic && ` · ${w.diagnostic}`}
                             </div>
@@ -1315,6 +1325,17 @@ function App() {
         </dialog>
       </Show>
     </>
+  );
+}
+function Brand() {
+  return (
+    <strong class="brand">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M5 22V3" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+        <path class="flag" d="M6 3.5h12l-3 4 3 4H6z" />
+      </svg>
+      Outpost
+    </strong>
   );
 }
 function SnapshotNotice(props: { snapshot: Snapshot | undefined; stale: string }) {
