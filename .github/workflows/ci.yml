@@ -46,7 +46,7 @@ jobs:
             fi
           }
           filter cli 'apps/(cli|manager)/|scripts/|LICENSE$|\.github/workflows/publish\.yml$'
-          filter website 'apps/website/|\.github/workflows/pages\.yml$'
+          filter website 'apps/website/'
 
   dependency-review:
     name: dependency-review
