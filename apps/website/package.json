@@ -12,6 +12,7 @@
     "verify": "node ../../scripts/check-lock.mjs --shell \"npm run check && npm run typecheck\""
   },
   "dependencies": {
+    "@fontsource/instrument-serif": "^5.3.1",
     "astro": "^7.4.14"
   },
   "devDependencies": {
