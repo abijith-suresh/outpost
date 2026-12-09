@@ -1,6 +1,6 @@
 ---
-import plexMonoUrl from "../assets/fonts/IBMPlexMono-Regular.woff2";
-import plexSansUrl from "../assets/fonts/IBMPlexSansVar-Roman.woff2";
+import displayFontUrl from "@outpost/design/fonts/InstrumentSerif-Regular.woff2?url";
+import sansFontUrl from "@outpost/design/fonts/IBMPlexSansVar-Roman.woff2?url";
 import "../styles/global.css";
 
 export interface Props {
@@ -38,8 +38,8 @@ const schema = JSON.stringify(
     <meta name="color-scheme" content="light" />
     <link rel="canonical" href={siteUrl} />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="preload" as="font" type="font/woff2" crossorigin="anonymous" href={plexSansUrl} />
-    <link rel="preload" as="font" type="font/woff2" crossorigin="anonymous" href={plexMonoUrl} />
+    <link rel="preload" as="font" type="font/woff2" crossorigin="anonymous" href={sansFontUrl} />
+    <link rel="preload" as="font" type="font/woff2" crossorigin="anonymous" href={displayFontUrl} />
     <title>{title}</title>
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
@@ -62,7 +62,10 @@ const schema = JSON.stringify(
           </svg>
           Outpost
         </a>
-        <nav aria-label="Primary"><a href={repoUrl}>GitHub</a></nav>
+        <nav aria-label="Primary">
+          <a href={`${repoUrl}/blob/main/apps/cli/README.md`}>Docs</a>
+          <a href={repoUrl}>GitHub</a>
+        </nav>
       </div>
     </header>
     <main id="main-content">
@@ -93,8 +96,13 @@ const schema = JSON.stringify(
       window.prompt("Copy this command:", command);
       return;
     }
+    const status = button.parentElement?.querySelector("[data-copy-status]");
     button.setAttribute("data-copied", "");
-    window.setTimeout(() => button.removeAttribute("data-copied"), 1600);
+    if (status) status.textContent = "Copied";
+    window.setTimeout(() => {
+      button.removeAttribute("data-copied");
+      if (status) status.textContent = "";
+    }, 1600);
   });
 
   const reveal = new IntersectionObserver(

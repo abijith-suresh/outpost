@@ -1,0 +1,56 @@
+/*
+ * Outpost design tokens, shared by the marketing site and the local manager.
+ * Custom properties only: each app owns its own layout and components.
+ */
+
+:root {
+  /* Families */
+  --font-display: "Instrument Serif", Georgia, serif;
+  --font-sans: "IBM Plex Sans", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+
+  /* Colour: warm paper, ink, one accent, a dark "night" surface */
+  --paper: oklch(96.2% 0.012 85);
+  --paper-raised: oklch(98.4% 0.008 85);
+  --paper-sunken: oklch(93.4% 0.016 82);
+  --ink: oklch(22% 0.015 60);
+  --ink-muted: oklch(45% 0.015 60);
+  --line: oklch(86% 0.018 80);
+  --line-strong: oklch(72% 0.02 75);
+  /* --accent sits just above 4.5:1 on paper; never lighten it for text. */
+  --accent: oklch(55% 0.17 38);
+  --accent-bright: oklch(66% 0.18 42);
+  --night: oklch(20% 0.012 60);
+  --night-line: oklch(31% 0.012 60);
+  --night-ink: oklch(93% 0.01 85);
+  --night-muted: oklch(70% 0.012 80);
+
+  /* Status, for app UI */
+  --ok: oklch(46% 0.1 150);
+  --ok-bg: oklch(94% 0.035 150);
+  --warn: oklch(50% 0.11 75);
+  --warn-bg: oklch(94% 0.045 85);
+  --danger: oklch(50% 0.17 28);
+  --danger-bg: oklch(94% 0.035 30);
+
+  /* Space: 4px base */
+  --s-1: 0.25rem;
+  --s-2: 0.5rem;
+  --s-3: 0.75rem;
+  --s-4: 1rem;
+  --s-5: 1.25rem;
+  --s-6: 1.5rem;
+  --s-8: 2rem;
+  --s-12: 3rem;
+  --s-16: 4rem;
+
+  /* Shape */
+  --radius-sm: 6px;
+  --radius: 8px;
+  --radius-lg: 12px;
+  --shadow: 0 24px 48px -28px oklch(28% 0.05 55 / 0.45);
+  --shadow-sm: 0 1px 2px oklch(28% 0.05 55 / 0.08), 0 6px 16px -10px oklch(28% 0.05 55 / 0.3);
+
+  /* Motion */
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
