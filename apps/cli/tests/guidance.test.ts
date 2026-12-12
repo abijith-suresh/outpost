@@ -62,7 +62,7 @@ describe("bundled offline guidance", () => {
     const run = capture();
     const exported = await run(["skill", "export", selected]);
     expect(exported.data.skillPath).toBe(path.join(selected, "outpost", "SKILL.md"));
-    expect(exported.data.files).toContain("references/commands.md");
+    expect(exported.data.files).toContain(path.join("references", "commands.md"));
     for (const file of exported.data.files)
       expect(readFileSync(path.join(selected, "outpost", file))).toEqual(
         readFileSync(path.join(GUIDANCE_PATHS.skillDirectory, file))
@@ -72,7 +72,11 @@ describe("bundled offline guidance", () => {
     expect(readFileSync(exported.data.skillPath, "utf8")).toBe("User edited skill");
     const root = createTempDir();
     const external = createTempDir();
-    symlinkSync(external, path.join(root, "outpost"), "dir");
+    symlinkSync(
+      external,
+      path.join(root, "outpost"),
+      process.platform === "win32" ? "junction" : "dir"
+    );
     await run(["skill", "export", root], 1);
     expect(readdirSync(external)).toEqual([]);
   });

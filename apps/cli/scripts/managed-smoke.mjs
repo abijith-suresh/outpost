@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -142,6 +142,6 @@ export function verifyManagedWorkflow({ runInstalled, validateInstalled, smokeRo
   call("config", "set", "worktreesRoot", futureRoot);
   const next = call("create", "TCK-2", "--repo", "pricing-service", "--type", "fix", "--offline");
   assert.equal(next.branch, "fix/TCK-2");
-  assert.ok(next.path.startsWith(futureRoot));
+  assert.equal(next.path, join(realpathSync.native(futureRoot), "TCK-2"));
   assert.ok(readFileSync(join(next.path, "AGENTS.md"), "utf8").includes("TCK-2"));
 }

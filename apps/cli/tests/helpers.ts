@@ -26,7 +26,8 @@ export { existsSync, mkdirSync, os, path, readFileSync, runCli, writeFileSync };
 const tempDirs = new Set<string>();
 
 export function createTempDir(prefix = "outpost-test-"): string {
-  const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), prefix)));
+  // Windows TEMP may use an 8.3 alias. Match the native paths Git and Outpost record.
+  const dir = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), prefix)));
   tempDirs.add(dir);
   return dir;
 }
