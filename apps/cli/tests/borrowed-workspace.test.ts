@@ -19,11 +19,13 @@ import { captureWorkspaceStorage, verifyWorkspaceStorage } from "../src/borrowed
 import * as Adapter from "../src/child-process.ts";
 import { runCreate } from "../src/commands/create.ts";
 import * as Store from "../src/store.ts";
+import * as WorkspaceManifest from "../src/workspace-manifest.ts";
 import { git, registeredFixture } from "./borrowed-fixture.ts";
 import {
   cli,
   createManagedRepoFixture,
   createTempDir,
+  existsSync,
   mkdirSync,
   ok,
   path,
@@ -602,6 +604,33 @@ describe("borrowed local NEW workspaces", () => {
     ).toEqual(["borrowed", "managed"]);
     expect((await ok("workspace", "resume", "MIXED")).resumable).toBe(true);
     await ok("workspace", "remove", "MIXED");
+
+    // A late failure retains every member of a borrowed-containing admission,
+    // including the managed one; only manual recovery may remove them.
+    const write = vi
+      .spyOn(WorkspaceManifest, "writeManifest")
+      .mockImplementation(() =>
+        Effect.fail(new WorkspaceManifest.ManifestError({ message: "Injected manifest failure" }))
+      );
+    const failed = await cli("create", ...args(f.repo.id, "MIXEDFAIL"), "--repo", managed.id);
+    write.mockRestore();
+    expect(failed.code, failed.diagnostic).toBe(1);
+    expect(failed.diagnostic).toContain("Injected manifest failure");
+    expect(failed.diagnostic).toContain("was not rolled back");
+    for (const member of result.worktrees as Array<{ repoName: string }>)
+      expect(existsSync(path.join(f.home, "worktrees", "MIXEDFAIL", member.repoName))).toBe(true);
+    expect(git(f.source, "rev-parse", "--verify", "refs/heads/feat/MIXEDFAIL")).toMatch(
+      /^[0-9a-f]{40}$/
+    );
+    expect(
+      git(managed.managedRepoPath, "rev-parse", "--verify", "refs/heads/feat/MIXEDFAIL")
+    ).toMatch(/^[0-9a-f]{40}$/);
+    const journal = readdirSync(path.join(f.home, "operations"))
+      .map((file) => readFileSync(path.join(f.home, "operations", file), "utf8"))
+      .join("\n");
+    expect(journal).toContain("preserved-failed-borrowed-admission");
+    expect(journal).toContain('"backend": "managed"');
+    expect(journal).toContain('"backend": "borrowed"');
   });
   it.each(["main", "linked"])(
     "preserves split %s source/common/private/shared indexes through actual preview/create/resume/remove/failure",

@@ -566,8 +566,6 @@ function buildCreatePlan(
         yield* requireOwnedReuseObjects(repo.managedRepoPath, raw, repo.id);
       }
     }
-    if (reuse && "borrowed" in repo)
-      return yield* usageError("Borrowed existing branch reuse is unsupported.");
     const selectionEffect: Effect.Effect<
       BaseSelection,
       { message: string },
@@ -934,23 +932,8 @@ function rollbackCreatedArtifacts(
       });
     }
 
+    // Borrowed-containing admissions returned above: every plan below is managed.
     for (const plan of [...created.worktrees].reverse()) {
-      if (plan.borrowed) {
-        const valid = yield* verifyDirectory(plan.borrowed.common).pipe(Effect.result);
-        if (valid._tag === "Failure") {
-          cleanupErrors.push(`Preserved replaced storage for ${plan.repoId}`);
-          continue;
-        }
-        if (plan.storage) {
-          const owned = yield* verifyWorkspaceStorage(plan.storage, plan.worktreePath).pipe(
-            Effect.result
-          );
-          if (owned._tag === "Failure") {
-            cleanupErrors.push(`Preserved changed checkout identity for ${plan.repoId}`);
-            continue;
-          }
-        }
-      }
       const exists = yield* fs.exists(plan.worktreePath).pipe(Effect.orElseSucceed(() => true));
       if (!exists) continue;
       const owned = yield* verifyWorktreeOwnership(plan.worktreePath, plan.managedRepoPath).pipe(
@@ -961,7 +944,7 @@ function rollbackCreatedArtifacts(
         continue;
       }
       const branch = yield* commandString(
-        planGit(plan, "-C", plan.worktreePath, "symbolic-ref", "--quiet", "HEAD")
+        gitCommand("-C", plan.worktreePath, "symbolic-ref", "--quiet", "HEAD")
       ).pipe(Effect.result);
       if (branch._tag === "Failure" || branch.success.trim() !== `refs/heads/${plan.branch}`) {
         cleanupErrors.push(
@@ -970,7 +953,7 @@ function rollbackCreatedArtifacts(
         continue;
       }
       const head = yield* commandString(
-        planGit(plan, "-C", plan.worktreePath, "rev-parse", "--verify", "HEAD^{commit}")
+        gitCommand("-C", plan.worktreePath, "rev-parse", "--verify", "HEAD^{commit}")
       ).pipe(Effect.result);
       if (head._tag === "Failure" || head.success.trim() !== plan.startPoint) {
         cleanupErrors.push(
@@ -978,25 +961,9 @@ function rollbackCreatedArtifacts(
         );
         continue;
       }
-      if (plan.borrowed) {
-        const status = yield* verifyNewWorktreeClean(
-          plan.worktreePath,
-          plan.repoId,
-          plan.startPoint ?? "",
-          (overrides) => {
-            plan.filterOverrides = overrides;
-          }
-        ).pipe(Effect.result);
-        if (status._tag === "Failure" || status.success.trim()) {
-          cleanupErrors.push(
-            `Preserved dirty/unknown borrowed checkout ${plan.worktreePath}; no Git cleanup or configured program was run.`
-          );
-          continue;
-        }
-      }
       // No force: new untracked files or agent edits must survive rollback.
       yield* commandExitCode(
-        planGit(plan, "--git-dir", plan.managedRepoPath, "worktree", "remove", plan.worktreePath)
+        gitCommand("--git-dir", plan.managedRepoPath, "worktree", "remove", plan.worktreePath)
       ).pipe(
         Effect.flatMap((exitCode) =>
           exitCode === 0
@@ -1016,25 +983,21 @@ function rollbackCreatedArtifacts(
 
     for (const plan of [...created.branches].reverse()) {
       yield* Effect.gen(function* () {
-        if (plan.borrowed) {
-          yield* verifyDirectory(plan.borrowed.common);
-          yield* checkedHooks(plan.hooks ?? "");
-        }
         const ref = `refs/heads/${plan.branch}`;
         const exists = yield* commandExitCode(
-          planGit(plan, "--git-dir", plan.managedRepoPath, "show-ref", "--verify", "--quiet", ref)
+          gitCommand("--git-dir", plan.managedRepoPath, "show-ref", "--verify", "--quiet", ref)
         );
         if (exists === 1) return;
         if (exists !== 0) return yield* Effect.fail(`Cannot inspect branch ${plan.branch}`);
         const symbolic = yield* commandExitCode(
-          planGit(plan, "--git-dir", plan.managedRepoPath, "symbolic-ref", "--quiet", ref)
+          gitCommand("--git-dir", plan.managedRepoPath, "symbolic-ref", "--quiet", ref)
         );
         if (symbolic !== 1)
           return yield* Effect.fail(
             `Preserved branch ${plan.branch}: it became symbolic or could not be inspected`
           );
         const worktrees = yield* commandString(
-          planGit(plan, "--git-dir", plan.managedRepoPath, "worktree", "list", "--porcelain", "-z")
+          gitCommand("--git-dir", plan.managedRepoPath, "worktree", "list", "--porcelain", "-z")
         );
         if (worktrees.split("\0").includes(`branch ${ref}`)) {
           return yield* Effect.fail(
@@ -1044,8 +1007,7 @@ function rollbackCreatedArtifacts(
         // Compare-and-delete refuses a branch advanced after creation. The
         // immutable starting commit is recorded before the branch mutation.
         const status = yield* commandExitCode(
-          planGit(
-            plan,
+          gitCommand(
             "--git-dir",
             plan.managedRepoPath,
             "update-ref",
