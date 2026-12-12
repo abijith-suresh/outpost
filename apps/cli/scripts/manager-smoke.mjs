@@ -1,15 +1,8 @@
 import { strict as assert } from "node:assert";
 import { spawn, spawnSync } from "node:child_process";
-import {
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium, expect } from "@playwright/test";
 
 export class ManagerFixtureCleanupError extends Error {
@@ -81,65 +74,41 @@ export async function verifyManagerWorkflow({
   smokeRoot,
   installedPackage,
 }) {
-  // Initialize metadata with the same verified spelling the manager will pin.
+  // Use the same verified spelling the manager will pin. The home starts empty: the
+  // manager reads missing metadata as defaults and the first action writes it.
   smokeRoot = managerFixtureRoots(installedPackage, smokeRoot).canonical[1];
   const home = join(smokeRoot, "manager home Ω");
-  const initialized = runInstalled(["init", "--json"], { OUTPOST_HOME: home });
-  assert.equal(initialized.status, 0, initialized.stderr);
+  mkdirSync(home);
   const expectedFutureRoot = join(realpathSync.native(home), "future worktrees");
-  const source = join(smokeRoot, "ms");
-  mkdirSync(source);
-  const git = (...args) => {
-    const result = spawnSync("git", args, { cwd: source, encoding: "utf8", windowsHide: true });
+  const git = (cwd, ...args) => {
+    const result = spawnSync("git", args, { cwd, encoding: "utf8", windowsHide: true });
     assert.equal(result.status, 0, "Synthetic local Git failed");
+    return result.stdout.trim();
   };
-  git("init", "--initial-branch=main");
-  git(
-    "-c",
-    "user.name=Outpost fixture",
-    "-c",
-    "user.email=fixture@example.invalid",
-    "commit",
-    "--allow-empty",
-    "-m",
-    "source only"
-  );
-  git("config", "remote.synthetic.url", "https://SECRET_TRANSPORT_MARKER@example.invalid/private");
-  const importRemote = join(smokeRoot, "mi.git");
-  git("init", "--bare", importRemote);
-  git("remote", "add", "local", importRemote);
-  writeFileSync(join(source, "tracked.txt"), "committed source bytes\n");
-  git("add", "tracked.txt");
-  git(
-    "-c",
-    "user.name=Outpost fixture",
-    "-c",
-    "user.email=fixture@example.invalid",
-    "commit",
-    "-m",
-    "tracked source"
-  );
-  git("push", "local", "main");
-  git("--git-dir", importRemote, "symbolic-ref", "HEAD", "refs/heads/main");
-  git("update-index", "--split-index");
-  writeFileSync(join(source, "tracked.txt"), "dirty source bytes\n");
-  writeFileSync(join(source, "untracked.txt"), "untracked source bytes\n");
-  const preserved = [
-    join(source, "tracked.txt"),
-    join(source, "untracked.txt"),
-    join(source, ".git", "index"),
-    ...readdirSync(join(source, ".git"))
-      .filter((name) => name.startsWith("sharedindex."))
-      .map((name) => join(source, ".git", name)),
-  ];
-  const original = preserved.map((file) => ({
-    file,
-    bytes: readFileSync(file),
-    mtime: statSync(file, { bigint: true }).mtimeNs,
-  }));
-  const configPath = join(source, ".git", "config");
-  const configBefore = readFileSync(configPath);
-  const configTime = statSync(configPath, { bigint: true }).mtimeNs;
+  /** A disposable bare remote with one commit on main, registered by its file:// URL. */
+  const remote = (name) => {
+    const bare = join(smokeRoot, `${name}.git`);
+    const work = join(smokeRoot, `${name}-work`);
+    git(smokeRoot, "init", "--quiet", "--bare", "--initial-branch=main", bare);
+    git(smokeRoot, "init", "--quiet", "--initial-branch=main", work);
+    writeFileSync(join(work, "README.md"), `# ${name}\n`);
+    git(work, "add", "README.md");
+    git(
+      work,
+      "-c",
+      "user.name=Outpost fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "commit",
+      "--quiet",
+      "-m",
+      "initial"
+    );
+    git(work, "push", "--quiet", bare, "HEAD:refs/heads/main");
+    return { url: pathToFileURL(bare).href, head: git(work, "rev-parse", "HEAD") };
+  };
+  const primary = remote("ms");
+  const secondary = remote("mx");
   const quoted = (value) => `"${value.replaceAll("\\", "/")}"`;
   const { roots, canonical } = managerFixtureRoots(installedPackage, smokeRoot);
   // Native Windows evidence: the short temp spelling alone does not grant the
@@ -238,36 +207,7 @@ export async function verifyManagerWorkflow({
     browserBearer = (await (await pairedResponse).json()).data.bearer;
     await page.getByRole("heading", { name: "Repositories", exact: true }).waitFor();
     assert.equal(new URL(page.url()).hash, "");
-    await page.getByRole("button", { name: "Register repository", exact: true }).click();
-    await page.getByLabel("Name", { exact: true }).fill("registered clone");
-    await page.getByLabel("Absolute checkout path").fill(source);
-    await page.getByRole("button", { name: "Confirm", exact: true }).click();
-    try {
-      await page
-        .getByRole("status")
-        .filter({ hasText: "Operation: succeeded. Action completed." })
-        .waitFor();
-    } catch (error) {
-      console.error(
-        "Manager browser diagnostic:",
-        (await page.locator("body").innerText()).replaceAll(
-          "SECRET_TRANSPORT_MARKER",
-          "[redacted synthetic transport]"
-        )
-      );
-      throw error;
-    }
-    await page.getByText("registered clone", { exact: true }).first().waitFor();
-    assert.equal(
-      (await page.locator("body").innerText()).includes("SECRET_TRANSPORT_MARKER"),
-      false
-    );
-    for (const item of original) {
-      assert.deepEqual(readFileSync(item.file), item.bytes);
-      assert.equal(statSync(item.file, { bigint: true }).mtimeNs, item.mtime);
-    }
-    assert.deepEqual(readFileSync(configPath), configBefore);
-    assert.equal(statSync(configPath, { bigint: true }).mtimeNs, configTime);
+    const confirm = () => page.getByRole("button", { name: "Confirm", exact: true }).click();
     const finished = async (trigger) => {
       const response = page.waitForResponse(
         (r) => r.url().endsWith("/api/v1/operations") && r.request().method() === "POST"
@@ -292,64 +232,95 @@ export async function verifyManagerWorkflow({
         )
         .toBe("succeeded");
     };
-    const cloneActions = page.getByRole("group", {
-      name: "Actions for registered clone",
-      exact: true,
-    });
-    await cloneActions.getByRole("button", { name: "Edit tags", exact: true }).click();
-    await page.getByLabel("Tags, separated by commas").fill("backend, job");
-    await finished(() => page.getByRole("button", { name: "Confirm", exact: true }).click());
+    const repositories = () =>
+      JSON.parse(runInstalled(["repo", "list", "--json"], { OUTPOST_HOME: home }).stdout).data
+        .repositories;
+    const addRepository = async (url, tags) => {
+      await page.getByRole("button", { name: "Add repository", exact: true }).click();
+      await page.getByLabel("Remote URL or clone path").fill(url);
+      await page.getByLabel("Tags, separated by commas (optional)").fill(tags);
+      await finished(confirm);
+    };
+
+    await page.getByRole("button", { name: "Add repository", exact: true }).click();
+    await confirm();
+    await expect(page.getByText("Enter a remote URL or an absolute clone path.")).toBeVisible();
+    await expect(page.getByLabel("Remote URL or clone path")).toBeFocused();
+    await page
+      .getByLabel("Remote URL or clone path")
+      .fill("https://token:SECRET_TRANSPORT_MARKER@example.invalid/private.git");
+    await confirm();
+    await expect(page.getByText(/contains credentials/).first()).toBeVisible();
+    assert.equal(
+      (await page.locator("body").innerText()).includes("SECRET_TRANSPORT_MARKER"),
+      false
+    );
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await addRepository(primary.url, "backend, job");
+    await addRepository(secondary.url, "");
+    await page.getByRole("button", { name: "ms", exact: true }).waitFor();
+    await page.getByRole("button", { name: "mx", exact: true }).waitFor();
     await expect(page.getByText("Tags: backend, job", { exact: true })).toBeVisible();
-    const tagged = JSON.parse(
-      runInstalled(["repo", "list", "--json"], { OUTPOST_HOME: home }).stdout
-    ).data.repos;
-    assert.deepEqual(tagged.find((repo) => repo.name === "registered clone")?.tags, [
-      "backend",
-      "job",
-    ]);
-    await page.getByLabel("Filter by tags").fill("backend, job");
-    await expect(page.getByRole("button", { name: "registered clone", exact: true })).toBeVisible();
+    await expect(page.getByText(primary.url, { exact: true })).toBeVisible();
+    assert.deepEqual(
+      repositories()
+        .map((repo) => repo.id)
+        .sort(),
+      ["ms", "mx"]
+    );
+
+    const primaryActions = page.getByRole("group", { name: "Actions for ms", exact: true });
+    await primaryActions.getByRole("button", { name: "Edit", exact: true }).click();
+    await page.getByLabel("Default base branch (empty follows the remote HEAD)").fill("main");
+    await page.getByLabel("Tags, separated by commas", { exact: true }).fill("backend, web");
+    await finished(confirm);
+    await expect(page.getByText("Tags: backend, web", { exact: true })).toBeVisible();
+    const edited = repositories().find((repo) => repo.id === "ms");
+    assert.equal(edited?.baseBranch, "main");
+    assert.deepEqual(edited?.tags, ["backend", "web"]);
+    await page.getByLabel("Filter by tags").fill("backend, web");
+    await expect(page.getByRole("button", { name: "ms", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "mx", exact: true })).toHaveCount(0);
     await page.getByLabel("Filter by tags").fill("backend, missing");
     await expect(page.getByText("No repositories match these filters.")).toBeVisible();
     await page.getByLabel("Filter by tags").fill("");
     await page.getByRole("button", { name: "Group by tag", exact: true }).click();
     await expect(page.getByRole("heading", { name: "backend", exact: true })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "job", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "web", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Group by tag", exact: true }).click();
-    await page.getByRole("button", { name: "Import repository", exact: true }).click();
-    await page.getByRole("button", { name: "Confirm", exact: true }).click();
-    await expect(page.getByText("Enter an absolute native checkout path.")).toBeVisible();
-    await expect(page.getByLabel("Absolute checkout path")).toBeFocused();
-    await page.getByLabel("Absolute checkout path").fill(source);
-    await page.getByLabel("Remote name (optional)").fill("local");
-    await finished(() => page.getByRole("button", { name: "Confirm", exact: true }).click());
-    await page.getByRole("button", { name: "mi", exact: true }).waitFor();
-    const imported = JSON.parse(
-      runInstalled(["repo", "list", "--json"], { OUTPOST_HOME: home }).stdout
-    ).data.repos;
-    assert.equal(imported.length, 2);
-    assert.equal(imported.filter((repo) => repo.name === "mi" && repo.managedRepoPath).length, 1);
+
+    await page
+      .getByRole("group", { name: "Actions for mx", exact: true })
+      .getByRole("button", { name: "Unregister", exact: true })
+      .click();
+    await finished(confirm);
+    await expect(page.getByRole("button", { name: "mx", exact: true })).toHaveCount(0);
+    assert.deepEqual(
+      repositories().map((repo) => repo.id),
+      ["ms"]
+    );
+
     await page.getByRole("button", { name: "Workspaces", exact: true }).click();
     await page.getByRole("button", { name: "Create workspace", exact: true }).click();
     await page.getByLabel("Ticket", { exact: true }).fill("CHECK");
-    await page.getByLabel("Branch type", { exact: true }).fill("feat");
-    await page.getByRole("checkbox", { name: "mi (managed)", exact: true }).check();
-    await finished(() => page.getByRole("button", { name: "Confirm", exact: true }).click());
-    const created = JSON.parse(
-      runInstalled(["workspace", "show", "CHECK", "--json"], { OUTPOST_HOME: home }).stdout
-    );
-    assert.equal(created.data.ticket, "CHECK");
+    await page.getByRole("checkbox", { name: "ms", exact: true }).check();
+    await finished(confirm);
+    const status = runInstalled(["status", "CHECK", "--json"], { OUTPOST_HOME: home });
+    assert.equal(status.status, 0, status.stderr);
+    const created = JSON.parse(status.stdout).data;
+    assert.equal(created.branch, "feat/CHECK");
+    assert.equal(created.members[0].head, primary.head);
+    await page.getByText(/feat\/CHECK · ms \(active\)/).waitFor();
     await page.getByRole("button", { name: "Details", exact: true }).click();
-    await finished(() =>
-      page.getByRole("button", { name: "Check readiness", exact: true }).click()
-    );
-    await expect(page.getByText(/Readiness: ready/)).toBeVisible();
-    await expect(page.getByText(/working state clean/)).toBeVisible();
+    await finished(() => page.getByRole("button", { name: "Check status", exact: true }).click());
+    await expect(page.getByText(/Status: ready/)).toBeVisible();
+    await expect(
+      page.getByText(
+        "ms (active): worktree present, feat/CHECK · 0 staged, 0 unstaged, 0 untracked, 0 conflicts",
+        { exact: true }
+      )
+    ).toBeVisible();
 
-    assert.equal(
-      (await page.locator("body").innerText()).includes("SECRET_TRANSPORT_MARKER"),
-      false
-    );
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByRole("button", { name: "Open settings editor", exact: true }).click();
     await page.getByLabel("Absolute path", { exact: true }).fill(join(home, "future worktrees"));
@@ -363,33 +334,11 @@ export async function verifyManagerWorkflow({
     ).data;
     assert.equal(stored.extraInstructions, "Future-only fixture guidance Ω");
     assert.equal(stored.worktreesRoot, expectedFutureRoot);
-    await page.getByRole("button", { name: "Repositories", exact: true }).click();
-    await page.getByText("registered clone", { exact: true }).first().waitFor();
-    await page
-      .getByRole("group", { name: "Actions for registered clone", exact: true })
-      .getByRole("button", { name: "Unregister", exact: true })
-      .click();
-    await finished(() => page.getByRole("button", { name: "Confirm", exact: true }).click());
-    const retained = JSON.parse(
-      runInstalled(["repo", "list", "--retained", "--json"], { OUTPOST_HOME: home }).stdout
-    ).data;
-    assert.equal(retained.repos.length, 1);
-    await page.getByRole("button", { name: "Retained", exact: true }).click();
-    await expect(page.getByText("Tags: backend, job", { exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Edit tags", exact: true })).toHaveCount(0);
-    await page.getByRole("button", { name: "Restore", exact: true }).click();
-    await finished(() => page.getByRole("button", { name: "Confirm", exact: true }).click());
     assert.equal(
-      JSON.parse(runInstalled(["repo", "list", "--json"], { OUTPOST_HOME: home }).stdout).data.repos
-        .length,
-      2
+      JSON.parse(runInstalled(["status", "CHECK", "--json"], { OUTPOST_HOME: home }).stdout).data
+        .path,
+      created.path
     );
-    for (const item of original) {
-      assert.deepEqual(readFileSync(item.file), item.bytes);
-      assert.equal(statSync(item.file, { bigint: true }).mtimeNs, item.mtime);
-    }
-    assert.deepEqual(readFileSync(configPath), configBefore);
-    assert.equal(statSync(configPath, { bigint: true }).mtimeNs, configTime);
     const storage = await page.evaluate(() => ({
       local: localStorage.length,
       session: sessionStorage.length,
@@ -403,7 +352,7 @@ export async function verifyManagerWorkflow({
     assert.equal(code, 0, "Foreground manager exited unsuccessfully");
     assert.equal(stderr.includes("SECRET_TRANSPORT_MARKER"), false);
     console.log(
-      "Installed foreground manager paired, imported a local remote, registered/unregistered/restored a local clone and changed future settings coherently with the CLI, preserved source config bytes/ns-mtime, kept sessions out of browser storage and stopped through bundled browser assets."
+      "Installed foreground manager paired, added, edited and unregistered file:// remotes, created and checked a workspace, changed future settings coherently with the CLI, kept credentials and sessions out of the page and browser storage and stopped through bundled browser assets."
     );
   } catch (error) {
     originalFailure = error;

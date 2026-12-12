@@ -8,11 +8,14 @@ import {
   type Operation,
   type OperationInput,
   pair,
+  type RecordedWorkspace,
   type Repository,
   type Settings,
   type Snapshot,
+  type StatusMember,
   UnknownOperationFailure,
-  type WorkspaceDetail,
+  type Workspace,
+  type WorkspaceStatus,
 } from "./api";
 import "./style.css";
 
@@ -24,34 +27,29 @@ function App() {
   const [snapshot, setSnapshot] = createSignal<Snapshot>(),
     [stale, setStale] = createSignal(""),
     [error, setError] = createSignal("");
-  const [detail, setDetail] = createSignal<WorkspaceDetail>(),
+  const [detail, setDetail] = createSignal<RecordedWorkspace>(),
     [settings, setSettings] = createSignal<Settings>(),
     [dialog, setDialog] = createSignal("");
-  const [workspaceHandle, setWorkspaceHandle] = createSignal(""),
-    [readiness, setReadiness] =
-      createSignal<Extract<NonNullable<Operation["result"]>, { kind: "workspace-readiness" }>>(),
-    [readinessRevision, setReadinessRevision] = createSignal("");
+  const [status, setStatus] = createSignal<WorkspaceStatus>(),
+    [statusRevision, setStatusRevision] = createSignal("");
   const [createRepos, setCreateRepos] = createSignal<Repository[]>([]),
     [createSelected, setCreateSelected] = createSignal<string[]>([]),
     [createTicket, setCreateTicket] = createSignal(""),
     [createType, setCreateType] = createSignal("feat"),
     [createTags, setCreateTags] = createSignal(""),
-    [createMode, setCreateMode] = createSignal<"base" | "reuse">("base"),
-    [createSource, setCreateSource] = createSignal<"" | "local" | "cached-remote" | "fresh-remote">(
-      ""
-    ),
     [createBase, setCreateBase] = createSignal(""),
-    [createRemote, setCreateRemote] = createSignal(""),
     [createBranch, setCreateBranch] = createSignal(""),
+    [createOffline, setCreateOffline] = createSignal(false),
     [createRoot, setCreateRoot] = createSignal("");
   const [selected, setSelected] = createSignal(""),
-    [name, setName] = createSignal(""),
+    [source, setSource] = createSignal(""),
+    [repoId, setRepoId] = createSignal(""),
     [remoteName, setRemoteName] = createSignal(""),
+    [baseBranch, setBaseBranch] = createSignal(""),
     [path, setPath] = createSignal(""),
     [tags, setTags] = createSignal(""),
     [instructions, setInstructions] = createSignal("");
-  const [retained, setRetained] = createSignal(false),
-    [operation, setOperation] = createSignal<Operation>(),
+  const [operation, setOperation] = createSignal<Operation>(),
     [busy, setBusy] = createSignal(false),
     [menu, setMenu] = createSignal(false);
   const [search, setSearch] = createSignal("");
@@ -59,15 +57,17 @@ function App() {
   const [groupTags, setGroupTags] = createSignal(false);
   const [repoDetail, setRepoDetail] = createSignal("");
   const [repoActions, setRepoActions] = createSignal("");
-  const visibleRepositories = () => {
-    const terms = tagFilter()
+  const writable = () => !!snapshot() && snapshot()?.state !== "invalid";
+  const list = (value: string) =>
+    value
       .split(",")
-      .map((tag) => tag.trim())
+      .map((item) => item.trim())
       .filter(Boolean);
+  const visibleRepositories = () => {
+    const terms = list(tagFilter());
     const repos = (snapshot()?.repositories ?? []).filter(
       (repo) =>
-        repo.retained === retained() &&
-        repo.name.toLocaleLowerCase().includes(search().toLocaleLowerCase()) &&
+        repo.id.toLocaleLowerCase().includes(search().toLocaleLowerCase()) &&
         terms.every((tag) => repo.tags.includes(tag))
     );
     if (!groupTags()) return repos.map((repo) => ({ repo, heading: "" }));
@@ -84,7 +84,7 @@ function App() {
         }))
       );
   };
-  const [fieldErrors, setFieldErrors] = createSignal<{ name?: string; path?: string }>({});
+  const [fieldErrors, setFieldErrors] = createSignal<{ source?: string }>({});
   const [dialogError, setDialogError] = createSignal("");
   let loadedPages = 1;
   const [dialogRevision, setDialogRevision] = createSignal<string>();
@@ -93,7 +93,7 @@ function App() {
     try {
       await navigator.clipboard.writeText(value);
     } catch {
-      setError("Clipboard unavailable. Select the recorded path and copy it manually.");
+      setError("Clipboard unavailable. Select the recorded value and copy it manually.");
     }
   }
   let controller: AbortController | undefined;
@@ -140,6 +140,9 @@ function App() {
               }
             : data
       );
+      const open = detail();
+      const current = open && data.workspaces.find((w) => w.handle === open.handle);
+      if (current?.state === "recorded") setDetail(current);
       setStale("");
     } catch (e) {
       if (!c.signal.aborted) setStale(message(e));
@@ -200,11 +203,11 @@ function App() {
     setOperation(op);
     if (
       activeInput?.kind === "inspect-workspace" &&
-      activeInput.handle === workspaceHandle() &&
-      op.result?.kind === "workspace-readiness"
+      activeInput.handle === detail()?.handle &&
+      op.result?.kind === "workspace-status"
     ) {
-      setReadiness(op.result);
-      setReadinessRevision(activeRevision);
+      setStatus(op.result);
+      setStatusRevision(activeRevision);
     }
     if (["accepted", "running", "draining"].includes(op.state)) {
       pollTimer = window.setTimeout(async () => {
@@ -245,27 +248,16 @@ function App() {
   ) {
     if (!revision || busy()) return;
     const submittedDialog = dialog();
-    if (input.kind === "register" || input.kind === "import") {
-      const control = (value: string) =>
-        [...value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
-      const errors: { name?: string; path?: string } = {};
-      if (
-        input.kind === "register" &&
-        (!input.name.trim() ||
-          control(input.name) ||
-          /[<>:"|?*\\/]/.test(input.name) ||
-          /[ .]$/.test(input.name) ||
-          /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(input.name))
-      )
-        errors.name = "Enter a portable repository name without reserved characters.";
-      if (
-        !/^(?:\/|[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/.test(input.checkoutPath) ||
-        control(input.checkoutPath)
-      )
-        errors.path = "Enter an absolute native checkout path.";
+    if (input.kind === "add-repository") {
+      const control = [...input.source].some(
+        (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127
+      );
+      const errors: { source?: string } = {};
+      if (!input.source.trim() || control)
+        errors.source = "Enter a remote URL or an absolute clone path.";
       setFieldErrors(errors);
-      if (errors.name || errors.path) {
-        queueMicrotask(() => document.getElementById(errors.name ? "name" : "path")?.focus());
+      if (errors.source) {
+        queueMicrotask(() => document.getElementById("source")?.focus());
         return;
       }
     }
@@ -275,44 +267,12 @@ function App() {
           (input.selection.handles.length === 0 || input.selection.handles.includes(r.handle)) &&
           input.selection.tags.every((t) => r.tags.includes(t))
       );
-      const borrowed = matches.some((r) => r.kind === "borrowed");
-      const managed = matches.some((r) => r.kind === "managed");
       let problem = "";
-      if (!input.ticket.trim() || !input.type.trim()) problem = "Enter a ticket and branch type.";
+      if (!input.ticket.trim()) problem = "Enter a ticket.";
+      else if (!input.type && !input.branch) problem = "Enter a branch type or an exact branch.";
       else if (!input.selection.handles.length && !input.selection.tags.length)
         problem = "Select repositories or enter tags.";
       else if (!matches.length) problem = "No repositories match the selection and tags.";
-      else if (input.mode.kind === "reuse" && !input.mode.branch.trim())
-        problem = "Enter the existing managed branch.";
-      else if (input.mode.kind === "reuse" && borrowed)
-        problem = "Registered clones cannot reuse an existing branch.";
-      else if (input.mode.kind === "base" && borrowed && (!input.mode.source || !input.mode.ref))
-        problem =
-          "For registered clones, open base and branch options and choose a source and ref.";
-      else if (
-        input.mode.kind === "base" &&
-        borrowed &&
-        input.mode.source === "local" &&
-        !/^(?:refs\/(?:heads|tags)\/.+|[0-9a-f]{40}|[0-9a-f]{64})$/.test(input.mode.ref ?? "")
-      )
-        problem = "For a local clone base, enter a full heads or tags ref, or a commit SHA.";
-      else if (
-        input.mode.kind === "base" &&
-        borrowed &&
-        input.mode.source !== "local" &&
-        !input.mode.remote
-      )
-        problem = "Enter a remote name for registered-clone cached or fresh bases.";
-      else if (input.mode.kind === "base" && input.mode.source === "local" && input.mode.remote)
-        problem = "A local base does not use a remote name.";
-      else if (
-        input.mode.kind === "base" &&
-        input.mode.source === "fresh-remote" &&
-        input.mode.remote &&
-        borrowed &&
-        managed
-      )
-        problem = "A named fresh base requires registered clones only.";
       if (problem) {
         setDialogError(problem);
         return;
@@ -361,17 +321,9 @@ function App() {
       );
     }
   }
-  async function openWorkspace(handle: string) {
-    setWorkspaceHandle(handle);
-    setReadiness(undefined);
-    controller?.abort();
-    const c = new AbortController();
-    controller = c;
-    try {
-      setDetail(await api.workspace(handle, c.signal));
-    } catch (e) {
-      if (!c.signal.aborted) setError(message(e));
-    }
+  function openWorkspace(workspace: RecordedWorkspace) {
+    setStatus(undefined);
+    setDetail(workspace);
   }
   async function openCreate() {
     try {
@@ -385,18 +337,16 @@ function App() {
         repos.push(...page.repositories);
       }
       const settings = await api.settings();
-      if (settings.revision !== revision || !["ok", "partial"].includes(page.state))
+      if (settings.revision !== revision || page.state === "invalid")
         throw new Error("Recorded state changed. Reload and try again.");
-      setCreateRepos(repos.filter((r) => !r.retained));
+      setCreateRepos(repos);
       setCreateSelected([]);
       setCreateTicket("");
       setCreateType("feat");
       setCreateTags("");
-      setCreateMode("base");
-      setCreateSource("");
       setCreateBase("");
-      setCreateRemote("");
       setCreateBranch("");
+      setCreateOffline(false);
       setCreateRoot(settings.worktreesRoot);
       openDialog("create");
       setDialogRevision(revision);
@@ -571,45 +521,23 @@ function App() {
                   <button
                     type="button"
                     class="primary"
-                    disabled={busy() || !["ok", "partial"].includes(snapshot()?.state ?? "")}
+                    disabled={busy() || !writable()}
                     onClick={() => {
-                      setName("");
-                      setPath("");
-                      openDialog("register");
-                    }}
-                  >
-                    Register repository
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy() || !["ok", "partial"].includes(snapshot()?.state ?? "")}
-                    onClick={() => {
-                      setPath("");
+                      setSource("");
+                      setRepoId("");
                       setRemoteName("");
-                      openDialog("import");
+                      setBaseBranch("");
+                      setTags("");
+                      openDialog("add");
                     }}
                   >
-                    Import repository
+                    Add repository
                   </button>
                 </div>
               </div>
-              <p class="muted">Recorded repositories. Verification runs only when requested.</p>
-              <div class="tabs">
-                <button
-                  type="button"
-                  classList={{ active: !retained() }}
-                  onClick={() => setRetained(false)}
-                >
-                  Registered
-                </button>
-                <button
-                  type="button"
-                  classList={{ active: retained() }}
-                  onClick={() => setRetained(true)}
-                >
-                  Retained
-                </button>
-              </div>
+              <p class="muted">
+                Registered remotes. Each store is created by the first workspace that uses it.
+              </p>
               <SnapshotNotice snapshot={snapshot()} stale={stale()} />
               <div class="filters">
                 <label>
@@ -640,7 +568,7 @@ function App() {
                       <p>
                         {search().trim() || tagFilter().trim()
                           ? "No repositories match these filters."
-                          : `No ${retained() ? "retained" : "registered"} repositories recorded.`}
+                          : "No repositories registered."}
                       </p>
                     }
                   >
@@ -661,16 +589,21 @@ function App() {
                                   setRepoDetail(repoDetail() === r.handle ? "" : r.handle)
                                 }
                               >
-                                {r.name}
+                                {r.id}
                               </button>
+                              <div class="meta mono">{r.remoteUrl}</div>
                               <div class="meta">
-                                {r.kind === "managed" ? "Managed" : "Registered clone"}
-                                {repoDetail() === r.handle && r.path && (
+                                Default base: {r.baseBranch ?? "remote HEAD"} ·{" "}
+                                {r.storeInitialized ? "Store initialized" : "Store not created yet"}
+                                {repoDetail() === r.handle && (
                                   <>
                                     {" "}
-                                    · <span class="mono">{r.path}</span>
-                                    <button type="button" onClick={() => void copyPath(r.path)}>
-                                      Copy path
+                                    · Added {r.addedAt}
+                                    <button
+                                      type="button"
+                                      onClick={() => void copyPath(r.remoteUrl)}
+                                    >
+                                      Copy URL
                                     </button>
                                   </>
                                 )}
@@ -681,7 +614,7 @@ function App() {
                             </div>
                             <fieldset
                               class="repository-actions"
-                              aria-label={`Actions for ${r.name}`}
+                              aria-label={`Actions for ${r.id}`}
                               onKeyDown={(event) => {
                                 if (event.key === "Escape") {
                                   setRepoActions("");
@@ -694,7 +627,7 @@ function App() {
                               <button
                                 type="button"
                                 class="mobile-actions-toggle"
-                                aria-label={`Actions for ${r.name}`}
+                                aria-label={`Actions for ${r.id}`}
                                 aria-expanded={repoActions() === r.handle}
                                 onClick={() =>
                                   setRepoActions(repoActions() === r.handle ? "" : r.handle)
@@ -706,41 +639,24 @@ function App() {
                                 class="actions"
                                 classList={{ "mobile-open": repoActions() === r.handle }}
                               >
-                                <Show when={!r.retained}>
-                                  <button
-                                    type="button"
-                                    disabled={busy()}
-                                    onClick={() => openDialog("verify", r.handle)}
-                                  >
-                                    Verify
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={busy()}
-                                    onClick={() => {
-                                      setTags(r.tags.join(", "));
-                                      openDialog("tags", r.handle);
-                                    }}
-                                  >
-                                    Edit tags
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={busy()}
-                                    onClick={() => openDialog("unregister", r.handle)}
-                                  >
-                                    Unregister
-                                  </button>
-                                </Show>
-                                <Show when={r.retained}>
-                                  <button
-                                    type="button"
-                                    disabled={busy()}
-                                    onClick={() => openDialog("restore", r.handle)}
-                                  >
-                                    Restore
-                                  </button>
-                                </Show>
+                                <button
+                                  type="button"
+                                  disabled={busy() || !writable()}
+                                  onClick={() => {
+                                    setBaseBranch(r.baseBranch ?? "");
+                                    setTags(r.tags.join(", "));
+                                    openDialog("edit", r.handle);
+                                  }}
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy() || !writable()}
+                                  onClick={() => openDialog("unregister", r.handle)}
+                                >
+                                  Unregister
+                                </button>
                               </div>
                             </fieldset>
                           </div>
@@ -777,65 +693,71 @@ function App() {
                     <p class="muted">
                       Recorded metadata. Working state is checked only on request.
                     </p>
-                    <p>Checking may run Git and configured tools, which can contact a network.</p>
+                    <p>
+                      Checking runs Git in each worktree and changes nothing. Remove workspaces with
+                      the CLI after their work is merged or saved.
+                    </p>
                     <button
                       type="button"
-                      disabled={busy()}
+                      disabled={busy() || !writable()}
                       onClick={() => {
-                        setReadiness(undefined);
+                        const open = detail();
+                        if (!open) return;
+                        setStatus(undefined);
                         void submit(
-                          { kind: "inspect-workspace", handle: workspaceHandle() },
-                          detail()?.revision
+                          { kind: "inspect-workspace", handle: open.handle },
+                          snapshot()?.revision
                         );
                       }}
                     >
-                      Check readiness
+                      Check status
                     </button>
-                    <Show when={readiness()}>
+                    <Show when={status()}>
                       {(r) => (
                         <div class="notice">
                           <p>
-                            Readiness: {r().readiness} · Checked {r().checkedAt}
+                            Status: {r().ready ? "ready" : "needs attention"} · Checked{" "}
+                            {r().checkedAt}
                           </p>
-                          <Show when={snapshot()?.revision !== readinessRevision()}>
+                          <Show when={snapshot()?.revision !== statusRevision()}>
                             <p>Recorded state changed since this check. Check again.</p>
                           </Show>
-                          <Show when={r().reason !== "none"}>
-                            <p>
-                              Preserve work and inspect with the CLI workspace resume or doctor
-                              command.
-                            </p>
+                          <Show when={r().agents !== "generated"}>
+                            <p>Workspace AGENTS.md: {r().agents}</p>
                           </Show>
                           <For each={r().members}>
                             {(m) => (
-                              <p>
-                                {m.name}: {m.readiness}, working state {m.workingState}
-                                {m.trackedEntries !== undefined
-                                  ? ` · ${m.trackedEntries} tracked, ${m.untrackedEntries} untracked, ${m.conflictedEntries} conflicts`
-                                  : ""}
-                              </p>
+                              <>
+                                <p>{memberSummary(m)}</p>
+                                <Show when={m.blockers.length > 0}>
+                                  <ul>
+                                    <For each={m.blockers}>
+                                      {(b) => (
+                                        <li>
+                                          {b.code}: {b.message}
+                                        </li>
+                                      )}
+                                    </For>
+                                  </ul>
+                                </Show>
+                              </>
                             )}
                           </For>
                           <p>This observation describes the time of the check.</p>
                         </div>
                       )}
                     </Show>
-                    <Show when={detail()?.notice}>
-                      <div class="notice">{detail()?.notice}</div>
-                    </Show>
                     <dl>
                       <dt>Created</dt>
-                      <dd>{detail()?.createdAt ?? "Not recorded"}</dd>
-                      <dt>Recorded expected branch</dt>
-                      <dd class="mono">{detail()?.recordedBranch || "Not recorded"}</dd>
+                      <dd>{detail()?.createdAt}</dd>
+                      <dt>Branch</dt>
+                      <dd class="mono">{detail()?.branch}</dd>
                       <dt>Recorded path</dt>
                       <dd class="mono">
-                        {detail()?.path || "Not recorded"}
-                        <Show when={detail()?.path}>
-                          <button type="button" onClick={() => void copyPath(detail()?.path)}>
-                            Copy path
-                          </button>
-                        </Show>
+                        {detail()?.path}
+                        <button type="button" onClick={() => void copyPath(detail()?.path)}>
+                          Copy path
+                        </button>
                       </dd>
                     </dl>
                     <h2>Repositories</h2>
@@ -844,28 +766,13 @@ function App() {
                         {(m) => (
                           <div class="row">
                             <div>
-                              <strong>{m.name}</strong>
-                              <p class="mono meta">
-                                {m.path}
-                                <Show when={m.path}>
-                                  <button type="button" onClick={() => void copyPath(m.path)}>
-                                    Copy path
-                                  </button>
-                                </Show>
+                              <strong>{m.id}</strong>
+                              <p class="meta">
+                                <span class="state" classList={{ invalid: m.state !== "active" }}>
+                                  {m.state}
+                                </span>{" "}
+                                · Base <span class="mono">{m.base}</span>
                               </p>
-                              <details>
-                                <summary>Original base provenance</summary>
-                                <p class="meta">
-                                  Original base:{" "}
-                                  {[
-                                    m.originalBase?.source,
-                                    m.originalBase?.ref,
-                                    m.originalBase?.commit,
-                                  ]
-                                    .filter(Boolean)
-                                    .join(" · ") || "Not recorded"}
-                                </p>
-                              </details>
                             </div>
                           </div>
                         )}
@@ -879,7 +786,7 @@ function App() {
                   <button
                     type="button"
                     class="primary"
-                    disabled={busy()}
+                    disabled={busy() || !writable()}
                     onClick={() => void openCreate()}
                   >
                     Create workspace
@@ -896,21 +803,15 @@ function App() {
                         <div class="row">
                           <div>
                             <strong>{w.ticket}</strong>
-                            <div class="meta">
-                              {w.repositoryCount} repositories ·{" "}
-                              <span
-                                class="state"
-                                classList={{ invalid: w.metadataState === "invalid" }}
-                              >
-                                {w.metadataState}
-                              </span>
-                              <span> · Created {w.createdAt ?? "Not recorded"}</span>
-                              {w.diagnostic && ` · ${w.diagnostic}`}
-                            </div>
+                            <div class="meta">{workspaceSummary(w)}</div>
                           </div>
-                          <button type="button" onClick={() => void openWorkspace(w.handle)}>
-                            Details
-                          </button>
+                          <Show when={recorded(w)}>
+                            {(open) => (
+                              <button type="button" onClick={() => openWorkspace(open())}>
+                                Details
+                              </button>
+                            )}
+                          </Show>
                         </div>
                       )}
                     </For>
@@ -1013,13 +914,10 @@ function App() {
             {
               (
                 {
-                  register: "Register repository",
-                  import: "Import repository",
+                  add: "Add repository",
                   create: "Create workspace",
-                  verify: "Verify registration",
+                  edit: "Edit repository",
                   unregister: "Unregister repository",
-                  restore: "Restore repository",
-                  tags: "Edit tags",
                   clear: "Clear guidance",
                   stop: "Stop manager",
                   signout: "Sign out",
@@ -1028,75 +926,57 @@ function App() {
             }
           </h2>
           <Show when={selected()}>
-            <p>{snapshot()?.repositories.find((repo) => repo.handle === selected())?.name}</p>
+            <p>{snapshot()?.repositories.find((repo) => repo.handle === selected())?.id}</p>
           </Show>
           <Show when={dialogError()}>
             <p class="notice" role="alert">
               {dialogError()}
             </p>
           </Show>
-          <Show when={dialog() === "register"}>
+          <Show when={dialog() === "add"}>
             <p>
-              Uses your existing clone. No files are copied. Submitting checks the entered location;
-              a network-share path may contact that share.
+              Records the remote only. Nothing is cloned or fetched until a workspace uses it. A
+              clone path is read once for its remote URL and is not changed.
             </p>
-            <label for="name">Name</label>
+            <label for="source">Remote URL or clone path</label>
             <input
-              id="name"
-              aria-invalid={!!fieldErrors().name}
-              aria-describedby={fieldErrors().name ? "name-error" : undefined}
-              value={name()}
-              onInput={(e) => setName(e.currentTarget.value)}
+              id="source"
+              aria-invalid={!!fieldErrors().source}
+              aria-describedby={fieldErrors().source ? "source-error" : undefined}
+              value={source()}
+              onInput={(e) => setSource(e.currentTarget.value)}
             />
-            <Show when={fieldErrors().name}>
-              <p id="name-error" role="alert">
-                {fieldErrors().name}
+            <Show when={fieldErrors().source}>
+              <p id="source-error" role="alert">
+                {fieldErrors().source}
               </p>
             </Show>
-            <label for="path">Absolute checkout path</label>
+            <label for="repo-id">Repository id (optional)</label>
             <input
-              id="path"
-              aria-invalid={!!fieldErrors().path}
-              aria-describedby={fieldErrors().path ? "path-error" : undefined}
-              value={path()}
-              onInput={(e) => setPath(e.currentTarget.value)}
+              id="repo-id"
+              value={repoId()}
+              onInput={(e) => setRepoId(e.currentTarget.value)}
             />
-          </Show>
-          <Show when={dialog() === "register" && fieldErrors().path}>
-            <p id="path-error" role="alert">
-              {fieldErrors().path}
-            </p>
-          </Show>
-          <Show when={dialog() === "import"}>
-            <p>
-              Imports the selected remote into Outpost managed storage. If already imported, updates
-              its remote and fetches. Git may run configured tools and contact the remote.
-            </p>
-            <label for="path">Absolute checkout path</label>
-            <input
-              id="path"
-              value={path()}
-              aria-invalid={!!fieldErrors().path}
-              aria-describedby={fieldErrors().path ? "path-error" : undefined}
-              onInput={(e) => setPath(e.currentTarget.value)}
-            />
-            <Show when={fieldErrors().path}>
-              <p id="path-error" role="alert">
-                {fieldErrors().path}
-              </p>
-            </Show>
             <label for="remote">Remote name (optional)</label>
             <input
               id="remote"
               value={remoteName()}
               onInput={(e) => setRemoteName(e.currentTarget.value)}
             />
-            <p>Specify a remote when the checkout has more than one.</p>
+            <p>Specify a remote when a clone path has more than one.</p>
+            <label for="base">Default base branch (optional)</label>
+            <input
+              id="base"
+              value={baseBranch()}
+              onInput={(e) => setBaseBranch(e.currentTarget.value)}
+            />
+            <label for="tags">Tags, separated by commas (optional)</label>
+            <input id="tags" value={tags()} onInput={(e) => setTags(e.currentTarget.value)} />
           </Show>
           <Show when={dialog() === "create"}>
             <p>
-              Worktrees and guidance will be created under {createRoot()}. Git and configured tools
-              may run and contact a network.
+              Worktrees and guidance will be created under {createRoot()}. Creating fetches the
+              latest base from each remote unless offline is selected.
             </p>
             <label for="create-ticket">Ticket</label>
             <input
@@ -1126,7 +1006,7 @@ function App() {
                         )
                       }
                     />{" "}
-                    {r.name} ({r.kind === "borrowed" ? "registered clone" : "managed"})
+                    {r.id}
                   </label>
                 )}
               </For>
@@ -1139,77 +1019,45 @@ function App() {
             />
             <details>
               <summary>Base and branch options</summary>
-              <p>
-                Registered clones require an explicit local ref or named cached/fresh base. Reuse
-                applies to managed repositories only.
-              </p>
-              <label for="create-mode">Branch</label>
-              <select
-                id="create-mode"
-                value={createMode()}
-                onChange={(e) => setCreateMode(e.currentTarget.value as "base" | "reuse")}
-              >
-                <option value="base">Create new branch</option>
-                <option value="reuse">Reuse managed branch</option>
-              </select>
-              <Show
-                when={createMode() === "base"}
-                fallback={
-                  <>
-                    <label for="create-branch">Existing branch</label>
-                    <input
-                      id="create-branch"
-                      value={createBranch()}
-                      onInput={(e) => setCreateBranch(e.currentTarget.value)}
-                    />
-                  </>
-                }
-              >
-                <label for="create-source">Base source</label>
-                <select
-                  id="create-source"
-                  value={createSource()}
-                  onChange={(e) =>
-                    setCreateSource(
-                      e.currentTarget.value as "" | "local" | "cached-remote" | "fresh-remote"
-                    )
-                  }
-                >
-                  <option value="">Default</option>
-                  <option value="local">Local</option>
-                  <option value="cached-remote">Cached remote</option>
-                  <option value="fresh-remote">Fresh remote (fetch)</option>
-                </select>
-                <label for="create-base">Base ref (optional)</label>
+              <label for="create-branch">Exact branch (optional, replaces the branch type)</label>
+              <input
+                id="create-branch"
+                value={createBranch()}
+                onInput={(e) => setCreateBranch(e.currentTarget.value)}
+              />
+              <label for="create-base">Base branch (optional)</label>
+              <input
+                id="create-base"
+                value={createBase()}
+                onInput={(e) => setCreateBase(e.currentTarget.value)}
+              />
+              <p>Without a base, each repository uses its default base or the remote HEAD.</p>
+              <label>
                 <input
-                  id="create-base"
-                  value={createBase()}
-                  onInput={(e) => setCreateBase(e.currentTarget.value)}
-                />
-                <label for="create-remote">Remote name (optional)</label>
-                <input
-                  id="create-remote"
-                  value={createRemote()}
-                  onInput={(e) => setCreateRemote(e.currentTarget.value)}
-                />
-              </Show>
+                  type="checkbox"
+                  checked={createOffline()}
+                  onChange={(e) => setCreateOffline(e.currentTarget.checked)}
+                />{" "}
+                Offline: start from bases fetched earlier
+              </label>
             </details>
           </Show>
-          <Show when={dialog() === "verify"}>
-            <p>
-              Checks the recorded clone location. Network-share paths may contact that share.
-              Working content is not checked.
-            </p>
-          </Show>
-          <Show when={dialog() === "tags"}>
+          <Show when={dialog() === "edit"}>
+            <p>Changes apply to future workspaces. Existing workspaces keep their bases.</p>
+            <label for="edit-base">Default base branch (empty follows the remote HEAD)</label>
+            <input
+              id="edit-base"
+              value={baseBranch()}
+              onInput={(e) => setBaseBranch(e.currentTarget.value)}
+            />
             <label for="tags">Tags, separated by commas</label>
             <input id="tags" value={tags()} onInput={(e) => setTags(e.currentTarget.value)} />
           </Show>
           <Show when={dialog() === "unregister"}>
-            <p>Unregistering retains repository storage.</p>
-          </Show>
-          <Show when={dialog() === "restore"}>
-            <p>The server will validate the retained repository before restoring it.</p>
+            <p>
+              Unregistering keeps the repository store, its branches and objects. A repository used
+              by a workspace cannot be unregistered.
+            </p>
           </Show>
           <Show when={dialog() === "stop"}>
             <p>Stop the manager and drain active work?</p>
@@ -1243,63 +1091,44 @@ function App() {
               disabled={busy() && dialog() !== "stop" && dialog() !== "signout"}
               onClick={async () => {
                 const d = dialog();
-                if (d === "create")
+                const optional = (value: string) => value.trim() || undefined;
+                if (d === "create") {
+                  const branch = optional(createBranch());
                   void submit({
                     kind: "create-workspace",
-                    ticket: createTicket(),
-                    type: createType(),
-                    selection: {
-                      handles: createSelected(),
-                      tags: createTags()
-                        .split(",")
-                        .map((t) => t.trim())
-                        .filter(Boolean),
-                    },
-                    mode:
-                      createMode() === "reuse"
-                        ? { kind: "reuse", branch: createBranch() }
-                        : {
-                            kind: "base",
-                            ...(createSource()
-                              ? {
-                                  source: createSource() as
-                                    | "local"
-                                    | "cached-remote"
-                                    | "fresh-remote",
-                                }
-                              : {}),
-                            ...(createBase() ? { ref: createBase() } : {}),
-                            ...(createRemote() ? { remote: createRemote() } : {}),
-                          },
+                    ticket: createTicket().trim(),
+                    selection: { handles: createSelected(), tags: list(createTags()) },
+                    ...(branch ? { branch } : { type: optional(createType()) }),
+                    base: optional(createBase()),
+                    offline: createOffline(),
                   });
-                else if (d === "import")
+                } else if (d === "add")
                   void submit({
-                    kind: "import",
-                    checkoutPath: path(),
-                    remoteName: remoteName() || undefined,
+                    kind: "add-repository",
+                    source: source().trim(),
+                    id: optional(repoId()),
+                    remote: optional(remoteName()),
+                    base: optional(baseBranch()),
+                    tags: list(tags()),
                   });
-                else if (d === "register")
-                  void submit({ kind: "register", name: name(), checkoutPath: path() });
-                else if (d === "tags") {
-                  const old =
-                    snapshot()?.repositories.find((r) => r.handle === selected())?.tags || [];
-                  const next = tags()
-                    .split(",")
-                    .map((t) => t.trim())
-                    .filter(Boolean);
+                else if (d === "edit") {
+                  const repo = snapshot()?.repositories.find((r) => r.handle === selected());
+                  const old = repo?.tags ?? [];
+                  const next = list(tags());
+                  const base = baseBranch().trim();
+                  const changed = base !== (repo?.baseBranch ?? "");
                   void submit({
-                    kind: "tags",
+                    kind: "set-repository",
                     handle: selected(),
+                    ...(changed && base ? { base } : {}),
+                    clearBase: changed && !base,
                     add: next.filter((t) => !old.includes(t)),
                     remove: old.filter((t) => !next.includes(t)),
                   });
                 } else if (d === "clear")
                   void submit({ kind: "clear-instructions" }, settings()?.revision);
-                else if (d === "verify" || d === "unregister" || d === "restore")
-                  void submit({
-                    kind: d === "verify" ? "verify-registration" : d,
-                    handle: selected(),
-                  });
+                else if (d === "unregister")
+                  void submit({ kind: "unregister", handle: selected() });
                 else if (d === "signout") {
                   try {
                     await api.signOut();
@@ -1338,6 +1167,27 @@ function Brand() {
     </strong>
   );
 }
+function recorded(workspace: Workspace) {
+  return workspace.state === "recorded" ? workspace : undefined;
+}
+function workspaceSummary(workspace: Workspace) {
+  if (workspace.state === "invalid") return `Invalid · ${workspace.message}`;
+  const members = workspace.members.map((m) => `${m.id} (${m.state})`).join(", ");
+  return `${workspace.branch} · ${members} · Created ${workspace.createdAt}`;
+}
+function memberSummary(m: StatusMember) {
+  const branch =
+    m.branch === null
+      ? "detached HEAD"
+      : m.branch === m.expectedBranch
+        ? m.branch
+        : `${m.branch} (expected ${m.expectedBranch})`;
+  const c = m.changes;
+  const changes = c
+    ? ` · ${c.staged} staged, ${c.unstaged} unstaged, ${c.untracked} untracked, ${c.conflicted} conflicts`
+    : "";
+  return `${m.id} (${m.state}): worktree ${m.worktree}${m.worktree === "present" ? `, ${branch}` : ""}${changes}`;
+}
 function SnapshotNotice(props: { snapshot: Snapshot | undefined; stale: string }) {
   return (
     <>
@@ -1350,8 +1200,8 @@ function SnapshotNotice(props: { snapshot: Snapshot | undefined; stale: string }
       <Show when={props.snapshot && props.snapshot.state !== "ok"}>
         <div class="notice">
           {props.snapshot?.state === "uninitialized"
-            ? "Stop this manager, run outpost init in the terminal, then restart outpost manage. Opening the manager does not initialize or repair state."
-            : props.snapshot?.notice || `Metadata state: ${props.snapshot?.state}`}
+            ? "Nothing is recorded in this Outpost home yet. Adding a repository or saving a setting creates its metadata."
+            : `${props.snapshot?.notice ?? "Recorded state cannot be used."} The manager will not change this state.`}
         </div>
       </Show>
     </>

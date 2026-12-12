@@ -1,96 +1,99 @@
 export type Repository = {
   handle: string;
-  name: string;
-  kind: "managed" | "borrowed";
-  retained: boolean;
+  id: string;
+  remoteUrl: string;
+  /** null follows the remote HEAD. */
+  baseBranch: string | null;
   tags: string[];
-  registeredAt?: string;
-  path?: string;
+  addedAt: string;
+  storeInitialized: boolean;
 };
-export type Workspace = {
-  handle: string;
-  ticket: string;
-  createdAt?: string;
-  repositoryCount: number;
-  metadataState: "recorded" | "invalid";
-  diagnostic?: string;
-};
+export type MemberState = "pending" | "active" | "retained";
+export type Workspace =
+  | {
+      handle: string;
+      ticket: string;
+      state: "recorded";
+      branch: string;
+      createdAt: string;
+      path: string;
+      members: Array<{ id: string; state: MemberState; base: string }>;
+    }
+  | { handle: string; ticket: string; state: "invalid"; message: string };
+export type RecordedWorkspace = Extract<Workspace, { state: "recorded" }>;
 export type Snapshot = {
   revision: string;
   observedAt: string;
-  state: "ok" | "partial" | "uninitialized" | "updating" | "invalid";
+  state: "ok" | "uninitialized" | "invalid";
   notice?: string;
   repositories: Repository[];
   workspaces: Workspace[];
   nextCursor: string | null;
 };
-export type WorkspaceDetail = {
-  revision: string;
-  observedAt: string;
-  ticket: string;
-  createdAt?: string;
-  recordedBranch?: string;
-  path?: string;
-  members: Array<{
-    name: string;
-    path?: string;
-    originalBase?: { source?: string; ref?: string; commit?: string };
-  }>;
-  notice?: string;
-};
 export type Settings = { revision: string; worktreesRoot: string; extraInstructions: string };
 export type OperationInput =
   | {
+      kind: "add-repository";
+      source: string;
+      id?: string;
+      remote?: string;
+      base?: string;
+      tags: string[];
+    }
+  | {
+      kind: "set-repository";
+      handle: string;
+      base?: string;
+      clearBase: boolean;
+      add: string[];
+      remove: string[];
+    }
+  | { kind: "unregister"; handle: string }
+  | {
       kind: "create-workspace";
       ticket: string;
-      type: string;
       selection: { handles: string[]; tags: string[] };
-      mode:
-        | {
-            kind: "base";
-            source?: "local" | "cached-remote" | "fresh-remote";
-            ref?: string;
-            remote?: string;
-          }
-        | { kind: "reuse"; branch: string };
+      type?: string;
+      branch?: string;
+      base?: string;
+      offline: boolean;
     }
   | { kind: "inspect-workspace"; handle: string }
-  | { kind: "register"; checkoutPath: string; name: string }
-  | { kind: "import"; checkoutPath: string; remoteName?: string }
-  | { kind: "verify-registration" | "unregister" | "restore"; handle: string }
-  | { kind: "tags"; handle: string; add: string[]; remove: string[] }
   | { kind: "set-future-root"; absolutePath: string }
   | { kind: "set-instructions"; text: string }
   | { kind: "clear-instructions" };
+export type StatusMember = {
+  id: string;
+  state: MemberState;
+  worktree: "present" | "missing" | "foreign" | "unknown" | "none";
+  branch: string | null;
+  expectedBranch: string;
+  changes: {
+    staged: number;
+    unstaged: number;
+    untracked: number;
+    conflicted: number;
+    ignored: number;
+  } | null;
+  blockers: Array<{ code: string; message: string }>;
+};
+export type WorkspaceStatus = {
+  kind: "workspace-status";
+  checkedAt: string;
+  ticket: string;
+  branch: string;
+  ready: boolean;
+  agents: "missing" | "generated" | "modified";
+  members: StatusMember[];
+};
 export type Operation = {
   id: string;
-  state:
-    | "submitting"
-    | "accepted"
-    | "running"
-    | "draining"
-    | "succeeded"
-    | "partial"
-    | "failed"
-    | "unknown";
+  state: "submitting" | "accepted" | "running" | "draining" | "succeeded" | "failed" | "unknown";
   message?: string;
+  reason?: string;
   result?:
-    | { kind: "workspace-created"; ticket: string; memberCount: number }
-    | {
-        kind: "workspace-readiness";
-        checkedAt: string;
-        readiness: "ready" | "partial" | "not-ready";
-        reason: "none" | "needs-inspection";
-        members: Array<{
-          name: string;
-          readiness: "ready" | "not-ready";
-          workingState: "clean" | "dirty" | "unknown";
-          trackedEntries?: number;
-          untrackedEntries?: number;
-          conflictedEntries?: number;
-          reason: "none" | "needs-inspection";
-        }>;
-      };
+    | { kind: "workspace-created"; ticket: string; branch: string; memberCount: number }
+    | WorkspaceStatus;
 };
 type Envelope<T> = { ok: true; data: T } | { ok: false; error: { code: string; message: string } };
 export class ApiError extends Error {
@@ -165,8 +168,6 @@ export const api = {
       undefined,
       signal
     ),
-  workspace: (handle: string, signal?: AbortSignal) =>
-    request<WorkspaceDetail>(`/workspaces/${encodeURIComponent(handle)}`, "GET", undefined, signal),
   settings: () => request<Settings>("/settings"),
   submit: async (revision: string, operation: OperationInput, requestId = crypto.randomUUID()) => {
     try {

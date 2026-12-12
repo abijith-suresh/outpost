@@ -1,38 +1,41 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import { afterEach, expect, it, vi } from "vitest";
-import { ApplicationInvocation } from "../src/application/context.js";
-import { runInit } from "../src/commands/init.js";
-import { createManager } from "../src/manager/server.js";
+import * as processTools from "../src/child-process.ts";
+import { createManager } from "../src/manager/server.ts";
+import {
+  createRemote,
+  existsSync,
+  git,
+  mkdirSync,
+  path,
+  preserved,
+  readFileSync,
+  readJson,
+  setupAfterEach,
+  snapshot,
+  useHome,
+  writeFileSync,
+} from "./helpers.ts";
 
 const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
-async function fixture() {
-  const home = await mkdtemp(path.join(tmpdir(), "om-http-"));
-  cleanups.push(() => rm(home, { recursive: true, force: true }));
-  const ctx = { home, cwd: home, environment: { ...process.env } };
-  await Effect.runPromise(
-    runInit().pipe(
-      Effect.provideService(ApplicationInvocation, ctx),
-      Effect.provide(NodeServices.layer)
-    )
-  );
+setupAfterEach();
+
+async function fixture(prepare?: (home: string) => void) {
+  const home = useHome();
+  prepare?.(home);
   const manager = await createManager(
-    ctx,
+    { home, cwd: path.dirname(home), environment: { ...process.env } },
     new Map([
       ["/", { bytes: Buffer.from("<!doctype html><title>Outpost</title>"), type: "text/html" }],
     ])
   );
   cleanups.push(() => manager.stop());
-  const proof = new URL(manager.pairingLink()).hash.slice(6);
   const call = async (route: string, body?: unknown, bearer?: string) =>
-    fetch(manager.origin + "/api/v1/" + route, {
+    fetch(`${manager.origin}/api/v1/${route}`, {
       method: body === undefined ? "GET" : "POST",
       headers: {
         "X-Outpost-Manager": "1",
@@ -42,76 +45,38 @@ async function fixture() {
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-  const pair = await (await call("pair", { proof })).json();
-  return { home, manager, call, bearer: pair.data.bearer as string };
-}
-it("authenticates metadata reads and never serves arbitrary paths or API HTML fallbacks", async () => {
-  const { manager, call, bearer } = await fixture();
-  expect((await call("snapshot?section=repositories")).status).toBe(401);
-  const data = await (await call("snapshot?section=repositories", undefined, bearer)).json();
-  expect(data.data.state).toBe("ok");
-  expect(data.data).not.toHaveProperty("config");
-  expect((await fetch(manager.origin + "/config.json")).status).toBe(404);
-  expect((await call("unknown", undefined, bearer)).status).toBe(404);
-  expect((await fetch(manager.origin)).headers.get("content-security-policy")).toContain(
-    "frame-ancestors 'none'"
-  );
-});
-it("deduplicates an accepted mutation across signout and repair without replay", async () => {
-  const { home, manager, call, bearer } = await fixture();
-  const snapshot = await (await call("snapshot?section=repositories", undefined, bearer)).json();
-  const body = {
-    requestId: randomUUID(),
-    revision: snapshot.data.revision,
-    operation: { kind: "set-instructions", text: "one accepted write" },
-  };
-  const accepted = await (await call("operations", body, bearer)).json();
-  expect(accepted.data.id).toBe(body.requestId);
-  // Drain via the internal ownership promise, no arbitrary test delay.
-  await manager.operations.settled(body.requestId);
-  const before = await readFile(path.join(home, "config.json"));
-  expect(JSON.parse(before.toString()).extraInstructions).toBe("one accepted write");
-  await call("sign-out", {}, bearer);
   const proof = new URL(manager.pairingLink()).hash.slice(6);
-  const second = await (await call("pair", { proof })).json();
-  const duplicate = await (await call("operations", body, second.data.bearer)).json();
-  expect(duplicate.data.state).toBe("succeeded");
-  expect(await readFile(path.join(home, "config.json"))).toEqual(before);
-  const conflict = await call(
-    "operations",
-    { ...body, operation: { ...body.operation, text: "different" } },
-    second.data.bearer
-  );
-  expect(conflict.status).toBe(409);
+  const bearer = (await (await call("pair", { proof })).json()).data.bearer as string;
+  const view = async (section: "repositories" | "workspaces" = "repositories") =>
+    (await (await call(`snapshot?section=${section}`, undefined, bearer)).json()).data;
+  const submit = async (revision: string, operation: unknown, requestId = randomUUID()) => {
+    const response = await call("operations", { requestId, revision, operation }, bearer);
+    return { requestId, status: response.status, body: await response.json() };
+  };
+  /** Submits against the current revision and waits for the outcome. */
+  const apply = async (operation: unknown) => {
+    const sent = await submit((await view()).revision, operation);
+    expect(sent.status, JSON.stringify(sent.body)).toBe(202);
+    return manager.operations.settled(sent.requestId);
+  };
+  return { home, manager, call, bearer, view, submit, apply };
+}
+
+it("authenticates metadata reads and never serves arbitrary paths or API HTML fallbacks", async () => {
+  const { manager, call, bearer, view } = await fixture();
+  expect((await call("snapshot?section=repositories")).status).toBe(401);
+  const data = await view();
+  expect(data.state).toBe("uninitialized");
+  expect(data.revision).toMatch(/^[0-9a-f]{64}$/);
+  expect(data).not.toHaveProperty("settings");
+  expect((await fetch(`${manager.origin}/config.json`)).status).toBe(404);
+  expect((await call(`workspaces/${randomUUID()}`, undefined, bearer)).status).toBe(404);
+  expect((await call("unknown", undefined, bearer)).status).toBe(404);
+  const page = await fetch(manager.origin);
+  expect(page.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+  expect(page.headers.get("x-frame-options")).toBe("DENY");
 });
-it("refuses oversized ordinary actions and wrong body classes before admitting a write", async () => {
-  const { home, manager, bearer } = await fixture();
-  const before = await readFile(path.join(home, "config.json"));
-  const ordinary = await fetch(`${manager.origin}/api/v1/operations`, {
-    method: "POST",
-    headers: {
-      Origin: manager.origin,
-      "X-Outpost-Manager": "1",
-      Authorization: `Bearer ${bearer}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ padding: "x".repeat(9000) }),
-  });
-  expect(ordinary.status).toBe(413);
-  const wrong = await fetch(`${manager.origin}/api/v1/operations`, {
-    method: "POST",
-    headers: {
-      Origin: manager.origin,
-      "X-Outpost-Manager": "1",
-      Authorization: `Bearer ${bearer}`,
-      "Content-Type": "application/json",
-      "X-Outpost-Body": "instructions",
-    },
-    body: JSON.stringify({ operation: { kind: "register" } }),
-  });
-  expect(wrong.status).toBe(400);
-  expect(await readFile(path.join(home, "config.json"))).toEqual(before);
-});
+
 it("rejects unknown API versions before pairing or authenticated state reads", async () => {
   const { manager, bearer } = await fixture();
   for (const route of ["/api/v2/settings", "/api/v99/settings"]) {
@@ -124,7 +89,7 @@ it("rejects unknown API versions before pairing or authenticated state reads", a
     });
     expect(response.status).toBe(404);
   }
-  const response = await fetch(manager.origin + "/api/v2/pair", {
+  const response = await fetch(`${manager.origin}/api/v2/pair`, {
     method: "POST",
     headers: {
       Origin: manager.origin,
@@ -135,267 +100,291 @@ it("rejects unknown API versions before pairing or authenticated state reads", a
   });
   expect(response.status).toBe(404);
 });
-it("explicit verification refuses a random revision without trusting the selected handle", async () => {
-  const { home, manager, call, bearer } = await fixture();
-  const { execFileSync } = await import("node:child_process");
-  const fs = await import("node:fs/promises");
-  const source = path.join(home, "source");
-  await fs.mkdir(source);
-  execFileSync("git", ["init", source], { stdio: "ignore" });
-  const snapshot = await (await call("snapshot?section=repositories", undefined, bearer)).json();
-  const register = {
+
+it("deduplicates an accepted mutation across sign-out and re-pairing without replay", async () => {
+  const { home, manager, call, bearer, view } = await fixture();
+  const body = {
     requestId: randomUUID(),
-    revision: snapshot.data.revision,
-    operation: { kind: "register", checkoutPath: source, name: "source" },
+    revision: (await view()).revision,
+    operation: { kind: "set-instructions", text: "one accepted write" },
   };
-  await call("operations", register, bearer);
-  expect((await manager.operations.settled(register.requestId)).state).toBe("succeeded");
-  const current = await (await call("snapshot?section=repositories", undefined, bearer)).json();
-  const id = randomUUID();
-  await call(
+  const accepted = await (await call("operations", body, bearer)).json();
+  expect(accepted.data.id).toBe(body.requestId);
+  await manager.operations.settled(body.requestId);
+  const config = path.join(home, "config.json");
+  const before = readFileSync(config);
+  expect(readJson(config).extraInstructions).toBe("one accepted write");
+  await call("sign-out", {}, bearer);
+  expect((await call("snapshot?section=repositories", undefined, bearer)).status).toBe(401);
+  const proof = new URL(manager.pairingLink()).hash.slice(6);
+  const second = (await (await call("pair", { proof })).json()).data.bearer;
+  const duplicate = await (await call("operations", body, second)).json();
+  expect(duplicate.data.state).toBe("succeeded");
+  expect(readFileSync(config)).toEqual(before);
+  const conflict = await call(
     "operations",
-    {
-      requestId: id,
-      revision: randomUUID(),
-      operation: { kind: "verify-registration", handle: current.data.repositories[0].handle },
-    },
-    bearer
+    { ...body, operation: { ...body.operation, text: "different" } },
+    second
   );
-  expect((await manager.operations.settled(id)).state).toBe("failed");
-});
-it("returns stale409 only after the inside-lock revision check and preserves the newer settings", async () => {
-  const { home, call, bearer, manager } = await fixture();
-  const snapshot = await (await call("snapshot?section=repositories", undefined, bearer)).json();
-  await Effect.runPromise(
-    (await import("../src/application/settings.js")).setInstructions("newer CLI value").pipe(
-      Effect.provideService(ApplicationInvocation, {
-        home,
-        cwd: home,
-        environment: { ...process.env },
-      }),
-      Effect.provide(NodeServices.layer)
-    )
-  );
-  const id = randomUUID();
-  const response = await call(
-    "operations",
-    {
-      requestId: id,
-      revision: snapshot.data.revision,
-      operation: { kind: "set-instructions", text: "stale browser value" },
-    },
-    bearer
-  );
-  expect(response.status).toBe(409);
-  expect((await response.json()).error.code).toBe("stale-state");
-  expect((await manager.operations.settled(id)).state).toBe("failed");
-  expect(JSON.parse(await readFile(path.join(home, "config.json"), "utf8")).extraInstructions).toBe(
-    "newer CLI value"
-  );
-});
-it("imports a managed repository only after the locked revision check and deduplicates the request", async () => {
-  const { home, manager, call, bearer } = await fixture();
-  const { execFileSync } = await import("node:child_process");
-  const fs = await import("node:fs/promises");
-  const source = path.join(home, "source");
-  const remote = path.join(home, "remote.git");
-  execFileSync("git", ["init", "--bare", remote], { stdio: "ignore" });
-  execFileSync("git", ["init", source], { stdio: "ignore" });
-  execFileSync("git", ["-C", source, "remote", "add", "origin", remote]);
-  const snapshot = await (await call("snapshot?section=repositories", undefined, bearer)).json();
-  const operation = { kind: "import", checkoutPath: source, remoteName: "origin" };
-  const stale = { requestId: randomUUID(), revision: randomUUID(), operation };
-  expect((await call("operations", stale, bearer)).status).toBe(409);
-  expect((await manager.operations.settled(stale.requestId)).state).toBe("failed");
-  const body = { requestId: randomUUID(), revision: snapshot.data.revision, operation };
-  expect((await call("operations", body, bearer)).status).toBe(202);
-  expect((await manager.operations.settled(body.requestId)).state).toBe("succeeded");
-  const inventory = await (await call("snapshot?section=repositories", undefined, bearer)).json();
-  expect(inventory.data.repositories).toHaveLength(1);
-  expect(inventory.data.repositories[0].kind).toBe("managed");
-  const registry = await fs.readFile(path.join(home, "repos.json"));
-  expect((await (await call("operations", body, bearer)).json()).data.state).toBe("succeeded");
-  expect(await fs.readFile(path.join(home, "repos.json"))).toEqual(registry);
-});
-it("reports an actionable remote selection error without exposing Git output", async () => {
-  const { home, manager, call, bearer } = await fixture();
-  const { execFileSync } = await import("node:child_process");
-  const source = path.join(home, "source");
-  execFileSync("git", ["init", source], { stdio: "ignore" });
-  for (const name of ["origin", "other"])
-    execFileSync("git", ["-C", source, "remote", "add", name, path.join(home, name)]);
-  const snapshot = await (await call("snapshot?section=repositories", undefined, bearer)).json();
-  const id = randomUUID();
-  await call(
-    "operations",
-    {
-      requestId: id,
-      revision: snapshot.data.revision,
-      operation: { kind: "import", checkoutPath: source },
-    },
-    bearer
-  );
-  const result = await manager.operations.settled(id);
-  expect(result.state).toBe("failed");
-  expect(result.message).toBe("Enter the name of the remote to import.");
-});
-it("keeps a failed transport outcome uncertain after import admission", async () => {
-  const { home, manager, call, bearer } = await fixture();
-  const { execFileSync } = await import("node:child_process");
-  const source = path.join(home, "source");
-  execFileSync("git", ["init", source], { stdio: "ignore" });
-  execFileSync("git", ["-C", source, "remote", "add", "origin", path.join(home, "missing.git")]);
-  const snapshot = await (await call("snapshot?section=repositories", undefined, bearer)).json();
-  const id = randomUUID();
-  await call(
-    "operations",
-    {
-      requestId: id,
-      revision: snapshot.data.revision,
-      operation: { kind: "import", checkoutPath: source },
-    },
-    bearer
-  );
-  const result = await manager.operations.settled(id);
-  expect(result.state).toBe("unknown");
-  expect(result.message).toContain("inspect with the CLI");
+  expect(conflict.status).toBe(409);
+  expect((await conflict.json()).error.code).toBe("request-conflict");
+  expect(readFileSync(config)).toEqual(before);
 });
 
-it("uses the existing opaque-handle action for borrowed tags and rejects stale edits", async () => {
-  const { home, manager, call, bearer } = await fixture();
-  const { execFileSync } = await import("node:child_process");
-  const fs = await import("node:fs/promises");
-  const source = path.join(home, "source");
-  await fs.mkdir(source);
-  execFileSync("git", ["init", source], { stdio: "ignore" });
-  const snapshot = async () =>
-    (await (await call("snapshot?section=repositories", undefined, bearer)).json()).data;
-  const apply = async (revision: string, operation: unknown) => {
-    const requestId = randomUUID();
-    const response = await call("operations", { requestId, revision, operation }, bearer);
-    return { response, state: await manager.operations.settled(requestId) };
-  };
+it("refuses oversized ordinary actions, wrong body classes and retired actions before a write", async () => {
+  const { home, manager, bearer, view, submit } = await fixture();
+  const post = (body: unknown, extra: Record<string, string> = {}) =>
+    fetch(`${manager.origin}/api/v1/operations`, {
+      method: "POST",
+      headers: {
+        Origin: manager.origin,
+        "X-Outpost-Manager": "1",
+        Authorization: `Bearer ${bearer}`,
+        "Content-Type": "application/json",
+        ...extra,
+      },
+      body: JSON.stringify(body),
+    });
+  expect((await post({ padding: "x".repeat(9000) })).status).toBe(413);
   expect(
-    (
-      await apply((await snapshot()).revision, {
-        kind: "register",
-        checkoutPath: source,
-        name: "source",
-      })
-    ).state.state
-  ).toBe("succeeded");
-  const before = await snapshot();
-  await fs.rename(source, `${source}-moved`);
-  const operation = {
-    kind: "tags",
-    handle: before.repositories[0].handle,
-    add: ["job", "backend", "job"],
-    remove: [],
-  };
-  expect((await apply(before.revision, operation)).state.state).toBe("succeeded");
-  const after = await snapshot();
-  expect(after.repositories[0].tags).toEqual(["backend", "job"]);
-  expect(after.repositories[0].kind).toBe("borrowed");
-  const registry = await readFile(path.join(home, "repos.json"));
-  expect((await apply(before.revision, { ...operation, add: ["frontend"] })).response.status).toBe(
-    409
-  );
-  expect(await readFile(path.join(home, "repos.json"))).toEqual(registry);
+    (await post({ operation: { kind: "add-repository" } }, { "X-Outpost-Body": "instructions" }))
+      .status
+  ).toBe(400);
+  const { revision } = await view();
+  for (const operation of [
+    { kind: "register", checkoutPath: home, name: "x" },
+    { kind: "restore", handle: randomUUID() },
+    { kind: "remove-workspace", handle: randomUUID() },
+    { kind: "add-repository", source: "file:///x.git", tags: [], unknown: true },
+  ])
+    expect((await submit(revision, operation)).status).toBe(400);
+  expect(existsSync(home)).toBe(false);
 });
-it("creates a workspace using only active opaque repository handles under revision admission", async () => {
-  const { home, manager, call, bearer } = await fixture();
-  const { execFileSync } = await import("node:child_process");
-  const source = path.join(home, "create-source");
-  const remote = path.join(home, "create-remote.git");
-  execFileSync("git", ["init", "--bare", remote], { stdio: "ignore" });
-  execFileSync("git", ["init", "--initial-branch=main", source], { stdio: "ignore" });
-  execFileSync(
-    "git",
-    [
-      "-C",
-      source,
-      "-c",
-      "user.name=fixture",
-      "-c",
-      "user.email=fixture@example.invalid",
-      "commit",
-      "--allow-empty",
-      "-m",
-      "initial",
-    ],
-    { stdio: "ignore" }
-  );
-  execFileSync("git", ["-C", source, "remote", "add", "origin", remote]);
-  execFileSync("git", ["-C", source, "push", "origin", "main"], { stdio: "ignore" });
-  execFileSync("git", ["--git-dir", remote, "symbolic-ref", "HEAD", "refs/heads/main"]);
-  let snapshot = (await (await call("snapshot?section=repositories", undefined, bearer)).json())
-    .data;
-  const imported = {
-    requestId: randomUUID(),
-    revision: snapshot.revision,
-    operation: { kind: "import", checkoutPath: source },
-  };
-  expect((await call("operations", imported, bearer)).status).toBe(202);
-  expect((await manager.operations.settled(imported.requestId)).state).toBe("succeeded");
-  snapshot = (await (await call("snapshot?section=repositories", undefined, bearer)).json()).data;
-  const handle = snapshot.repositories[0].handle;
+
+it("returns 409 stale-state from the inside-lock check and keeps the newer state", async () => {
+  const { home, manager, view, submit, apply } = await fixture();
+  expect((await apply({ kind: "set-instructions", text: "first" })).state).toBe("succeeded");
+  const config = path.join(home, "config.json");
+  const random = await submit("0".repeat(64), { kind: "set-instructions", text: "random" });
+  expect(random.status).toBe(409);
+  expect(random.body.error.code).toBe("stale-state");
+  const { revision } = await view();
+  // A concurrent writer lands after the early check and before the lock is taken.
+  const inventory = manager.operations.inventory;
+  const original = inventory.read.bind(inventory);
+  const spy = vi
+    .spyOn(inventory, "read")
+    .mockImplementationOnce(() =>
+      original().pipe(
+        Effect.tap(() =>
+          Effect.sync(() =>
+            writeFileSync(
+              config,
+              JSON.stringify({ ...readJson(config), extraInstructions: "newer CLI value" })
+            )
+          )
+        )
+      )
+    );
+  const newer = () => readFileSync(config);
+  const sent = await submit(revision, { kind: "set-instructions", text: "stale browser value" });
+  spy.mockRestore();
+  expect(sent.status).toBe(409);
+  expect(sent.body.error.code).toBe("stale-state");
+  expect((await manager.operations.settled(sent.requestId)).state).toBe("failed");
+  expect(readJson(config).extraInstructions).toBe("newer CLI value");
+  expect(newer()).toEqual(readFileSync(config));
+  expect(existsSync(path.join(home, ".mutation.lock"))).toBe(false);
+});
+
+it("refuses every action on old-release state and leaves its files byte-identical", async () => {
+  let before: Record<string, string> = {};
+  const { home, call, bearer, view, submit } = await fixture((home) => {
+    mkdirSync(home, { recursive: true });
+    writeFileSync(
+      path.join(home, "config.json"),
+      JSON.stringify({ version: 3, worktreesRoot: path.join(home, "worktrees") })
+    );
+    writeFileSync(path.join(home, "repos.json"), JSON.stringify({ version: 4, repos: [] }));
+    before = snapshot(home);
+  });
+  const data = await view();
+  expect(data.state).toBe("invalid");
+  expect(data.notice).toContain("version 3");
+  const settings = await call("settings", undefined, bearer);
+  expect(settings.status).toBe(409);
+  expect((await settings.json()).error.code).toBe("unsupported-state");
+  const remote = createRemote("api");
+  for (const operation of [
+    { kind: "set-instructions", text: "never written" },
+    { kind: "clear-instructions" },
+    { kind: "set-future-root", absolutePath: path.join(home, "other") },
+    { kind: "add-repository", source: remote.url, tags: [] },
+  ]) {
+    const sent = await submit(data.revision, operation);
+    expect(sent.status).toBe(409);
+    expect(sent.body.error.code).toBe("unsupported-state");
+  }
+  preserved(before);
+  expect(Object.keys(snapshot(home)).sort()).toEqual(Object.keys(before).sort());
+});
+
+it("adds, edits and unregisters a repository through opaque handles", async () => {
+  const { home, view, submit, apply } = await fixture();
+  const remote = createRemote("api");
+  const added = await apply({
+    kind: "add-repository",
+    source: remote.url,
+    base: "main",
+    tags: ["backend", "job"],
+  });
+  expect(added).toMatchObject({ state: "succeeded", message: "Registered api." });
+  let data = await view();
+  expect(data.state).toBe("ok");
+  expect(data.repositories).toMatchObject([
+    { id: "api", remoteUrl: remote.url, baseBranch: "main", tags: ["backend", "job"] },
+  ]);
+  const handle = data.repositories[0].handle;
+  const registry = path.join(home, "repos.json");
+  const bytes = readFileSync(registry);
+  const duplicate = await apply({
+    kind: "add-repository",
+    source: remote.url,
+    id: "other",
+    tags: [],
+  });
+  expect(duplicate).toMatchObject({ state: "failed", reason: "repo-exists" });
+  expect(readFileSync(registry)).toEqual(bytes);
+  const invalid = await submit((await view()).revision, {
+    kind: "add-repository",
+    source: remote.url,
+    id: "Not Portable",
+    tags: [],
+  });
+  expect(invalid.status).toBe(400);
+  expect(invalid.body.error.message).toContain("Invalid repository id");
+  expect(readFileSync(registry)).toEqual(bytes);
+  expect(
+    await apply({ kind: "set-repository", handle, clearBase: true, add: ["web"], remove: ["job"] })
+  ).toMatchObject({ state: "succeeded" });
+  expect(readJson(registry).repositories[0]).not.toHaveProperty("baseBranch");
+  expect(readJson(registry).repositories[0].tags).toEqual(["backend", "web"]);
+  data = await view();
+  expect(data.repositories[0]).toMatchObject({
+    handle,
+    baseBranch: null,
+    tags: ["backend", "web"],
+  });
+  const unknown = await submit(data.revision, { kind: "unregister", handle: randomUUID() });
+  expect(unknown.status).toBe(400);
+  expect(await apply({ kind: "unregister", handle })).toMatchObject({ state: "succeeded" });
+  expect(readJson(registry).repositories).toEqual([]);
+});
+
+it("creates and inspects a workspace from a real remote and refuses in-use unregistering", async () => {
+  const { home, manager, view, submit, apply } = await fixture();
+  const remote = createRemote("api");
+  await apply({ kind: "add-repository", source: remote.url, tags: ["backend"] });
+  const repos = await view();
+  const handle = repos.repositories[0].handle;
   const operation = {
     kind: "create-workspace",
-    ticket: "UI-CREATE",
-    type: "feat",
+    ticket: "UI-1",
     selection: { handles: [handle], tags: [] },
-    mode: { kind: "base" },
+    offline: false,
   };
   expect(
     (
-      await call(
-        "operations",
-        { requestId: randomUUID(), revision: randomUUID(), operation },
-        bearer
-      )
-    ).status
-  ).toBe(409);
-  expect(
-    (
-      await call(
-        "operations",
-        {
-          requestId: randomUUID(),
-          revision: snapshot.revision,
-          operation: { ...operation, selection: { handles: [randomUUID()], tags: [] } },
-        },
-        bearer
-      )
+      await submit(repos.revision, {
+        ...operation,
+        selection: { handles: [randomUUID()], tags: [] },
+      })
     ).status
   ).toBe(400);
   expect(
     (
-      await call(
-        "operations",
-        {
-          requestId: randomUUID(),
-          revision: snapshot.revision,
-          operation: { ...operation, mode: { kind: "reuse", branch: "x", source: "local" } },
-        },
-        bearer
-      )
+      await submit(repos.revision, {
+        ...operation,
+        selection: { handles: [handle, handle], tags: [] },
+      })
     ).status
   ).toBe(400);
-  const request = { requestId: randomUUID(), revision: snapshot.revision, operation };
-  expect((await call("operations", request, bearer)).status).toBe(202);
-  const result = await manager.operations.settled(request.requestId);
-  expect(result).toMatchObject({
+  const sent = await submit(repos.revision, operation);
+  expect(sent.status).toBe(202);
+  const created = await manager.operations.settled(sent.requestId);
+  expect(created).toMatchObject({
     state: "succeeded",
-    result: { kind: "workspace-created", ticket: "UI-CREATE", memberCount: 1 },
+    result: { kind: "workspace-created", ticket: "UI-1", branch: "feat/UI-1", memberCount: 1 },
   });
-  expect(JSON.stringify(result)).not.toContain(home);
-  expect((await (await call("operations", request, bearer)).json()).data).toEqual(result);
-  expect(
-    JSON.parse(await readFile(path.join(home, "workspaces", "UI-CREATE.json"), "utf8")).ticket
-  ).toBe("UI-CREATE");
-  snapshot = (await (await call("snapshot?section=repositories", undefined, bearer)).json()).data;
-  const processTools = await import("../src/child-process.js");
-  const originalCommand = processTools.commandResult;
+  expect((await submit(repos.revision, operation, sent.requestId)).body.data).toEqual(created);
+  const worktree = path.join(home, "worktrees", "UI-1", "api");
+  expect(git(worktree, "rev-parse", "HEAD")).toBe(git(remote.work, "rev-parse", "HEAD"));
+  const workspaces = await view("workspaces");
+  expect(workspaces.workspaces).toMatchObject([
+    {
+      ticket: "UI-1",
+      state: "recorded",
+      branch: "feat/UI-1",
+      members: [{ id: "api", state: "active", base: "main" }],
+    },
+  ]);
+  const inspect = { kind: "inspect-workspace", handle: workspaces.workspaces[0].handle };
+  expect(await apply(inspect)).toMatchObject({
+    state: "succeeded",
+    result: {
+      kind: "workspace-status",
+      ticket: "UI-1",
+      ready: true,
+      members: [
+        {
+          id: "api",
+          state: "active",
+          worktree: "present",
+          branch: "feat/UI-1",
+          expectedBranch: "feat/UI-1",
+          changes: { staged: 0, unstaged: 0, untracked: 0, conflicted: 0 },
+          blockers: [],
+        },
+      ],
+    },
+  });
+  writeFileSync(path.join(worktree, "notes.txt"), "work in progress\n");
+  git(worktree, "checkout", "--quiet", "-b", "elsewhere");
+  const dirty = await apply(inspect);
+  expect(dirty.result).toMatchObject({
+    ready: false,
+    members: [
+      {
+        branch: "elsewhere",
+        changes: { untracked: 1 },
+        blockers: [{ code: "wrong-branch" }],
+      },
+    ],
+  });
+  const registry = readFileSync(path.join(home, "repos.json"));
+  expect(await apply({ kind: "unregister", handle })).toMatchObject({
+    state: "failed",
+    reason: "repo-in-use",
+  });
+  expect(readFileSync(path.join(home, "repos.json"))).toEqual(registry);
+  const tagged = await apply({
+    kind: "create-workspace",
+    ticket: "UI-2",
+    selection: { handles: [], tags: ["backend"] },
+    branch: "exact/ui-2",
+    offline: true,
+  });
+  expect(tagged).toMatchObject({
+    state: "succeeded",
+    result: { ticket: "UI-2", branch: "exact/ui-2", memberCount: 1 },
+  });
+});
+
+it("admits one action at a time and leaves a cancelled admitted create unproven", async () => {
+  const { home, manager, call, bearer, view, submit, apply } = await fixture();
+  await apply({ kind: "add-repository", source: createRemote("api").url, tags: [] });
+  const repos = await view();
+  const original = processTools.commandResult;
   let release!: () => void;
   let reached!: () => void;
   const gate = new Promise<void>((resolve) => {
@@ -404,94 +393,39 @@ it("creates a workspace using only active opaque repository handles under revisi
   const atCommand = new Promise<void>((resolve) => {
     reached = resolve;
   });
+  // Hold only Git that runs while the home lock is held, after admission.
   const spy = vi.spyOn(processTools, "commandResult").mockImplementation((...args) =>
-    Effect.promise(() => {
-      reached();
-      return gate;
-    }).pipe(Effect.andThen(originalCommand(...args)))
+    existsSync(path.join(home, ".mutation.lock"))
+      ? Effect.promise(() => {
+          reached();
+          return gate;
+        }).pipe(Effect.andThen(original(...args)))
+      : original(...args)
   );
   try {
-    const cancelled = {
-      requestId: randomUUID(),
-      revision: snapshot.revision,
-      operation: { ...operation, ticket: "UI-CANCEL" },
-    };
-    expect((await call("operations", cancelled, bearer)).status).toBe(202);
+    const sent = await submit(repos.revision, {
+      kind: "create-workspace",
+      ticket: "UI-CANCEL",
+      selection: { handles: [repos.repositories[0].handle], tags: [] },
+      offline: false,
+    });
+    expect(sent.status).toBe(202);
     await atCommand;
-    expect(
-      (await (await call(`operations/${cancelled.requestId}/cancel`, {}, bearer)).json()).data.state
-    ).toBe("draining");
-    const outcome = await manager.operations.settled(cancelled.requestId);
+    const busy = await submit(repos.revision, { kind: "set-instructions", text: "later" });
+    expect(busy.status).toBe(409);
+    expect(busy.body.error.code).toBe("busy");
+    const cancel = await call(`operations/${sent.requestId}/cancel`, {}, bearer);
+    expect((await cancel.json()).data.state).toBe("draining");
+    const outcome = await manager.operations.settled(sent.requestId);
     expect(outcome.state).toBe("unknown");
     expect(outcome.result).toBeUndefined();
-    expect((await (await call("operations", cancelled, bearer)).json()).data.state).toBe("unknown");
+    expect((await call(`operations/${sent.requestId}`, undefined, bearer)).status).toBe(200);
   } finally {
     release();
     spy.mockRestore();
   }
-});
-it("creates a tag-selected registered-clone workspace from an explicit local base", async () => {
-  const { home, manager, call, bearer } = await fixture();
-  const { execFileSync } = await import("node:child_process");
-  const source = path.join(home, "borrowed-source");
-  execFileSync("git", ["init", "--initial-branch=main", source], { stdio: "ignore" });
-  execFileSync(
-    "git",
-    [
-      "-C",
-      source,
-      "-c",
-      "user.name=fixture",
-      "-c",
-      "user.email=fixture@example.invalid",
-      "commit",
-      "--allow-empty",
-      "-m",
-      "initial",
-    ],
-    { stdio: "ignore" }
-  );
-  let snapshot = (await (await call("snapshot?section=repositories", undefined, bearer)).json())
-    .data;
-  const register = {
-    requestId: randomUUID(),
-    revision: snapshot.revision,
-    operation: { kind: "register", checkoutPath: source, name: "borrowed" },
-  };
-  await call("operations", register, bearer);
-  expect((await manager.operations.settled(register.requestId)).state).toBe("succeeded");
-  snapshot = (await (await call("snapshot?section=repositories", undefined, bearer)).json()).data;
-  const tags = {
-    requestId: randomUUID(),
-    revision: snapshot.revision,
-    operation: {
-      kind: "tags",
-      handle: snapshot.repositories[0].handle,
-      add: ["backend", "job"],
-      remove: [],
-    },
-  };
-  await call("operations", tags, bearer);
-  expect((await manager.operations.settled(tags.requestId)).state).toBe("succeeded");
-  snapshot = (await (await call("snapshot?section=repositories", undefined, bearer)).json()).data;
-  const request = {
-    requestId: randomUUID(),
-    revision: snapshot.revision,
-    operation: {
-      kind: "create-workspace",
-      ticket: "BORROWED-UI",
-      type: "feat",
-      selection: { handles: [], tags: ["backend", "job"] },
-      mode: { kind: "base", source: "local", ref: "refs/heads/main" },
-    },
-  };
-  expect((await call("operations", request, bearer)).status).toBe(202);
-  expect(await manager.operations.settled(request.requestId)).toMatchObject({
-    state: "succeeded",
-    result: { kind: "workspace-created", memberCount: 1 },
-  });
-  const manifest = JSON.parse(
-    await readFile(path.join(home, "workspaces", "BORROWED-UI.json"), "utf8")
-  );
-  expect(manifest.repositories[0]).toMatchObject({ name: "borrowed", baseSource: "local" });
+  expect(existsSync(path.join(home, ".mutation.lock"))).toBe(false);
+  expect(existsSync(path.join(home, "workspaces", "UI-CANCEL.json"))).toBe(false);
+  expect(existsSync(path.join(home, "config.json"))).toBe(false);
+  expect((await apply({ kind: "set-instructions", text: "after cancel" })).state).toBe("succeeded");
 });
