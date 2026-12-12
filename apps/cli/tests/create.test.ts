@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { NodeServices } from "@effect/platform-node";
 import { Effect, Exit } from "effect";
 import * as FileSystem from "effect/FileSystem";
@@ -558,14 +559,21 @@ describe("run", () => {
     expect(readFileSync(sentinelPath, "utf8")).toBe("keep\n");
   });
 
-  it("creates the expected worktree path and branch layout", async () => {
+  it("creates the worktree, branch, relative manifest and AGENTS.md before the manifest", async () => {
     const tempHome = createTempDir("outpost-test-");
     process.env.OUTPOST_HOME = tempHome;
-
     await runCli(["init"]);
-
     const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
     await runCli(["repo", "add", alpha.tempRepo]);
+    const ticketDirectory = path.join(tempHome, "worktrees", "ABC-999");
+    const agentsPath = path.join(ticketDirectory, "AGENTS.md");
+    const worktreePath = path.join(ticketDirectory, path.basename(alpha.tempRepo));
+    const writeManifest = WorkspaceManifest.writeManifest;
+    let agentsBeforeManifest: boolean | undefined;
+    vi.spyOn(WorkspaceManifest, "writeManifest").mockImplementation((...args) => {
+      agentsBeforeManifest ??= existsSync(agentsPath);
+      return writeManifest(...args);
+    });
 
     const exitCode = await runCli([
       "create",
@@ -576,11 +584,62 @@ describe("run", () => {
       "--repo",
       localRepoId(alpha.tempRemote),
     ]);
-    const expectedPath = path.join(tempHome, "worktrees", "ABC-999", path.basename(alpha.tempRepo));
 
     expect(exitCode).toBe(0);
-    expect(existsSync(expectedPath)).toBe(true);
-    expect(await currentBranch(expectedPath)).toBe("chore/ABC-999");
+    expect(existsSync(worktreePath)).toBe(true);
+    expect(await currentBranch(worktreePath)).toBe("chore/ABC-999");
+    expect(agentsBeforeManifest).toBe(true);
+    const agents = readFileSync(agentsPath, "utf8");
+    expect(agents.startsWith("<!-- outpost:workspace-agents sha256=")).toBe(true);
+    expect(agents).toContain("ABC-999");
+    expect(agents).toContain(path.basename(alpha.tempRepo));
+    const manifest = JSON.parse(
+      readFileSync(path.join(tempHome, "workspaces", "ABC-999.json"), "utf8")
+    );
+    expect(manifest).toMatchObject({
+      ticket: "ABC-999",
+      type: "chore",
+      branch: "chore/ABC-999",
+      workspacePath: "ABC-999",
+      createdAt: expect.any(String),
+      repositories: [
+        {
+          id: localRepoId(alpha.tempRemote),
+          name: path.basename(alpha.tempRepo),
+          base: "main",
+          managedPath: expect.any(String),
+          worktreePath: path.basename(alpha.tempRepo),
+        },
+      ],
+    });
+    expect(manifest.repositories).toHaveLength(1);
+    expect(path.isAbsolute(manifest.repositories[0].managedPath)).toBe(false);
+  });
+
+  it("plans with --dry-run without writing worktrees, manifest, lock or AGENTS.md", async () => {
+    const tempHome = createTempDir("outpost-test-");
+    process.env.OUTPOST_HOME = tempHome;
+    await runCli(["init"]);
+    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
+    await runCli(["repo", "add", alpha.tempRepo]);
+    const infoSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
+
+    const exitCode = await runCli([
+      "create",
+      "--ticket",
+      "DRY-101",
+      "--type",
+      "feat",
+      "--repo",
+      localRepoId(alpha.tempRemote),
+      "--dry-run",
+    ]);
+
+    expect(exitCode).toBe(0);
+    expect(infoSpy).toHaveBeenNthCalledWith(4, "dry run: true");
+    expect(existsSync(path.join(tempHome, "worktrees", "DRY-101"))).toBe(false);
+    expect(existsSync(path.join(tempHome, "workspaces", "DRY-101.json"))).toBe(false);
+    expect(existsSync(path.join(tempHome, "workspaces", ".dry-101.lock"))).toBe(false);
   });
 
   it("prints create output as json", async () => {
@@ -620,36 +679,6 @@ describe("run", () => {
     expect(output).toContain('"dryRun": false');
   });
 
-  it("plans create worktrees without creating anything when --dry-run is used", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-
-    const infoSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
-
-    const exitCode = await runCli([
-      "create",
-      "--ticket",
-      "DRY-101",
-      "--type",
-      "feat",
-      "--repo",
-      localRepoId(alpha.tempRemote),
-      "--dry-run",
-    ]);
-    const ticketDirectory = path.join(tempHome, "worktrees", "DRY-101");
-    const worktreePath = path.join(ticketDirectory, path.basename(alpha.tempRepo));
-
-    expect(exitCode).toBe(0);
-    expect(infoSpy).toHaveBeenNthCalledWith(4, "dry run: true");
-    expect(existsSync(ticketDirectory)).toBe(false);
-    expect(existsSync(worktreePath)).toBe(false);
-  });
-
   it("prints create dry run output as json", async () => {
     const tempHome = createTempDir("outpost-test-");
     process.env.OUTPOST_HOME = tempHome;
@@ -680,130 +709,20 @@ describe("run", () => {
     expect(output).toContain('"dryRun": true');
   });
 
-  it("writes a manifest after successful create", async () => {
+  it("rolls back every member, AGENTS.md and the lock and reports the original manifest write error", async () => {
     const tempHome = createTempDir("outpost-test-");
     process.env.OUTPOST_HOME = tempHome;
-
     await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-
-    const exitCode = await runCli([
-      "create",
-      "--ticket",
-      "MANIFEST-1",
-      "--type",
-      "feat",
-      "--repo",
-      localRepoId(alpha.tempRemote),
-    ]);
-
-    expect(exitCode).toBe(0);
-
-    const manifestPath = path.join(tempHome, "workspaces", "MANIFEST-1.json");
-    expect(existsSync(manifestPath)).toBe(true);
-
-    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-    expect(manifest.ticket).toBe("MANIFEST-1");
-    expect(manifest.type).toBe("feat");
-    expect(manifest.branch).toBe("feat/MANIFEST-1");
-    expect(manifest.workspacePath).toBe("MANIFEST-1");
-    expect(manifest.createdAt).toBeTruthy();
-    expect(Array.isArray(manifest.repositories)).toBe(true);
-    expect(manifest.repositories.length).toBe(1);
-
-    const repo = manifest.repositories[0];
-    expect(repo.id).toBe(localRepoId(alpha.tempRemote));
-    expect(repo.name).toBe(path.basename(alpha.tempRepo));
-    expect(repo.base).toBe("main");
-    expect(repo.managedPath).toBeTruthy();
-    expect(repo.worktreePath).toBe(path.basename(alpha.tempRepo));
-  });
-
-  it("stores only relative paths in the manifest", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-
-    const exitCode = await runCli([
-      "create",
-      "--ticket",
-      "REL-1",
-      "--type",
-      "fix",
-      "--repo",
-      localRepoId(alpha.tempRemote),
-    ]);
-
-    expect(exitCode).toBe(0);
-
-    const manifestPath = path.join(tempHome, "workspaces", "REL-1.json");
-    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-
-    expect(path.isAbsolute(manifest.workspacePath)).toBe(false);
-
-    for (const repo of manifest.repositories) {
-      expect(path.isAbsolute(repo.managedPath)).toBe(false);
-      expect(path.isAbsolute(repo.worktreePath)).toBe(false);
-    }
-  });
-
-  it("dry-run writes nothing to disk", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-
-    const exitCode = await runCli([
-      "create",
-      "--ticket",
-      "DRY-NOTHING",
-      "--type",
-      "feat",
-      "--repo",
-      localRepoId(alpha.tempRemote),
-      "--dry-run",
-    ]);
-
-    expect(exitCode).toBe(0);
-
-    const manifestPath = path.join(tempHome, "workspaces", "DRY-NOTHING.json");
-    const ticketDir = path.join(tempHome, "worktrees", "DRY-NOTHING");
-    const lockPath = path.join(tempHome, "workspaces", ".dry-nothing.lock");
-
-    expect(existsSync(manifestPath)).toBe(false);
-    expect(existsSync(ticketDir)).toBe(false);
-    expect(existsSync(lockPath)).toBe(false);
-  });
-
-  it("rolls back worktrees and branches when manifest write fails", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
     const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
     const beta = await createManagedRepoFixture({ defaultBranch: "main" });
     await runCli(["repo", "add", alpha.tempRepo]);
     await runCli(["repo", "add", beta.tempRepo]);
-
-    vi.spyOn(WorkspaceManifest, "writeManifest").mockImplementation(() => {
-      return Effect.fail(
-        new WorkspaceManifest.ManifestError({
-          message: "Simulated manifest write failure",
-        })
-      );
-    });
-
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(WorkspaceManifest, "writeManifest").mockImplementation(() =>
+      Effect.fail(
+        new WorkspaceManifest.ManifestError({ message: "Simulated manifest write failure" })
+      )
+    );
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
     const exitCode = await runCli([
       "create",
@@ -818,80 +737,26 @@ describe("run", () => {
     ]);
 
     expect(exitCode).toBe(1);
-
-    const manifestPath = path.join(tempHome, "workspaces", "ROLLBACK-1.json");
-    const lockPath = path.join(tempHome, "workspaces", ".rollback-1.lock");
-
-    expect(existsSync(manifestPath)).toBe(false);
-    expect(existsSync(lockPath)).toBe(false);
-
-    const { execFileSync } = await import("node:child_process");
-    const branchExists = (managedPath: string, branch: string) => {
-      try {
-        execFileSync("git", [
-          "--git-dir",
-          managedPath,
-          "show-ref",
-          "--verify",
-          "--quiet",
-          `refs/heads/${branch}`,
-        ]);
-        return true;
-      } catch {
-        return false;
-      }
-    };
-
-    const registry = JSON.parse(readFileSync(path.join(tempHome, "repos.json"), "utf8"));
-    const alphaManaged = (registry.repositories ?? registry.repos).find(
-      (r: { id: string }) => r.id === localRepoId(alpha.tempRemote)
+    expect(errorSpy.mock.calls.map((call) => call[0]).join("\n")).toContain(
+      "Simulated manifest write failure"
     );
-    const betaManaged = (registry.repositories ?? registry.repos).find(
-      (r: { id: string }) => r.id === localRepoId(beta.tempRemote)
-    );
-
-    if (alphaManaged) {
-      expect(branchExists(alphaManaged.managedRepoPath, "feat/ROLLBACK-1")).toBe(false);
-    }
-    if (betaManaged) {
-      expect(branchExists(betaManaged.managedRepoPath, "feat/ROLLBACK-1")).toBe(false);
-    }
-  });
-
-  it("reports original error when manifest write fails", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-
-    vi.spyOn(WorkspaceManifest, "writeManifest").mockImplementation(() => {
-      return Effect.fail(
-        new WorkspaceManifest.ManifestError({
-          message: "Simulated manifest write failure",
-        })
-      );
-    });
-
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    const exitCode = await runCli([
-      "create",
-      "--ticket",
-      "ROLLBACK-DIAG",
-      "--type",
-      "fix",
-      "--repo",
-      localRepoId(alpha.tempRemote),
-    ]);
-
-    expect(exitCode).toBe(1);
-
-    const errorOutput = errorSpy.mock.calls.map((call) => call[0]).join("\n");
-
-    expect(errorOutput).toContain("Simulated manifest write failure");
+    const ticketDirectory = path.join(tempHome, "worktrees", "ROLLBACK-1");
+    expect(existsSync(path.join(ticketDirectory, "AGENTS.md"))).toBe(false);
+    expect(existsSync(ticketDirectory)).toBe(false);
+    expect(existsSync(path.join(tempHome, "workspaces", "ROLLBACK-1.json"))).toBe(false);
+    expect(existsSync(path.join(tempHome, "workspaces", ".rollback-1.lock"))).toBe(false);
+    const { repos } = readRegistry(tempHome);
+    expect(repos).toHaveLength(2);
+    for (const repo of repos)
+      expect(
+        execFileSync(
+          "git",
+          ["--git-dir", repo.managedRepoPath, "branch", "--list", "feat/ROLLBACK-1"],
+          {
+            encoding: "utf8",
+          }
+        )
+      ).toBe("");
   });
 
   it("preserves residual files created during a failed create rollback", async () => {
@@ -1201,133 +1066,6 @@ describe("run", () => {
     expect(exitCode).toBe(1);
     expect(errorSpy.mock.calls[0]?.[0]).toContain("same portable worktree path");
     expect(existsSync(path.join(tempHome, "worktrees", "WORKTREE-CASE-COLLISION"))).toBe(false);
-  });
-
-  it("writes AGENTS.md to workspace directory on create", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-
-    const exitCode = await runCli([
-      "create",
-      "--ticket",
-      "AGENTS-1",
-      "--type",
-      "feat",
-      "--repo",
-      localRepoId(alpha.tempRemote),
-    ]);
-
-    expect(exitCode).toBe(0);
-
-    const ticketDirectory = path.join(tempHome, "worktrees", "AGENTS-1");
-    const agentsPath = path.join(ticketDirectory, "AGENTS.md");
-    expect(existsSync(agentsPath)).toBe(true);
-
-    const content = readFileSync(agentsPath, "utf8");
-    expect(content.startsWith("<!-- outpost:workspace-agents sha256=")).toBe(true);
-  });
-
-  it("AGENTS.md is written before the manifest", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-
-    const exitCode = await runCli([
-      "create",
-      "--ticket",
-      "AGENTS-BEFORE",
-      "--type",
-      "fix",
-      "--repo",
-      localRepoId(alpha.tempRemote),
-    ]);
-
-    expect(exitCode).toBe(0);
-
-    const ticketDirectory = path.join(tempHome, "worktrees", "AGENTS-BEFORE");
-    const agentsPath = path.join(ticketDirectory, "AGENTS.md");
-    const content = readFileSync(agentsPath, "utf8");
-
-    expect(content).toContain("AGENTS-BEFORE");
-    expect(content).toContain(path.basename(alpha.tempRepo));
-    expect(content.startsWith("<!-- outpost:workspace-agents sha256=")).toBe(true);
-
-    const manifestPath = path.join(tempHome, "workspaces", "AGENTS-BEFORE.json");
-    expect(existsSync(manifestPath)).toBe(true);
-  });
-
-  it("dry-run does not create AGENTS.md", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-
-    const exitCode = await runCli([
-      "create",
-      "--ticket",
-      "DRY-AGENTS",
-      "--type",
-      "feat",
-      "--repo",
-      localRepoId(alpha.tempRemote),
-      "--dry-run",
-    ]);
-
-    expect(exitCode).toBe(0);
-
-    const ticketDirectory = path.join(tempHome, "worktrees", "DRY-AGENTS");
-    const agentsPath = path.join(ticketDirectory, "AGENTS.md");
-    expect(existsSync(agentsPath)).toBe(false);
-  });
-
-  it("rollback deletes AGENTS.md when manifest write fails", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-
-    vi.spyOn(WorkspaceManifest, "writeManifest").mockImplementation(() => {
-      return Effect.fail(
-        new WorkspaceManifest.ManifestError({
-          message: "Simulated manifest write failure",
-        })
-      );
-    });
-
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    const exitCode = await runCli([
-      "create",
-      "--ticket",
-      "ROLLBACK-AGENTS",
-      "--type",
-      "feat",
-      "--repo",
-      localRepoId(alpha.tempRemote),
-    ]);
-
-    expect(exitCode).toBe(1);
-
-    const ticketDirectory = path.join(tempHome, "worktrees", "ROLLBACK-AGENTS");
-    const agentsPath = path.join(ticketDirectory, "AGENTS.md");
-    expect(existsSync(agentsPath)).toBe(false);
-    expect(existsSync(ticketDirectory)).toBe(false);
-    expect(existsSync(path.join(tempHome, "workspaces", "ROLLBACK-AGENTS.json"))).toBe(false);
   });
 
   it("rollback preserves residual files and removes AGENTS.md", async () => {
