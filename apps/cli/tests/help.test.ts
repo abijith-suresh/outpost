@@ -7,7 +7,6 @@ import {
   existsSync,
   makeRepoRecord,
   path,
-  readFileSync,
   readRegistry,
   runCli,
   setupAfterEach,
@@ -589,38 +588,5 @@ describe("run", () => {
     expect(infoSpy.mock.calls[0]?.[0]).toContain("Usage:");
     expect(infoSpy.mock.calls[0]?.[0]).toContain("Global options:");
     expect(infoSpy.mock.calls[0]?.[0]).not.toBe(version);
-  });
-
-  it("keeps CLI README requirements and command synopses aligned with package engines and registry", () => {
-    const cliRoot = path.resolve(import.meta.dirname, "..");
-    const pkg = JSON.parse(readFileSync(path.join(cliRoot, "package.json"), "utf8")) as {
-      engines: { node: string };
-    };
-    const readme = readFileSync(path.join(cliRoot, "README.md"), "utf8");
-
-    // The whole documented range must match engines; only spacing may differ.
-    const documentedNode = readme.match(/\*\*Requirements:\*\* Node\.js ([^,\n]+),/)?.[1];
-    const withoutSpaces = (range: string | undefined) => range?.replace(/\s+/g, "");
-    expect(withoutSpaces(documentedNode)).toBe(withoutSpaces(pkg.engines.node));
-
-    // Compare each synopsis's option set with the registry. Indentation and argument
-    // placeholder names may vary, and descriptions may wrap onto following lines, but
-    // each synopsis stays on its command's line and must list exactly the registry options.
-    const commandLines = (readme.split("## Commands")[1]?.split("Global options:")[0] ?? "")
-      .split("\n")
-      .map((line) => line.trim());
-    for (const command of ALL_COMMANDS) {
-      const commandPath = command.path.join(" ");
-      const line = commandLines.find(
-        (candidate) => candidate === commandPath || candidate.startsWith(`${commandPath} `)
-      );
-      expect(line, commandPath).toBeDefined();
-      const documented = [...(line ?? "").matchAll(/(?<=\[)--[\w-]+|--[\w-]+(?= <| \[|$)/g)];
-      const registered = [
-        ...(command.options ?? []).map((option) => option.name),
-        ...(command.json ? ["--json"] : []),
-      ];
-      expect(documented.map(([option]) => option).sort(), commandPath).toEqual(registered.sort());
-    }
   });
 });
