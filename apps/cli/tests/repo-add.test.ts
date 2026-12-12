@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, renameSync, symlinkSync } from "node:fs";
+import { renameSync, symlinkSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 import { describe, expect, it, vi } from "vitest";
@@ -7,151 +7,132 @@ import { describe, expect, it, vi } from "vitest";
 import {
   addGitRemote,
   createTempDir,
+  GIT_STDERR_SENTINEL,
+  GIT_STDOUT_SENTINEL,
   initBareGitRepo,
   initGitRepo,
+  installNoisyGitShim,
   localManagedRepoPath,
   localRepoId,
   localTransportUrl,
   mkdirSync,
+  noisyGitLine,
   path,
   readFileSync,
+  readRegistry,
   runCli,
   setupAfterEach,
   writeFileSync,
 } from "./helpers.ts";
 
-const GIT_STDOUT_SENTINEL = "OUTPOST_GIT_STDOUT_SENTINEL";
-const GIT_STDERR_SENTINEL = "OUTPOST_GIT_STDERR_SENTINEL";
-
-function installFailingGitShim(subcommand: "clone"): void {
-  const shimRoot = createTempDir("outpost-git-shim-");
-  const shimPath = path.join(shimRoot, "git");
-  const realGit = execFileSync("sh", ["-c", "command -v git"], {
-    encoding: "utf8",
-  }).trim();
-
-  writeFileSync(
-    shimPath,
-    `#!/bin/sh
-if [ "$1" = "${subcommand}" ]; then
-  index=0
-  while [ "$index" -lt 2048 ]; do
-    printf '${GIT_STDOUT_SENTINEL}-%s-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\n' "$index"
-    printf '${GIT_STDERR_SENTINEL}-%s-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\n' "$index" >&2
-    index=$((index + 1))
-  done
-  exit 23
-fi
-exec "$OUTPOST_TEST_REAL_GIT" "$@"
-`
-  );
-  chmodSync(shimPath, 0o755);
-  process.env.OUTPOST_TEST_REAL_GIT = realGit;
-  process.env.PATH = `${shimRoot}:${process.env.PATH ?? ""}`;
-}
-
 setupAfterEach();
 
-describe("run", () => {
-  it("imports the current repo into the managed bare repo store", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    const tempRepo = createTempDir("outpost-repo-");
-    const tempRemote = createTempDir("outpost-remote-");
-    process.env.OUTPOST_HOME = tempHome;
+async function initializedHome() {
+  const home = createTempDir("outpost-test-");
+  process.env.OUTPOST_HOME = home;
+  await runCli(["init"]);
+  return home;
+}
 
-    await runCli(["init"]);
+/** A non-bare source repository with one empty bare remote per name. */
+async function sourceWithRemotes(...names: string[]) {
+  const repo = createTempDir("outpost-repo-");
+  await initGitRepo(repo);
+  const remotes: Record<string, string> = {};
+  for (const name of names) {
+    remotes[name] = createTempDir(`outpost-${name}-remote-`);
+    await initBareGitRepo(remotes[name]);
+    await addGitRemote(repo, name, remotes[name]);
+  }
+  return { repo, remotes };
+}
 
-    mkdirSync(tempRepo, { recursive: true });
-
-    await initBareGitRepo(tempRemote);
-    await initGitRepo(tempRepo);
-    await addGitRemote(tempRepo, "origin", tempRemote);
-
+describe("repo add", () => {
+  it("imports the source remote into the managed store and updates the record on re-add", async () => {
+    const home = await initializedHome();
+    const { repo, remotes } = await sourceWithRemotes("origin");
+    const remote = remotes.origin;
+    const managedRepoPath = localManagedRepoPath(home, remote);
     const infoSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
 
-    const exitCode = await runCli(["repo", "add", tempRepo]);
-    const expectedManagedRepoPath = localManagedRepoPath(tempHome, tempRemote);
-
-    expect(exitCode).toBe(0);
-    expect(infoSpy).toHaveBeenNthCalledWith(1, "outpost repo add");
-    expect(infoSpy).toHaveBeenNthCalledWith(2, `source repo path: ${tempRepo}`);
-    expect(infoSpy).toHaveBeenNthCalledWith(3, "remote name: origin");
-    expect(infoSpy).toHaveBeenNthCalledWith(4, `remote url: ${localTransportUrl(tempRemote)}`);
-    expect(infoSpy).toHaveBeenNthCalledWith(5, `repo name: ${path.basename(tempRemote)}`);
-    expect(infoSpy).toHaveBeenNthCalledWith(6, `managed repo path: ${expectedManagedRepoPath}`);
-    expect(infoSpy).toHaveBeenNthCalledWith(7, "action: cloned");
-    expect(infoSpy).toHaveBeenNthCalledWith(8, "registry action: created");
-    expect(infoSpy).toHaveBeenNthCalledWith(9, "ready: true");
-
-    const registry = JSON.parse(readFileSync(path.join(tempHome, "repos.json"), "utf8")) as {
-      repos: Array<{
-        id: string;
-        managedRepoPath: string;
-        name: string;
-        remoteName: string;
-        remoteUrl: string;
-        sourceRepoPath: string;
-      }>;
-    };
-
-    expect(registry.repos).toHaveLength(1);
+    expect(await runCli(["repo", "add", repo])).toBe(0);
+    expect(infoSpy.mock.calls.map((call) => call[0])).toEqual([
+      "outpost repo add",
+      `source repo path: ${repo}`,
+      "remote name: origin",
+      `remote url: ${localTransportUrl(remote)}`,
+      `repo name: ${path.basename(remote)}`,
+      `managed repo path: ${managedRepoPath}`,
+      "action: cloned",
+      "registry action: created",
+      "ready: true",
+    ]);
+    const registry = JSON.parse(readFileSync(path.join(home, "repos.json"), "utf8"));
     expect(registry).not.toHaveProperty("version");
+    expect(registry.repos).toHaveLength(1);
     expect(registry.repos[0]).toMatchObject({
-      id: localRepoId(tempRemote),
-      managedRepoPath: expectedManagedRepoPath,
-      name: path.basename(tempRemote),
+      id: localRepoId(remote),
+      managedRepoPath,
+      name: path.basename(remote),
       remoteName: "origin",
-      remoteUrl: localTransportUrl(tempRemote),
-      sourceRepoPath: tempRepo,
+      remoteUrl: localTransportUrl(remote),
+      sourceRepoPath: repo,
+    });
+
+    infoSpy.mockClear();
+    expect(await runCli(["repo", "add", repo])).toBe(0);
+    expect(infoSpy.mock.calls.slice(6).map((call) => call[0])).toEqual([
+      "action: fetched",
+      "registry action: updated",
+      "ready: true",
+    ]);
+    expect(readRegistry(home).repos).toHaveLength(1);
+  });
+
+  it("prints repo add output as json", async () => {
+    await initializedHome();
+    const { repo } = await sourceWithRemotes("origin");
+    const infoSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
+
+    expect(await runCli(["repo", "add", repo, "--json"])).toBe(0);
+    expect(infoSpy).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(infoSpy.mock.calls[0]?.[0]))).toMatchObject({
+      ok: true,
+      exitCode: 0,
+      command: "repo add",
+      data: { action: "cloned", registryAction: "created", ready: true },
     });
   });
 
   it("supports source repository and remote paths containing spaces", async () => {
-    const tempHome = createTempDir("outpost-test-");
+    const home = await initializedHome();
     const root = createTempDir("outpost-spaced-paths-");
-    const tempRepo = path.join(root, "Source Repository");
-    const tempRemote = path.join(root, "Remote Repositories", "Repo Name.git");
-    process.env.OUTPOST_HOME = tempHome;
+    const repo = path.join(root, "Source Repository");
+    const remote = path.join(root, "Remote Repositories", "Repo Name.git");
+    mkdirSync(repo, { recursive: true });
+    mkdirSync(path.dirname(remote), { recursive: true });
+    await initBareGitRepo(remote);
+    await initGitRepo(repo);
+    await addGitRemote(repo, "origin", remote);
 
-    await runCli(["init"]);
-    mkdirSync(tempRepo, { recursive: true });
-    mkdirSync(path.dirname(tempRemote), { recursive: true });
-    await initBareGitRepo(tempRemote);
-    await initGitRepo(tempRepo);
-    await addGitRemote(tempRepo, "origin", tempRemote);
-
-    const exitCode = await runCli(["repo", "add", tempRepo]);
-    const registry = JSON.parse(readFileSync(path.join(tempHome, "repos.json"), "utf8")) as {
-      repos: Array<{
-        id: string;
-        name: string;
-        sourceRepoPath: string;
-      }>;
-    };
-
-    expect(exitCode).toBe(0);
-    expect(registry.repos[0]).toMatchObject({
-      id: localRepoId(tempRemote),
+    expect(await runCli(["repo", "add", repo])).toBe(0);
+    expect(readRegistry(home).repos[0]).toMatchObject({
+      id: localRepoId(remote),
       name: "Repo Name",
-      sourceRepoPath: tempRepo,
+      sourceRepoPath: repo,
     });
   });
 
   it("rejects percent-encoded controls before cloning or registry writes", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    const tempRepo = createTempDir("outpost-repo-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-    await initGitRepo(tempRepo);
-    await addGitRemote(tempRepo, "origin", "https://example.com/group/repo%0Aname.git");
-    const registryPath = path.join(tempHome, "repos.json");
+    const home = await initializedHome();
+    const repo = createTempDir("outpost-repo-");
+    await initGitRepo(repo);
+    await addGitRemote(repo, "origin", "https://example.com/group/repo%0Aname.git");
+    const registryPath = path.join(home, "repos.json");
     const registryBefore = readFileSync(registryPath, "utf8");
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
-    const exitCode = await runCli(["repo", "add", tempRepo]);
-
-    expect(exitCode).toBe(1);
+    expect(await runCli(["repo", "add", repo])).toBe(1);
     expect(errorSpy.mock.calls[0]?.[0]).toContain(
       "repository id may not contain ASCII control characters."
     );
@@ -159,81 +140,25 @@ describe("run", () => {
   });
 
   it("returns an error when repo add is run before init", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    const tempRepo = createTempDir("outpost-repo-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    mkdirSync(tempRepo, { recursive: true });
-
+    const home = createTempDir("outpost-test-");
+    process.env.OUTPOST_HOME = home;
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
-    const exitCode = await runCli(["repo", "add", tempRepo]);
-
-    expect(exitCode).toBe(1);
-    expect(errorSpy).toHaveBeenNthCalledWith(1, `Outpost is not initialized at ${tempHome}`);
-    expect(errorSpy).toHaveBeenCalledTimes(1);
-  });
-
-  it("prints repo add output as json", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    const tempRepo = createTempDir("outpost-repo-");
-    const tempRemote = createTempDir("outpost-remote-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    mkdirSync(tempRepo, { recursive: true });
-
-    await initBareGitRepo(tempRemote);
-    await initGitRepo(tempRepo);
-    await addGitRemote(tempRepo, "origin", tempRemote);
-
-    const infoSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
-
-    const exitCode = await runCli(["repo", "add", tempRepo, "--json"]);
-
-    expect(exitCode).toBe(0);
-    expect(infoSpy).toHaveBeenCalledTimes(1);
-    expect(infoSpy.mock.calls[0]?.[0]).toContain('"ok": true');
-    expect(infoSpy.mock.calls[0]?.[0]).toContain('"exitCode": 0');
-    expect(infoSpy.mock.calls[0]?.[0]).toContain('"command": "repo add"');
-    expect(infoSpy.mock.calls[0]?.[0]).toContain('"action": "cloned"');
-    expect(infoSpy.mock.calls[0]?.[0]).toContain('"registryAction": "created"');
-    expect(infoSpy.mock.calls[0]?.[0]).toContain('"ready": true');
+    expect(await runCli(["repo", "add", createTempDir("outpost-repo-")])).toBe(1);
+    expect(errorSpy.mock.calls).toEqual([[`Outpost is not initialized at ${home}`]]);
   });
 
   it("returns captured git clone diagnostics in one json error document", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    const tempRepo = createTempDir("outpost-repo-");
-    const tempRemote = createTempDir("outpost-remote-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-    await initBareGitRepo(tempRemote);
-    await initGitRepo(tempRepo);
-    await addGitRemote(tempRepo, "origin", tempRemote);
-    installFailingGitShim("clone");
-
+    await initializedHome();
+    const { repo } = await sourceWithRemotes("origin");
+    installNoisyGitShim("clone");
     const infoSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
-    const exitCode = await runCli(["repo", "add", tempRepo, "--json"]);
-
-    expect(exitCode).toBe(1);
+    expect(await runCli(["repo", "add", repo, "--json"])).toBe(1);
     expect(infoSpy).not.toHaveBeenCalled();
     expect(errorSpy).toHaveBeenCalledTimes(1);
-
-    const output = JSON.parse(String(errorSpy.mock.calls[0]?.[0])) as {
-      command: string;
-      error: {
-        code: string;
-        message: string;
-        diagnostics: Array<{ stream: string; line: string }>;
-      };
-      exitCode: number;
-      ok: boolean;
-    };
-
+    const output = JSON.parse(String(errorSpy.mock.calls[0]?.[0]));
     expect(output).toMatchObject({
       ok: false,
       command: "repo add",
@@ -249,263 +174,128 @@ describe("run", () => {
     expect(output.error.diagnostics).toHaveLength(80);
     expect(output.error.diagnostics).toContainEqual({
       stream: "stdout",
-      line: `${GIT_STDOUT_SENTINEL}-0-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`,
+      line: noisyGitLine(GIT_STDOUT_SENTINEL, 0),
     });
     expect(output.error.diagnostics).toContainEqual({
       stream: "stderr",
-      line: `${GIT_STDERR_SENTINEL}-0-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`,
+      line: noisyGitLine(GIT_STDERR_SENTINEL, 0),
     });
   }, 10_000);
 
   it("imports a selected remote from a multi-remote repository", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    const tempRepo = createTempDir("outpost-repo-");
-    const tempOriginRemote = createTempDir("outpost-origin-remote-");
-    const tempUpstreamRemote = createTempDir("outpost-upstream-remote-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    mkdirSync(tempRepo, { recursive: true });
-
-    await initBareGitRepo(tempOriginRemote);
-    await initBareGitRepo(tempUpstreamRemote);
-    await initGitRepo(tempRepo);
-    await addGitRemote(tempRepo, "origin", tempOriginRemote);
-    await addGitRemote(tempRepo, "upstream", tempUpstreamRemote);
-
+    const home = await initializedHome();
+    const { repo, remotes } = await sourceWithRemotes("origin", "upstream");
+    const managedRepoPath = localManagedRepoPath(home, remotes.upstream);
     const infoSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
 
-    const exitCode = await runCli(["repo", "add", tempRepo, "--remote", "upstream"]);
-    const expectedManagedRepoPath = localManagedRepoPath(tempHome, tempUpstreamRemote);
-
-    expect(exitCode).toBe(0);
+    expect(await runCli(["repo", "add", repo, "--remote", "upstream"])).toBe(0);
     expect(infoSpy).toHaveBeenNthCalledWith(3, "remote name: upstream");
     expect(infoSpy).toHaveBeenNthCalledWith(
       4,
-      `remote url: ${localTransportUrl(tempUpstreamRemote)}`
+      `remote url: ${localTransportUrl(remotes.upstream)}`
     );
-    expect(infoSpy).toHaveBeenNthCalledWith(6, `managed repo path: ${expectedManagedRepoPath}`);
-
-    const registry = JSON.parse(readFileSync(path.join(tempHome, "repos.json"), "utf8")) as {
-      repos: Array<{
-        managedRepoPath: string;
-        remoteName: string;
-        remoteUrl: string;
-      }>;
-    };
-
-    expect(registry.repos).toHaveLength(1);
-    expect(registry.repos[0]).toMatchObject({
-      managedRepoPath: expectedManagedRepoPath,
+    expect(infoSpy).toHaveBeenNthCalledWith(6, `managed repo path: ${managedRepoPath}`);
+    const { repos } = readRegistry(home);
+    expect(repos).toHaveLength(1);
+    expect(repos[0]).toMatchObject({
+      managedRepoPath,
       remoteName: "upstream",
-      remoteUrl: localTransportUrl(tempUpstreamRemote),
+      remoteUrl: localTransportUrl(remotes.upstream),
     });
   });
 
+  it.each([
+    [
+      [],
+      "Repository has multiple remotes (origin, upstream). Use --remote <name> to choose which remote to import.",
+    ],
+    [["--remote", "missing"], "Unknown remote: missing. Available remotes: origin, upstream."],
+  ])("refuses an ambiguous or unknown remote selection %j", async (extra, message) => {
+    await initializedHome();
+    const { repo } = await sourceWithRemotes("origin", "upstream");
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    expect(await runCli(["repo", "add", repo, ...extra])).toBe(1);
+    expect(errorSpy.mock.calls).toEqual([[message]]);
+  });
+
   it("resolves a relative local remote for clone and stored metadata", async () => {
-    const tempHome = createTempDir("outpost-test-");
+    const home = await initializedHome();
     const root = createTempDir("outpost-relative-");
-    const tempRepo = path.join(root, "source");
-    const tempRemote = path.join(root, "remotes", "Relative.git");
-    process.env.OUTPOST_HOME = tempHome;
+    const repo = path.join(root, "source");
+    const remote = path.join(root, "remotes", "Relative.git");
+    mkdirSync(repo, { recursive: true });
+    mkdirSync(path.dirname(remote), { recursive: true });
+    await initBareGitRepo(remote);
+    await initGitRepo(repo);
+    await addGitRemote(repo, "origin", "../remotes/Relative.git");
 
-    await runCli(["init"]);
-    mkdirSync(tempRepo, { recursive: true });
-    mkdirSync(path.dirname(tempRemote), { recursive: true });
-    await initBareGitRepo(tempRemote);
-    await initGitRepo(tempRepo);
-    await addGitRemote(tempRepo, "origin", "../remotes/Relative.git");
-
-    const exitCode = await runCli(["repo", "add", tempRepo]);
-    const registry = JSON.parse(readFileSync(path.join(tempHome, "repos.json"), "utf8")) as {
-      repos: Array<{
-        id: string;
-        managedRepoPath: string;
-        name: string;
-        remoteUrl: string;
-      }>;
-    };
-
-    expect(exitCode).toBe(0);
-    expect(registry.repos[0]).toMatchObject({
-      id: localRepoId(tempRemote),
-      managedRepoPath: localManagedRepoPath(tempHome, tempRemote),
+    expect(await runCli(["repo", "add", repo])).toBe(0);
+    expect(readRegistry(home).repos[0]).toMatchObject({
+      id: localRepoId(remote),
+      managedRepoPath: localManagedRepoPath(home, remote),
       name: "Relative",
-      remoteUrl: localTransportUrl(tempRemote),
+      remoteUrl: localTransportUrl(remote),
     });
   });
 
   it("updates the mirror remote and preserves importedAt and managed path on re-add", async () => {
-    const tempHome = createTempDir("outpost-test-");
+    const home = await initializedHome();
     const root = createTempDir("outpost-readd-");
-    const tempRepo = path.join(root, "source");
-    const tempRemote = path.join(root, "remotes", "Repo.git");
+    const repo = path.join(root, "source");
+    const remote = path.join(root, "remotes", "Repo.git");
     const remoteLink = path.join(root, "links", "Repo.git");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-    mkdirSync(tempRepo, { recursive: true });
-    mkdirSync(path.dirname(tempRemote), { recursive: true });
+    mkdirSync(repo, { recursive: true });
+    mkdirSync(path.dirname(remote), { recursive: true });
     mkdirSync(path.dirname(remoteLink), { recursive: true });
-    await initBareGitRepo(tempRemote);
-    symlinkSync(tempRemote, remoteLink);
-    await initGitRepo(tempRepo);
-    await addGitRemote(tempRepo, "origin", remoteLink);
-    await runCli(["repo", "add", tempRepo]);
+    await initBareGitRepo(remote);
+    symlinkSync(remote, remoteLink);
+    await initGitRepo(repo);
+    await addGitRemote(repo, "origin", remoteLink);
+    await runCli(["repo", "add", repo]);
 
-    const registryPath = path.join(tempHome, "repos.json");
-    const registry = JSON.parse(readFileSync(registryPath, "utf8")) as {
-      repos: Array<{
-        id: string;
-        importedAt: string;
-        managedRepoPath: string;
-        remoteUrl: string;
-      }>;
-    };
-    const importedAt = registry.repos[0]?.importedAt as string;
-    const derivedManagedPath = registry.repos[0]?.managedRepoPath as string;
-    const preservedManagedPath = path.join(tempHome, "repos", "legacy", "Repo.git");
+    const registryPath = path.join(home, "repos.json");
+    const registry = JSON.parse(readFileSync(registryPath, "utf8"));
+    const { importedAt, managedRepoPath: derivedManagedPath } = registry.repos[0];
+    const preservedManagedPath = path.join(home, "repos", "legacy", "Repo.git");
     mkdirSync(path.dirname(preservedManagedPath), { recursive: true });
     renameSync(derivedManagedPath, preservedManagedPath);
-    registry.repos[0] = {
-      ...(registry.repos[0] as (typeof registry.repos)[number]),
-      managedRepoPath: preservedManagedPath,
-    };
+    registry.repos[0].managedRepoPath = preservedManagedPath;
     writeFileSync(registryPath, `${JSON.stringify(registry, null, 2)}\n`);
+    execFileSync("git", ["remote", "set-url", "origin", pathToFileURL(remote).href], { cwd: repo });
 
-    const { execFileSync } = await import("node:child_process");
-    execFileSync("git", ["remote", "set-url", "origin", pathToFileURL(tempRemote).href], {
-      cwd: tempRepo,
-    });
-
-    const exitCode = await runCli(["repo", "add", tempRepo]);
-    const nextRegistry = JSON.parse(readFileSync(registryPath, "utf8")) as typeof registry;
-    const mirrorRemote = execFileSync("git", ["remote", "get-url", "origin"], {
-      cwd: preservedManagedPath,
-      encoding: "utf8",
-    }).trim();
-
-    expect(exitCode).toBe(0);
-    expect(nextRegistry.repos).toHaveLength(1);
-    expect(nextRegistry.repos[0]).toMatchObject({
-      id: localRepoId(tempRemote),
+    expect(await runCli(["repo", "add", repo])).toBe(0);
+    const { repos } = readRegistry(home);
+    expect(repos).toHaveLength(1);
+    expect(repos[0]).toMatchObject({
+      id: localRepoId(remote),
       importedAt,
       managedRepoPath: preservedManagedPath,
-      remoteUrl: localTransportUrl(tempRemote),
+      remoteUrl: localTransportUrl(remote),
     });
-    expect(mirrorRemote).toBe(localTransportUrl(tempRemote));
+    expect(
+      execFileSync("git", ["remote", "get-url", "origin"], {
+        cwd: preservedManagedPath,
+        encoding: "utf8",
+      }).trim()
+    ).toBe(localTransportUrl(remote));
   });
 
-  it("returns an error when a multi-remote repo add omits --remote", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    const tempRepo = createTempDir("outpost-repo-");
-    const tempOriginRemote = createTempDir("outpost-origin-remote-");
-    const tempUpstreamRemote = createTempDir("outpost-upstream-remote-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    mkdirSync(tempRepo, { recursive: true });
-
-    await initBareGitRepo(tempOriginRemote);
-    await initBareGitRepo(tempUpstreamRemote);
-    await initGitRepo(tempRepo);
-    await addGitRemote(tempRepo, "origin", tempOriginRemote);
-    await addGitRemote(tempRepo, "upstream", tempUpstreamRemote);
-
+  it.each([
+    [
+      ["repo", "add", "/tmp/repo", "--remote"],
+      "Usage: outpost repo add <path> [--remote <name>]\n--remote requires a value.",
+    ],
+    [
+      ["repo", "add", "/tmp/repo", "--remote", "origin", "--remote", "upstream"],
+      "Usage: outpost repo add <path> [--remote <name>]\n--remote may only be provided once.",
+    ],
+    [["repo", "fetch"], "Usage: outpost repo fetch --all [--json]"],
+    [["repo", "fetch", "alpha"], "Usage: outpost repo fetch --all [--json]"],
+  ])("returns a usage error for %j", async (args, message) => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
-    const exitCode = await runCli(["repo", "add", tempRepo]);
-
-    expect(exitCode).toBe(1);
-    expect(errorSpy).toHaveBeenNthCalledWith(
-      1,
-      "Repository has multiple remotes (origin, upstream). Use --remote <name> to choose which remote to import."
-    );
-    expect(errorSpy).toHaveBeenCalledTimes(1);
-  });
-
-  it("returns an error when repo add receives an unknown remote name", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    const tempRepo = createTempDir("outpost-repo-");
-    const tempOriginRemote = createTempDir("outpost-origin-remote-");
-    const tempUpstreamRemote = createTempDir("outpost-upstream-remote-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    mkdirSync(tempRepo, { recursive: true });
-
-    await initBareGitRepo(tempOriginRemote);
-    await initBareGitRepo(tempUpstreamRemote);
-    await initGitRepo(tempRepo);
-    await addGitRemote(tempRepo, "origin", tempOriginRemote);
-    await addGitRemote(tempRepo, "upstream", tempUpstreamRemote);
-
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    const exitCode = await runCli(["repo", "add", tempRepo, "--remote", "missing"]);
-
-    expect(exitCode).toBe(1);
-    expect(errorSpy).toHaveBeenNthCalledWith(
-      1,
-      "Unknown remote: missing. Available remotes: origin, upstream."
-    );
-    expect(errorSpy).toHaveBeenCalledTimes(1);
-  });
-
-  it("returns a usage error when repo add --remote is missing a value", async () => {
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    const exitCode = await runCli(["repo", "add", "/tmp/repo", "--remote"]);
-
-    expect(exitCode).toBe(1);
-    expect(errorSpy).toHaveBeenNthCalledWith(
-      1,
-      "Usage: outpost repo add <path> [--remote <name>]\n--remote requires a value."
-    );
-    expect(errorSpy).toHaveBeenCalledTimes(1);
-  });
-
-  it("returns a usage error when repo add --remote is provided more than once", async () => {
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    const exitCode = await runCli([
-      "repo",
-      "add",
-      "/tmp/repo",
-      "--remote",
-      "origin",
-      "--remote",
-      "upstream",
-    ]);
-
-    expect(exitCode).toBe(1);
-    expect(errorSpy).toHaveBeenNthCalledWith(
-      1,
-      "Usage: outpost repo add <path> [--remote <name>]\n--remote may only be provided once."
-    );
-    expect(errorSpy).toHaveBeenCalledTimes(1);
-  });
-
-  it("returns a usage error when repo fetch omits --all", async () => {
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    const exitCode = await runCli(["repo", "fetch"]);
-
-    expect(exitCode).toBe(1);
-    expect(errorSpy).toHaveBeenNthCalledWith(1, "Usage: outpost repo fetch --all [--json]");
-    expect(errorSpy).toHaveBeenCalledTimes(1);
-  });
-
-  it("returns a usage error when repo fetch receives a repo id", async () => {
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    const exitCode = await runCli(["repo", "fetch", "alpha"]);
-
-    expect(exitCode).toBe(1);
-    expect(errorSpy).toHaveBeenNthCalledWith(1, "Usage: outpost repo fetch --all [--json]");
-    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(await runCli(args)).toBe(1);
+    expect(errorSpy.mock.calls).toEqual([[message]]);
   });
 });
