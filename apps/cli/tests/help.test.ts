@@ -598,10 +598,14 @@ describe("run", () => {
     };
     const readme = readFileSync(path.join(cliRoot, "README.md"), "utf8");
 
-    expect(readme).toContain(`Node.js ${pkg.engines.node.replace(/^>=/, ">= ")}`);
+    // The whole documented range must match engines; only spacing may differ.
+    const documentedNode = readme.match(/\*\*Requirements:\*\* Node\.js ([^,\n]+),/)?.[1];
+    const withoutSpaces = (range: string | undefined) => range?.replace(/\s+/g, "");
+    expect(withoutSpaces(documentedNode)).toBe(withoutSpaces(pkg.engines.node));
 
-    // Compare each synopsis's option set with the registry. Indentation, wrapping
-    // and argument placeholder names may vary; added or dropped options may not.
+    // Compare each synopsis's option set with the registry. Indentation and argument
+    // placeholder names may vary, and descriptions may wrap onto following lines, but
+    // each synopsis stays on its command's line and must list exactly the registry options.
     const commandLines = (readme.split("## Commands")[1]?.split("Global options:")[0] ?? "")
       .split("\n")
       .map((line) => line.trim());
