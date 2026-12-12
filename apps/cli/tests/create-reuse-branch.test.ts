@@ -3,12 +3,10 @@ import { mkdirSync, readdirSync, realpathSync, renameSync, symlinkSync } from "n
 import { NodeServices } from "@effect/platform-node";
 import { Effect, Fiber } from "effect";
 import { systemError } from "effect/PlatformError";
-import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vitest";
 import * as BranchAdapter from "../src/child-process.ts";
 import { runCreate } from "../src/commands/create.ts";
 import * as Store from "../src/store.ts";
-import { ManifestSchema } from "../src/workspace-manifest.ts";
 import { type BaseFixture, baseArgs, baseFixture, checkSource, git, refs } from "./base-fixture.ts";
 import {
   cli,
@@ -222,7 +220,7 @@ describe("explicit existing managed branch reuse", () => {
     const manifestPath = path.join(f.home, "workspaces", "REUSE.json");
     const raw = readFileSync(manifestPath, "utf8");
     expect(JSON.parse(raw)).toMatchObject({
-      version: 4,
+      version: 8,
       branch: "borrowed/work",
       repositories: [{ branchDisposition: "existing", baseCommit: initial }],
     });
@@ -498,20 +496,14 @@ describe("explicit existing managed branch reuse", () => {
     expect(journal(f.home)).toContain("borrow-existing-branch");
     expect(existsSync(path.join(f.home, "workspaces", "INTERRUPT.json"))).toBe(false);
   }, 20000);
-  it("uses v4 to reject older strict manifest writers and refuses inconsistent provenance", async () => {
+  it("refuses inconsistent existing-branch provenance without removing work", async () => {
     const f = await baseFixture();
     borrow(f);
     await ok("create", ...args(f, "VERSION"));
     const file = path.join(f.home, "workspaces", "VERSION.json");
     const manifest = JSON.parse(readFileSync(file, "utf8"));
-    const previous = Schema.Struct({
-      ...ManifestSchema.fields,
-      version: Schema.optional(Schema.Literals([2, 3])),
-    });
-    expect(() =>
-      Schema.decodeUnknownSync(previous)(manifest, { onExcessProperty: "error" })
-    ).toThrow();
-    manifest.repositories[0].branchDisposition = "created";
+    expect(manifest.repositories[0].branchDisposition).toBe("existing");
+    manifest.repositories[0].requestedBase = "other";
     writeFileSync(file, JSON.stringify(manifest));
     expect((await ok("workspace", "show", "VERSION")).status).toBe("invalid");
     await fail("workspace", "remove", "VERSION");

@@ -111,7 +111,7 @@ export function verifyFreshBaseWorkflow({ runInstalled, validateInstalled, smoke
   assert.equal(git(source, "rev-parse", "refs/remotes/team/main"), initial);
   assert.equal(git(source, "rev-parse", "main"), initial);
   const mf = join(home, "workspaces", "FRESH.json");
-  assert.equal(JSON.parse(readFileSync(mf, "utf8")).version, 7);
+  assert.equal(JSON.parse(readFileSync(mf, "utf8")).version, 8);
   assert.equal(member.fetchReceipt.commit, fresh);
   assert.equal(git(source, "rev-parse", member.fetchReceipt.ref), fresh);
   assert.equal(made.receiptInventory.operationId, member.fetchReceipt.operationId);
@@ -176,7 +176,7 @@ export function verifyFreshBaseWorkflow({ runInstalled, validateInstalled, smoke
     assert.deepEqual(readFileSync(mf), originalManifest);
     preserved(before);
     console.log(
-      "Actual installed PR157 refuses v7 read/mutations and preserves original files; independent old v5 writer leaves v7/inventory unchanged. Old doctor may call retained inventory incomplete."
+      "Actual installed PR157 refuses current-format read/mutations and preserves original files; independent old v5 writer leaves current-format/inventory unchanged. Old doctor may call retained inventory incomplete."
     );
   }
   git(member.path, "commit", "--allow-empty", "-m", "owned advance");
@@ -195,6 +195,6 @@ export function verifyFreshBaseWorkflow({ runInstalled, validateInstalled, smoke
   assert.equal(git(source, "rev-parse", "feat/FRESH"), advanced);
   preserved(before);
   console.log(
-    "Installed borrowed fresh v7 advertised remote-only SHA; cache/source refs and split bytes/ns preserved; retained receipt/inventory survive advanced resume and clean removal."
+    "Installed borrowed fresh advertised remote-only SHA; cache/source refs and split bytes/ns preserved; retained receipt/inventory survive advanced resume and clean removal."
   );
 }

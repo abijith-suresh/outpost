@@ -212,7 +212,7 @@ it("selects actual advertised remote-only SHA and retains source, cache, receipt
   expect(member.fetchReceipt.commit).toBe(f.fresh);
   expect(git(f.tempRepo, "rev-parse", member.fetchReceipt.ref)).toBe(f.fresh);
   expect(JSON.parse(readFileSync(path.join(f.home, "workspaces/FRESH.json"), "utf8")).version).toBe(
-    7
+    8
   );
   breadcrumb("resume:start");
   const resumed = await ok("workspace", "resume", "FRESH");

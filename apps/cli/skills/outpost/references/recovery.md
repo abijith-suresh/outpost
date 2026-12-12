@@ -33,10 +33,13 @@ path; preserve the source checkout. Missing promisor objects also fail rather
 than triggering Git's lazy fetch. Do not retry offline selection expecting the
 same command to import missing commits or checkout objects.
 
-New version 3 manifests pin the original root and record requested source/ref,
-resolved ref and actual immutable commit per member. Older manifest readers
-refuse them. Legacy manifests remain readable without invented provenance. Do not
-strip the new fields or restore an old manifest over a newer workspace.
+Manifests pin the original root and record requested source/ref, resolved ref
+and actual immutable commit per member. Outpost reads one manifest format,
+version 8. Unversioned or other manifest versions show as invalid with a
+diagnostic, and Outpost refuses to remove, resume or reuse their ticket and to
+unregister repositories they may reference. It never migrates, adopts, rewrites
+or deletes them. Preserve work in their worktrees and clean them up with Git
+directly, or finish them with the Outpost release that created them.
 
 Creation records resolved SHAs before branch/worktree mutation and checks actual
 created work before committing the manifest. A raced or changed branch/worktree
@@ -53,8 +56,8 @@ inspection evidence, never automatic replay or deletion authority.
 
 `create --reuse-branch <name>` admits an existing direct branch already in each
 selected owned managed repository. It does not fetch, import source work, reset,
-rename or create that branch. Version 4 manifests record immutable admission
-provenance and `branchDisposition: existing`; previous readers refuse them.
+rename or create that branch. The manifest records immutable admission
+provenance and `branchDisposition: existing`.
 Current HEAD may later differ and remains separate from original provenance.
 
 All members are preflighted before workspace mutation. Prepared verify-only Git
@@ -192,10 +195,10 @@ Reuse object ownership includes selected loose commit/tree/blob files and fanout
 ## Borrowed local workspace recovery
 
 New borrowed tickets require explicit local full heads/tags refs or commit SHAs.
-Manifest v5 freezes original common/owned checkout/admin identity and provenance.
+The manifest freezes original common/owned checkout/admin identity and provenance.
 Missing source objects are not restored or fetched automatically; external storage
 is not a backup. Resume uses the frozen owned checkout and common identity, not a
-replacement source path. Unsupported legacy writers must refuse v5.
+replacement source path.
 
 Explicit borrowed population/status/normal removal trusts repository configured
 clean/smudge/process/LFS tools. These can have side effects or network access.
@@ -221,10 +224,8 @@ freshness. Correct missing/multiple/invalid remote metadata in the saved clone
 outside Outpost; raw URL/config/subprocess diagnostics are deliberately withheld.
 Never paste credentials or private helper output into operation metadata.
 
-Manifest6 freezes original named cache/server ref/SHA and storage/root/membership.
-Do not downgrade it to v5, whose borrowed semantics are local-only. Older binaries
-report v6 show as invalid and refuse resume/removal/reference inspection. Current resume/show/remove use
-frozen state even if remote config changes or the saved linked launch anchor is
+The manifest freezes original named cache/server ref/SHA and storage/root/membership.
+Resume/show/remove use frozen state even if remote config changes or the saved linked launch anchor is
 gone. Normal owned removal preserves all branches. Failed/cancelled admission still
 retains exact branches/reflogs and uncertain checkout/admin/guidance for doctor;
 no destructive retry or clean rollback is promised. Borrowed existing-branch reuse and generic repo fetch remain unsupported; explicit named fresh creation follows the retained receipt protocol below. Trusted content conversion programs may have effects/network.
@@ -245,4 +246,3 @@ or live lock. It remains discoverable after normal workspace removal. Missing or
 moved historical receipts do not rewrite original provenance or automatically make
 an independently verified owned checkout unusable. Older doctor versions may call
 completed inventory incomplete; their diagnostics never grant destructive authority.
-Strict v7 manifests must not be downgraded to restore old writer compatibility.

@@ -92,7 +92,7 @@ export function verifyOldCachedWriter({ preceding, root, home, repoId, runInstal
     );
     assert.equal(existsSync(join(home, "workspaces", "NEWWHILEOLD.json")), false);
     console.log(
-      "Actual installed PR157 cached-config interleave: old writer held home lock; fresh invocation refused before effects, old v5 admission preserved v7/retained inventory."
+      "Actual installed PR157 cached-config interleave: old writer held home lock; fresh invocation refused before effects, old v5 admission preserved current-format/retained inventory."
     );
   } finally {
     writeFileSync(release, "release");

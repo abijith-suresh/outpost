@@ -13,16 +13,21 @@ import {
 import { AGENTS_MARKER_PREFIX, computeSha256 } from "../src/workspace-agents.ts";
 
 import {
+  cli,
   createManagedRepoFixture,
   createTempDir,
   existsSync,
+  fail,
   localRepoId,
   mkdirSync,
+  ok,
   path,
+  preserved,
   readFileSync,
   readRegistry,
   runCli,
   setupAfterEach,
+  snapshot,
   writeFileSync,
 } from "./helpers.ts";
 
@@ -128,32 +133,6 @@ async function workspaceFixture(ticket: string, home?: string) {
   };
 }
 type WorkspaceFixture = Awaited<ReturnType<typeof workspaceFixture>>;
-
-/** Rewrites a workspace manifest in the unversioned shape written before manifest versions. */
-function writeLegacyManifest(
-  home: string,
-  ticket: string,
-  repos: Array<{ id: string; name: string; managedRepoPath: string }>
-) {
-  const manifest = {
-    ticket,
-    type: "feat",
-    branch: `feat/${ticket}`,
-    createdAt: new Date().toISOString(),
-    workspacePath: ticket,
-    repositories: repos.map((repo) => ({
-      id: repo.id,
-      name: repo.name,
-      base: "main",
-      managedPath: path.relative(path.join(home, "repos"), repo.managedRepoPath),
-      worktreePath: repo.name,
-    })),
-  };
-  writeFileSync(
-    path.join(home, "workspaces", `${ticket}.json`),
-    `${JSON.stringify(manifest, null, 2)}\n`
-  );
-}
 
 function editManifest(manifestPath: string, edit: (manifest: Record<string, unknown>) => void) {
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
@@ -350,8 +329,8 @@ describe("workspace show and list", () => {
   });
 
   it("reports missing status when manifest exists but worktree directory is missing", async () => {
-    const home = await initializedHome();
-    writeLegacyManifest(home, "MISSING-123", []);
+    const f = await workspaceFixture("MISSING-123");
+    rmSync(f.ticketDirectory, { recursive: true, force: true });
     const output = captureLog();
 
     expect(await runCli(["workspace", "list"])).toBe(0);
@@ -403,9 +382,8 @@ describe("workspace show and list", () => {
     expect(output()).not.toContain("not-a-worktree.txt");
   });
 
-  it("list reports a corrupt manifest as invalid and continues with valid legacy manifests", async () => {
+  it("list reports a corrupt manifest as invalid and continues with valid manifests", async () => {
     const f = await workspaceFixture("GOOD-123");
-    writeLegacyManifest(f.tempHome, "GOOD-123", [f.repo]);
     writeFileSync(path.join(f.tempHome, "workspaces", "BAD-123.json"), "{not json at all");
     const output = captureLog();
 
@@ -416,10 +394,50 @@ describe("workspace show and list", () => {
   });
 });
 
+describe("unsupported manifest formats", () => {
+  it("reports unversioned, older and newer manifests and refuses every mutation that could orphan them", async () => {
+    const f = await workspaceFixture("OLD-FORMAT");
+    const current = JSON.parse(readFileSync(f.manifestPath, "utf8"));
+    for (const [version, label] of [
+      [undefined, "an unversioned format"],
+      [7, "format version 7"],
+      [9, "format version 9"],
+    ] as const) {
+      writeFileSync(f.manifestPath, `${JSON.stringify({ ...current, version }, null, 2)}\n`);
+      const before = {
+        ...snapshot(path.join(f.tempHome, "workspaces")),
+        ...snapshot(f.ticketDirectory),
+      };
+      const registryBytes = readFileSync(path.join(f.tempHome, "repos.json"), "utf8");
+      const listed = (await ok("workspace", "list")).workspaces;
+      expect(listed).toEqual([expect.objectContaining({ ticket: f.ticket, status: "invalid" })]);
+      expect(listed[0].diagnostics[0]).toContain(label);
+      expect((await ok("workspace", "show", f.ticket)).status).toBe("invalid");
+      const resumed = await cli("workspace", "resume", f.ticket);
+      expect(resumed.envelope.data.status, resumed.diagnostic).toBe("not-ready");
+      expect(JSON.stringify(resumed.envelope.data.diagnostics)).toContain(label);
+      const doctor = await cli("doctor");
+      expect(doctor.envelope.data.workspaceHealth, doctor.diagnostic).toEqual([
+        { ticket: f.ticket, status: "invalid" },
+      ]);
+
+      const removal = await fail("workspace", "remove", f.ticket);
+      expect(removal.message).toContain(label);
+      expect(removal.reason).toBe("invalid-state");
+      expect((await fail("repo", "remove", f.repo.id)).message).toContain("could not be inspected");
+      expect(
+        (await fail("create", "--ticket", f.ticket, "--type", "feat", "--repo", f.repo.id)).message
+      ).toContain("already exists");
+      preserved(before);
+      expect(readFileSync(path.join(f.tempHome, "repos.json"), "utf8")).toBe(registryBytes);
+      expect(worktreeList(f.managedRepoPath)).toContain(f.worktreePath);
+    }
+  });
+});
+
 describe("workspace remove", () => {
-  it("shows and removes a legacy-manifest workspace, pruning Git metadata and preserving its branch", async () => {
+  it("shows and removes a workspace, pruning Git metadata and preserving its branch", async () => {
     const f = await workspaceFixture("REMOVE-123");
-    writeLegacyManifest(f.tempHome, f.ticket, [f.repo]);
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
 
     expect(await runCli(["workspace", "show", f.ticket])).toBe(0);
@@ -477,7 +495,6 @@ describe("workspace remove", () => {
     const home = await initializedHome();
     const [, second] = await addRepos(home, "shared-repo", "shared-repo");
     await create("REMOVE-SHARED-123", second.id);
-    writeLegacyManifest(home, "REMOVE-SHARED-123", [second]);
 
     expect(await runCli(["workspace", "remove", "REMOVE-SHARED-123"])).toBe(0);
     expect(worktreeList(second.managedRepoPath)).not.toContain("REMOVE-SHARED-123");
@@ -490,7 +507,6 @@ describe("workspace remove", () => {
     mkdirSync(realHome, { recursive: true });
     symlinkSync(realHome, linkedHome, "dir");
     const f = await workspaceFixture("REMOVE-LINKED-123", linkedHome);
-    writeLegacyManifest(linkedHome, f.ticket, [f.repo]);
 
     expect(await runCli(["workspace", "remove", f.ticket])).toBe(0);
     expect(worktreeList(f.managedRepoPath)).not.toContain("REMOVE-LINKED-123");
@@ -498,7 +514,6 @@ describe("workspace remove", () => {
 
   it("refuses removal when the managed repo directory is missing", async () => {
     const f = await workspaceFixture("REMOVE-123");
-    writeLegacyManifest(f.tempHome, f.ticket, [f.repo]);
     rmSync(f.managedRepoPath, { recursive: true, force: true });
     const error = captureError();
 
@@ -594,7 +609,6 @@ describe("workspace remove", () => {
 
   it("refuses dirty worktrees and releases its locks", async () => {
     const f = await workspaceFixture("DIRTY-123");
-    writeLegacyManifest(f.tempHome, f.ticket, [f.repo]);
     writeFileSync(path.join(f.worktreePath, "uncommitted.txt"), "dirty\n");
     const error = captureError();
 
@@ -610,9 +624,10 @@ describe("workspace remove", () => {
     const home = await initializedHome();
     const [alpha, beta] = await addRepos(home, undefined, undefined);
     await create("MISMATCH-123", alpha.id);
-    writeLegacyManifest(home, "MISMATCH-123", [
-      { ...alpha, managedRepoPath: beta.managedRepoPath },
-    ]);
+    editManifest(path.join(home, "workspaces", "MISMATCH-123.json"), (manifest) => {
+      const [member] = manifest.repositories as Array<Record<string, unknown>>;
+      member.managedPath = path.relative(path.join(home, "repos"), beta.managedRepoPath);
+    });
     const error = captureError();
 
     expect(await runCli(["workspace", "remove", "MISMATCH-123"])).toBe(1);

@@ -74,37 +74,10 @@ export function verifySettingsWorkflow({ runInstalled, validateInstalled, smokeR
   const agentsPath = join(old.ticketDirectory, "AGENTS.md");
   const agentsBefore = readFileSync(agentsPath);
   const manifestPath = join(home, "workspaces", "OLD-1.json");
-  // Represent the persisted manifest shape used by v1, including its original
-  // paths. No Git data or guidance is changed by this compatibility fixture.
-  const legacyManifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-  delete legacyManifest.version;
-  delete legacyManifest.worktreesRoot;
-  for (const member of legacyManifest.repositories) {
-    for (const key of ["baseSource", "requestedBase", "baseRef", "baseCommit"]) delete member[key];
-  }
-  writeFileSync(manifestPath, `${JSON.stringify(legacyManifest, null, 2)}\n`);
-  // New creation installs root/provenance safeguards. Model a genuine legacy
-  // home explicitly so the following root-refusal test still checks migration
-  // from v1, with its original paths and exact persisted bytes.
-  const initialConfig = JSON.parse(readFileSync(join(home, "config.json"), "utf8"));
-  writeFileSync(
-    join(home, "config.json"),
-    `${JSON.stringify({
-      version: 1,
-      outpostHome: initialConfig.outpostHome,
-      reposRoot: initialConfig.reposRoot,
-      worktreesRoot: initialConfig.worktreesRoot,
-    })}\n`
-  );
-  const initialRegistry = JSON.parse(readFileSync(join(home, "repos.json"), "utf8"));
-  writeFileSync(
-    join(home, "repos.json"),
-    `${JSON.stringify({ repos: initialRegistry.repositories ?? initialRegistry.repos })}\n`
-  );
-  const legacyBytes = readFileSync(manifestPath);
+  const manifestBytes = readFileSync(manifestPath);
   if (process.platform === "win32") {
-    // Exercise the installed .cmd shim and native canonicalization before the
-    // first v2 migration. A rejected root must preserve the v1 state bytewise.
+    // Exercise the installed .cmd shim and native canonicalization. A rejected
+    // root must preserve configuration, registry and workspace state bytewise.
     const canonicalFixture = realpathSync.native(fixture);
     const unsupportedRoot = join(canonicalFixture, "unsupported café ".repeat(9), "future");
     mkdirSync(unsupportedRoot, { recursive: true });
@@ -123,19 +96,21 @@ export function verifySettingsWorkflow({ runInstalled, validateInstalled, smokeR
     assert.match(refused.error.action, /shorter user-owned/);
     assert.deepEqual(readFileSync(configPath), configBefore);
     assert.deepEqual(readFileSync(registryPath), registryBefore);
-    assert.deepEqual(readFileSync(manifestPath), legacyBytes);
+    assert.deepEqual(readFileSync(manifestPath), manifestBytes);
     assert.deepEqual(readFileSync(agentsPath), agentsBefore);
     assert.deepEqual(readFileSync(join(source, ".git", "config")), sourceConfigBefore);
     assert.equal(git(["--git-dir", repo.managedRepoPath, "show-ref"]), refsBefore);
     assert.equal(git(["rev-parse", "HEAD"], oldWorktree), oldHead);
     assert.equal(readFileSync(sentinel, "utf8"), "unowned root sentinel\n");
     assert.equal(call(["workspace", "show", "OLD-1"]).status, "ready");
-    process.stdout.write(
-      "Installed Windows path refusal preserved legacy state and branch-only work\n"
-    );
+    process.stdout.write("Installed Windows path refusal preserved state and branch-only work\n");
   }
   const nextRoot = call(["config", "set", "worktreesRoot", requestedRoot]).value;
-  assert.deepEqual(readFileSync(manifestPath), legacyBytes, "root change rewrote legacy state");
+  assert.deepEqual(
+    readFileSync(manifestPath),
+    manifestBytes,
+    "root change rewrote workspace state"
+  );
   assert.deepEqual(readFileSync(agentsPath), agentsBefore, "root change overwrote guidance");
   assert.equal(git(["rev-parse", "HEAD"], oldWorktree), oldHead);
   assert.equal(call(["workspace", "show", "OLD-1"]).ticketDirectory, old.ticketDirectory);

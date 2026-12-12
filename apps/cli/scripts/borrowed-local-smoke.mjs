@@ -157,7 +157,7 @@ export function verifyBorrowedLocalWorkflow({ runInstalled, validateInstalled, s
   assert.equal(readFileSync(join(checkout, "README"), "utf8"), "source-only\n");
   preserved(before);
   const manifest = JSON.parse(readFileSync(join(home, "workspaces", "LOCAL.json"), "utf8"));
-  assert.equal(manifest.version, 5);
+  assert.equal(manifest.version, 8);
   assert.equal(manifest.repositories[0].storage.common.inode, record.common.inode);
   const frozen = readFileSync(join(home, "workspaces", "LOCAL.json"));
   const guidance = readFileSync(join(made.ticketDirectory, "AGENTS.md"));
@@ -233,6 +233,6 @@ export function verifyBorrowedLocalWorkflow({ runInstalled, validateInstalled, s
     preserved(original);
   }
   console.log(
-    "Installed borrowed local v5 lifecycle preserved split source indexes/sharedindex nanosecond mtimes, dirty source, original SHA, advanced branch disabled hooks/transport, plus trusted synthetic clean/smudge/process conversion."
+    "Installed borrowed local lifecycle preserved split source indexes/sharedindex nanosecond mtimes, dirty source, original SHA, advanced branch disabled hooks/transport, plus trusted synthetic clean/smudge/process conversion."
   );
 }

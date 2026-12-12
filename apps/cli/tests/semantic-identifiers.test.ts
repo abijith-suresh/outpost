@@ -30,6 +30,8 @@ const validRepo = {
 };
 
 const validManifest = {
+  version: 8,
+  worktreesRoot: "/tmp/Outpost Worktrees",
   ticket: "工单-123",
   type: "feat",
   branch: "feat/工单-123",
@@ -40,7 +42,13 @@ const validManifest = {
       id: "example.com/group/repo",
       name: "repo",
       base: "main",
+      storage: { kind: "managed" },
       managedPath: "example.com/group/repo.git",
+      branchDisposition: "created",
+      baseSource: "cached-remote",
+      requestedBase: null,
+      baseRef: "refs/remotes/origin/main",
+      baseCommit: "0123456789abcdef0123456789abcdef01234567",
       worktreePath: "repo",
     },
   ],

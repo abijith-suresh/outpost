@@ -329,7 +329,7 @@ describe("borrowed local NEW workspaces", () => {
     const manifest = JSON.parse(
       readFileSync(path.join(f.home, "workspaces", "LOCAL.json"), "utf8")
     );
-    expect(manifest.version).toBe(5);
+    expect(manifest.version).toBe(8);
     expect(manifest.repositories[0].storage.common).toEqual(f.repo.common);
     expect(manifest.repositories[0].managedPath).toBeUndefined();
     expect((await cli("repo", "remove", f.repo.id)).code).toBe(1);
@@ -585,7 +585,7 @@ describe("borrowed local NEW workspaces", () => {
     expect(readFileSync(path.join(checkout, "README"), "utf8")).toBe("source-only commit\n");
     expect(readdirSync(path.join(f.home, "operations")).length).toBeGreaterThan(0);
   });
-  it("creates mixed v5 members with explicit backends while preserving legacy managed semantics", async () => {
+  it("creates mixed borrowed and managed members with explicit backends", async () => {
     const f = await registeredFixture();
     const other = await createManagedRepoFixture({ repoName: "managed" });
     await ok("repo", "add", other.tempRepo);

@@ -26,8 +26,19 @@ import { createTempDir, path, setupAfterEach } from "./helpers.js";
 
 setupAfterEach();
 
-function makeManifest(overrides: Partial<Manifest> = {}): Manifest {
+const MEMBER = {
+  storage: { kind: "managed" as const },
+  branchDisposition: "created" as const,
+  baseSource: "cached-remote" as const,
+  requestedBase: null,
+  baseRef: "refs/remotes/origin/main",
+  baseCommit: "0123456789abcdef0123456789abcdef01234567",
+};
+
+function makeManifest(tempHome: string, overrides: Partial<Manifest> = {}): Manifest {
   return {
+    version: 8,
+    worktreesRoot: path.join(tempHome, "worktrees"),
     ticket: "TICKET-123",
     type: "feature",
     branch: "feat/TICKET-123",
@@ -38,6 +49,7 @@ function makeManifest(overrides: Partial<Manifest> = {}): Manifest {
         id: "github.com/example/api",
         name: "api",
         base: "main",
+        ...MEMBER,
         managedPath: "repos/example/api.git",
         worktreePath: "api",
       },
@@ -47,11 +59,15 @@ function makeManifest(overrides: Partial<Manifest> = {}): Manifest {
 }
 
 function makeConfig(tempHome: string): OutpostConfig {
+  const worktreesRoot = path.join(tempHome, "worktrees");
   return {
-    version: 1,
+    version: 2,
     outpostHome: tempHome,
     reposRoot: path.join(tempHome, "repos"),
-    worktreesRoot: path.join(tempHome, "worktrees"),
+    worktreesRoot,
+    legacyWorktreesRoot: worktreesRoot,
+    trustedWorktreesRoots: [worktreesRoot],
+    extraInstructions: "",
   };
 }
 
@@ -104,12 +120,16 @@ This directory coordinates one ticket workspace. It is not a Git repository.
     id: "github.com/example/api"
     worktree: "./api"
     expectedBranch: "feat/TICKET-123"
-    baseBranch: "main"
+    baseSelection: "main"
+    baseSource: "cached-remote"
+    requestedBase: null (recorded managed HEAD default)
+    baseRef: "refs/remotes/origin/main"
+    baseCommit: "0123456789abcdef0123456789abcdef01234567"
 \`\`\`
 `;
 
     const content = await Effect.runPromise(
-      renderAgentsMarkdown(makeManifest(), config).pipe(Effect.provide(NodeServices.layer))
+      renderAgentsMarkdown(makeManifest(tempHome), config).pipe(Effect.provide(NodeServices.layer))
     );
 
     expect(content).toBe(managedContent(expectedBody));
@@ -121,13 +141,14 @@ This directory coordinates one ticket workspace. It is not a Git repository.
     const { config } = setupWorkspace(tempHome);
     const content = await Effect.runPromise(
       renderAgentsMarkdown(
-        makeManifest({
+        makeManifest(tempHome, {
           ticket: "# injected\nheading",
           repositories: [
             {
               id: "github.com/example/api",
               name: 'api"quoted',
               base: "develop",
+              ...MEMBER,
               managedPath: "repos/example/api.git",
               worktreePath: "api",
             },
@@ -289,7 +310,9 @@ describe("exclusive generation", () => {
     const { workspaceDir } = setupWorkspace(tempHome);
 
     const generated = await Effect.runPromise(
-      generateAgentsMarkdown(tempHome, makeManifest()).pipe(Effect.provide(NodeServices.layer))
+      generateAgentsMarkdown(tempHome, makeManifest(tempHome)).pipe(
+        Effect.provide(NodeServices.layer)
+      )
     );
 
     const diskBytes = readFileSync(path.join(workspaceDir, "AGENTS.md"));
@@ -349,7 +372,7 @@ describe("exclusive generation", () => {
         };
 
         return yield* Effect.exit(
-          generateAgentsMarkdown(tempHome, makeManifest()).pipe(
+          generateAgentsMarkdown(tempHome, makeManifest(tempHome)).pipe(
             Effect.provideService(FileSystem.FileSystem, racingFs)
           )
         );

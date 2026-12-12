@@ -78,7 +78,7 @@ export function verifyBaseWorkflow({ runInstalled, validateInstalled, smokeRoot 
     assert.equal(member.baseResolution, "resolved");
     assert.equal(git(["rev-parse", "HEAD"], member.path), sha);
     const manifest = JSON.parse(readFileSync(join(home, "workspaces", `${ticket}.json`), "utf8"));
-    assert.equal(manifest.version, 3);
+    assert.equal(manifest.version, 8);
     for (const key of ["baseSource", "requestedBase", "baseRef", "baseCommit"]) {
       assert.deepEqual(manifest.repositories[0][key], member[key]);
     }

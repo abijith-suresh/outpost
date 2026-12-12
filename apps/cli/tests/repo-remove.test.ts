@@ -5,11 +5,13 @@ import {
   createTempDir,
   existsSync,
   makeRepoRecord,
+  managedManifestMember,
   mkdirSync,
   path,
   readRegistry,
   runCli,
   setupAfterEach,
+  writeCurrentManifest,
   writeFileSync,
   writeRegistry,
 } from "./helpers.ts";
@@ -30,29 +32,13 @@ async function registeredRepo() {
   return { home, repo: readRegistry(home).repos[0] };
 }
 
-/** Writes an unversioned manifest whose single member points at `managedRepoPath`. */
+/** Writes a manifest whose single member points at `managedRepoPath`. */
 function writeReferencingManifest(
   home: string,
   ticket: string,
   member: { id: string; name: string; managedRepoPath: string }
 ) {
-  const manifest = {
-    ticket,
-    type: "feat",
-    branch: `feat/${ticket}`,
-    createdAt: new Date().toISOString(),
-    workspacePath: ticket,
-    repositories: [
-      {
-        id: member.id,
-        name: member.name,
-        base: "main",
-        managedPath: path.relative(path.join(home, "repos"), member.managedRepoPath),
-        worktreePath: member.name,
-      },
-    ],
-  };
-  writeFileSync(path.join(home, "workspaces", `${ticket}.json`), JSON.stringify(manifest, null, 2));
+  return writeCurrentManifest(home, ticket, [managedManifestMember(home, member, "0".repeat(40))]);
 }
 
 function captureError() {
@@ -133,8 +119,8 @@ describe("repo remove", () => {
 
   it("blocks removal and names every workspace that references the repo", async () => {
     const { home, repo } = await registeredRepo();
-    writeReferencingManifest(home, "WS-A", repo);
-    writeReferencingManifest(home, "WS-B", repo);
+    await writeReferencingManifest(home, "WS-A", repo);
+    await writeReferencingManifest(home, "WS-B", repo);
     const error = captureError();
 
     expect(await runCli(["repo", "remove", repo.id])).toBe(1);
@@ -146,7 +132,7 @@ describe("repo remove", () => {
 
   it("blocks removal when a workspace references the repo only by managed path", async () => {
     const { home, repo } = await registeredRepo();
-    writeReferencingManifest(home, "TICKET-2", { ...repo, id: "different-id" });
+    await writeReferencingManifest(home, "TICKET-2", { ...repo, id: "different-id" });
     const error = captureError();
 
     expect(await runCli(["repo", "remove", repo.id])).toBe(1);

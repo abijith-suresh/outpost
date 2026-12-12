@@ -481,24 +481,14 @@ describe("configuration, tags and future workspace guidance", () => {
     );
   });
 
-  it("keeps legacy and newer workspace roots stable across repeated root changes, inspection and removal", async () => {
+  it("keeps earlier and newer workspace roots stable across repeated root changes, inspection and removal", async () => {
     const { home, repo, id } = await fixture();
     const initialCommit = fixtureGit(["-C", repo.tempRepo, "rev-parse", "HEAD"], {
       encoding: "utf8",
     }).trim();
     expectCliSuccess(await cli("create", ...createArgs("OLD-1", id)));
     const manifestPath = path.join(home, "workspaces", "OLD-1.json");
-    // Recreate actual unversioned metadata without v3 provenance, keeping the
-    // original physical paths and generated guidance bytes for legacy inspection.
-    const legacy = JSON.parse(readFileSync(manifestPath, "utf8"));
-    delete legacy.version;
-    delete legacy.worktreesRoot;
-    for (const member of legacy.repositories)
-      for (const key of ["baseSource", "requestedBase", "baseRef", "baseCommit"])
-        delete member[key];
-    writeFileSync(manifestPath, `${JSON.stringify(legacy)}\n`);
     const manifestBytes = readFileSync(manifestPath, "utf8");
-    expect(JSON.parse(manifestBytes).version).toBeUndefined();
     const oldPath = path.join(home, "worktrees", "OLD-1");
     const agentsBytes = readFileSync(path.join(oldPath, "AGENTS.md"), "utf8");
     const requestedRootA = path.join(createTempDir(), "space café", "worktrees");
@@ -739,7 +729,7 @@ describe("configuration, tags and future workspace guidance", () => {
     for (const changed of [
       { ...manifest, version: 4 },
       { ...manifest, futureOption: true },
-      { ...manifest, version: 2, worktreesRoot: createTempDir() },
+      { ...manifest, worktreesRoot: createTempDir() },
     ]) {
       const bytes = JSON.stringify(changed);
       writeFileSync(manifestPath, bytes);

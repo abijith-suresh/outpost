@@ -24,6 +24,7 @@ import {
 import type { CommandOutput } from "../types.js";
 import { validateWindowsCheckout } from "../windows-git-path.js";
 import { renderAgentsMarkdown } from "../workspace-agents.js";
+import { MANIFEST_VERSION } from "../workspace-manifest.js";
 
 export class SettingsError extends Schema.TaggedError<SettingsError>()("SettingsError", {
   ...ErrorDetailFields,
@@ -185,9 +186,8 @@ export function runGuidancePreview(args: readonly string[]) {
     const registry = yield* loadRepoRegistry(outpostHome);
     const content = yield* renderAgentsMarkdown(
       {
-        ...(config.version >= 2
-          ? { version: 2 as const, worktreesRoot: config.worktreesRoot }
-          : {}),
+        version: MANIFEST_VERSION,
+        worktreesRoot: config.worktreesRoot,
         ticket: plan.data.ticket,
         type: plan.data.type,
         branch: plan.data.branch,
@@ -214,7 +214,7 @@ export function runGuidancePreview(args: readonly string[]) {
           worktreePath: path.relative(plan.data.ticketDirectory, worktree.path),
         })),
       },
-      config
+      upgradeConfig(config)
     );
     return {
       command: "guidance preview",

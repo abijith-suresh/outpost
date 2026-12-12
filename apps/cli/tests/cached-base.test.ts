@@ -87,7 +87,7 @@ describe("explicit borrowed cached bases", () => {
       expect(git(made.worktrees[0].path, "rev-parse", "HEAD")).toBe(f.sha);
       const mf = path.join(f.home, "workspaces", "CACHE.json");
       const manifest = JSON.parse(readFileSync(mf, "utf8"));
-      expect(manifest.version).toBe(6);
+      expect(manifest.version).toBe(8);
       for (const changed of [
         { baseRemote: "team.lock", baseRef: "refs/remotes/team.lock/topic/sub" },
         {

@@ -9,12 +9,14 @@ import type { OutpostConfig } from "../src/config.ts";
 import {
   createManagedRepoFixture,
   createTempDir,
+  managedManifestMember,
   mkdirSync,
   path,
   readFileSync,
   readRegistry,
   runCli,
   setupAfterEach,
+  writeCurrentManifest,
   writeFileSync,
 } from "./helpers.ts";
 
@@ -29,6 +31,9 @@ it("lists real workspaces with linear manifest reads and identity resolution, an
   const source = await createManagedRepoFixture({ defaultBranch: "main" });
   expect(await runCli(["repo", "add", source.tempRepo])).toBe(0);
   const repo = readRegistry(home).repos[0];
+  const baseCommit = execFileSync("git", ["--git-dir", repo.managedRepoPath, "rev-parse", "main"], {
+    encoding: "utf8",
+  }).trim();
   const config = JSON.parse(readFileSync(path.join(home, "config.json"), "utf8")) as OutpostConfig;
   const state = path.join(home, "workspaces");
   let created = 0;
@@ -80,25 +85,7 @@ it("lists real workspaces with linear manifest reads and identity resolution, an
         ],
         { stdio: "pipe" }
       );
-      writeFileSync(
-        path.join(state, `${ticket}.json`),
-        JSON.stringify({
-          ticket,
-          type: "feat",
-          branch,
-          workspacePath: ticket,
-          createdAt: new Date(0).toISOString(),
-          repositories: [
-            {
-              id: repo.id,
-              name: repo.name,
-              base: "main",
-              managedPath: path.relative(config.reposRoot, repo.managedRepoPath),
-              worktreePath: repo.name,
-            },
-          ],
-        })
-      );
+      await writeCurrentManifest(home, ticket, [managedManifestMember(home, repo, baseCommit)]);
     }
     const { output, counts } = await inspect();
     expect(output.data.workspaces).toHaveLength(size);
@@ -114,7 +101,8 @@ it("lists real workspaces with linear manifest reads and identity resolution, an
   }
 
   // A second invocation must observe new corruption/collisions and missing paths.
-  const original = JSON.parse(readFileSync(path.join(state, "MANY-1.json"), "utf8"));
+  const originalBytes = readFileSync(path.join(state, "MANY-1.json"), "utf8");
+  const original = JSON.parse(originalBytes);
   writeFileSync(
     path.join(state, "many-1.json"),
     JSON.stringify({ ...original, ticket: "many-1", workspacePath: "many-1" })
@@ -138,5 +126,5 @@ it("lists real workspaces with linear manifest reads and identity resolution, an
     code: "WORKSPACE_REMOVE_FAILED",
     reason: "invalid-state",
   });
-  expect(readFileSync(path.join(state, "MANY-1.json"), "utf8")).toBe(JSON.stringify(original));
+  expect(readFileSync(path.join(state, "MANY-1.json"), "utf8")).toBe(originalBytes);
 });

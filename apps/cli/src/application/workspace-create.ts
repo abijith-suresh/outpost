@@ -79,6 +79,7 @@ import type { Manifest, RepositoryEntry } from "../workspace-manifest.js";
 import {
   acquireTicketLock,
   getWorkspaceStateRoot,
+  MANIFEST_VERSION,
   manifestExists,
   verifyWorktreeOwnership,
   writeManifest,
@@ -1702,32 +1703,29 @@ export function createResolvedWorkspace(
           selectedRepos,
           (repo, index) => {
             const plan = plans[index];
+            if (!plan.startPoint || (plan.borrowed && !plan.storage))
+              return Effect.fail(
+                new CreateError({ message: "Cannot record an unresolved base or storage." })
+              );
             return Effect.succeed({
               id: repo.id,
               name: repo.name,
               base: plan.base,
+              ...(plan.borrowed && plan.storage
+                ? { storage: plan.storage }
+                : {
+                    storage: { kind: "managed" as const },
+                    managedPath: pathModule.relative(config.reposRoot, repo.managedRepoPath),
+                  }),
+              branchDisposition: plan.branchDisposition ?? "created",
               baseSource: plan.baseSource,
               requestedBase: plan.requestedBase,
               baseRef: plan.baseRef,
-              baseCommit: plan.startPoint ?? undefined,
-              ...(plan.fetchReceipt ? { fetchReceipt: plan.fetchReceipt } : {}),
+              baseCommit: plan.startPoint,
               ...(plan.baseRemote
                 ? { baseRemote: plan.baseRemote, remoteRef: plan.remoteRef }
                 : {}),
-              ...(plan.branchDisposition === "existing"
-                ? { branchDisposition: "existing" as const }
-                : {}),
-              ...(plan.borrowed
-                ? { storage: plan.storage, branchDisposition: "created" as const }
-                : {
-                    managedPath: pathModule.relative(config.reposRoot, repo.managedRepoPath),
-                    ...(plans.some((entry) => entry.borrowed)
-                      ? {
-                          storage: { kind: "managed" as const },
-                          branchDisposition: "created" as const,
-                        }
-                      : {}),
-                  }),
+              ...(plan.fetchReceipt ? { fetchReceipt: plan.fetchReceipt } : {}),
               worktreePath: pathModule.relative(ticketDirectory, plan.worktreePath),
             } satisfies RepositoryEntry);
           },
@@ -1735,15 +1733,7 @@ export function createResolvedWorkspace(
         );
 
         const manifest: Manifest = {
-          version: plans.some((plan) => plan.fetchReceipt)
-            ? 7
-            : plans.some((plan) => plan.borrowed && plan.baseRemote)
-              ? 6
-              : plans.some((plan) => plan.borrowed)
-                ? 5
-                : parsedArgs.reuseBranch === undefined
-                  ? 3
-                  : 4,
+          version: MANIFEST_VERSION,
           worktreesRoot: provenanceConfig.worktreesRoot,
           ticket: parsedArgs.ticket,
           type: parsedArgs.type,

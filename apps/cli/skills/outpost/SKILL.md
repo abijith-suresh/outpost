@@ -54,7 +54,7 @@ Read [commands](references/commands.md) for syntax and
   make reuse pass. Results say `branchDisposition: existing`;
   the immutable SHA records branch admission, not a newly created branch/base.
   Existing branches remain user-owned through rollback, cancellation and removal.
-  Version 4 manifests preserve that distinction and older readers refuse them.
+  The manifest preserves that distinction.
   Do not delete branches or force a second checkout to resolve a conflict.
 - Continue an existing ticket with `outpost workspace resume <ticket> --json`.
   Use its verified paths, current branch/HEAD and working-state facts. Preserve
@@ -66,6 +66,8 @@ Read [commands](references/commands.md) for syntax and
   adopts, moves paths or overwrites guidance/metadata. Repeating create points to
   resume and cannot fresh-fetch an existing ticket. Missing manifests or crash
   residuals require doctor/manual recovery, not a new create over existing work.
+  Manifests in an unversioned or other format version are invalid: Outpost refuses to
+  mutate them and never migrates them. Preserve their work and recover with Git.
 - Inspect settings with `outpost config show --json`. Set `worktreesRoot` only
   for future workspaces; old workspaces keep their recorded paths. The first
   creation or settings/tag/guidance mutation upgrades metadata so older writers refuse it.
@@ -135,7 +137,7 @@ means no implicit Outpost Git fetch, not a sandbox. Metadata-only registration/
 listing stays offline. Hooks/fsmonitor and lazy object fetch remain disabled.
 Do not silently invoke these content/status operations from UI polling.
 
-Manifest v5 freezes original provenance/root/membership and borrowed common plus
+The manifest freezes original provenance/root/membership and borrowed common plus
 owned checkout/admin identity. Advanced dirty work is resumable; removal requires
 safe clean owned work and preserves all branches. Failed/cancelled admission
 retains branches/reflogs and uncertain checkout/admin/guidance. Inspect doctor and

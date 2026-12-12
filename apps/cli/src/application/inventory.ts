@@ -349,14 +349,10 @@ export class RecordedInventory {
         onExcessProperty: "error",
       }).pipe(Effect.mapError(failure));
       if (manifest.ticket !== ticket || manifest.repositories.length > 128) return yield* failure();
-      const root =
-        manifest.version === undefined
-          ? (data.config.legacyWorktreesRoot ?? data.config.worktreesRoot)
-          : manifest.worktreesRoot;
+      const root = manifest.worktreesRoot;
       if (
-        !root ||
         !path.isAbsolute(root) ||
-        (manifest.version !== undefined && !data.config.trustedWorktreesRoots?.includes(root)) ||
+        !data.config.trustedWorktreesRoots?.includes(root) ||
         manifest.workspacePath !== ticket ||
         path.basename(ticket) !== ticket
       )

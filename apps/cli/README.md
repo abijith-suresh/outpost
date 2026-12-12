@@ -181,10 +181,8 @@ split-index, filter and submodule unknown-status limits remain in effect.
 Results distinguish `branchDisposition: existing` from ordinary create's
 `created`. Source `local`, the requested branch, full ref and immutable
 `baseCommit` describe admission of the existing branch, not creation of a new
-branch from a base. Version 4 manifests freeze those facts and the original
+branch from a base. The manifest freezes those facts and the original
 root/members. Current HEAD may later advance; resume reports it separately.
-Previous strict readers refuse version 4 rather than discarding its meaning.
-Legacy, version 2 and version 3 workspaces retain their original interpretation.
 
 Execution takes the existing home/ticket locks and Git's verify-only branch
 locks, attaches a new checkout without changing the branch, then populates it
@@ -206,7 +204,7 @@ Inspects only the named ticket's frozen manifest and members. It uses the saved
 root, even after settings or tags change. Verified paths, current branch, current
 HEAD and bounded working-state counts are separate from `originalBase`, the
 creation facts recorded in the manifest. A later commit does not replace the
-original base SHA. Legacy manifests expose only their recorded base facts.
+original base SHA.
 
 An owned checkout on its expected branch can be advanced, diverged, dirty or have
 untracked work and still be resumable. `workingState` reports clean, dirty or
@@ -492,9 +490,8 @@ The base must be a full `refs/heads/*`, `refs/tags/*` or full commit SHA already
 available in the registered common store. No DWIM, source-HEAD default, implicit
 fetch, source copying or borrowed existing-branch reuse is provided. Named cached
 selection is a separate explicit form described below. Mixed selections preflight every member before workspace effects.
-Manifest v5 freezes storage/checkout/admin identity, original root/membership and
-requested/actual immutable starting commit. Older binaries refuse v5; managed-only
-workspaces retain their existing formats. Source storage remains an external
+The manifest freezes storage/checkout/admin identity, original root/membership and
+requested/actual immutable starting commit. Source storage remains an external
 dependency, not a backup. Resume/remove validate the frozen common and owned
 checkout even if the saved launch anchor is gone. Missing/replaced state requires
 manual inspection, never adoption or repair. Active or uncertain referenced
@@ -557,11 +554,10 @@ new selection; frozen existing workspace lifecycle does not require current
 remote settings or the old launch anchor. Named configuration is mutable, not an
 atomic immutable endpoint binding.
 
-A borrowed cached member writes strict manifest v6, recording the original base
-argument, named remote, normalized server ref, exact tracking ref and pinned SHA
-with existing frozen storage/root/member identities. Local borrowed manifests
-remain v5 and managed formats are unchanged. Old binaries refuse v6 reads/removal;
-never downgrade a manifest or restore old settings over newer workspace state.
+A borrowed cached member records the original base argument, named remote,
+normalized server ref, exact tracking ref and pinned SHA with the frozen
+storage/root/member identities. Never edit a manifest or restore old settings
+over newer workspace state.
 Show/resume/guidance expose original cache facts separately from current work.
 Changing cache/URL/settings/tags does not change the original starting commit.
 
@@ -610,14 +606,13 @@ owned objects, create-only prepare/commit acknowledgements, exit0 and direct rec
 confirmation. Missing/truncated/lost acknowledgements never become success just
 because a matching ref exists. Shallow/unsupported layouts refuse before transport.
 
-Manifest v7 records the original advertisement/SHA and retained receipt separately
-from current HEAD/status, while preserving v6 cached and v5 local semantics.
+The manifest records the original advertisement/SHA and retained receipt separately
+from current HEAD/status.
 `receiptInventory` returns the completed record ID/path; doctor distinguishes healthy
 completed inventory from held locks or failed/unknown operations. Inventory remains
 after workspace removal. Receipt disappearance/movement is reported without changing
-original provenance or independently verified workspace usability. Older binaries
-refuse v7 and may describe healthy retained inventory as incomplete; never downgrade
-state or use old diagnostics as deletion authority.
+original provenance or independently verified workspace usability. Never use old
+diagnostics as deletion authority.
 
 Earlier member objects/receipts survive later failures. Failed/cancelled admission
 retains branches/reflogs and uncertain checkout/admin/guidance, including A-B-A.

@@ -99,7 +99,7 @@ export function verifyCachedBaseWorkflow({ runInstalled, validateInstalled, smok
   assert.equal(made.worktrees[0].baseCommit, cached);
   assert.notEqual(cached, local);
   const manifest = JSON.parse(readFileSync(join(home, "workspaces", "CACHED.json"), "utf8"));
-  assert.equal(manifest.version, 6);
+  assert.equal(manifest.version, 8);
   assert.match(
     readFileSync(join(home, "worktrees", "CACHED", "AGENTS.md"), "utf8"),
     /unverified cached snapshot/
@@ -128,6 +128,6 @@ export function verifyCachedBaseWorkflow({ runInstalled, validateInstalled, smok
   missing[2] = "MISSING";
   call([...missing, "--dry-run"], 1);
   console.log(
-    "Installed cached v6 named tracking SHA/provenance preserved source split bytes/ns, local branches and no helper/transport or secret persistence."
+    "Installed cached named tracking SHA/provenance preserved source split bytes/ns, local branches and no helper/transport or secret persistence."
   );
 }

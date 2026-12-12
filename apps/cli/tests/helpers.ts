@@ -323,3 +323,58 @@ export function setupAfterEach(): void {
     dirs.clear();
   });
 }
+
+/** A current-format managed member created from `origin/main` at `baseCommit`. */
+export function managedManifestMember(
+  home: string,
+  repo: { id: string; name: string; managedRepoPath: string },
+  baseCommit: string
+) {
+  return {
+    id: repo.id,
+    name: repo.name,
+    base: "main",
+    storage: { kind: "managed" },
+    managedPath: path.relative(path.join(home, "repos"), repo.managedRepoPath),
+    branchDisposition: "created",
+    baseSource: "cached-remote",
+    requestedBase: null,
+    baseRef: "refs/remotes/origin/main",
+    baseCommit,
+    worktreePath: repo.name,
+  };
+}
+
+/**
+ * Writes a current-format manifest under the home's default root. Trusting that
+ * root needs extended configuration, installed here through `guidance clear`.
+ */
+export async function writeCurrentManifest(
+  home: string,
+  ticket: string,
+  repositories: ReadonlyArray<ReturnType<typeof managedManifestMember>>
+) {
+  const config = JSON.parse(readFileSync(path.join(home, "config.json"), "utf8"));
+  if (config.version < 2) {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    expect(await runCli(["guidance", "clear"])).toBe(0);
+  }
+  mkdirSync(path.join(home, "workspaces"), { recursive: true });
+  writeFileSync(
+    path.join(home, "workspaces", `${ticket}.json`),
+    `${JSON.stringify(
+      {
+        version: 8,
+        worktreesRoot: path.join(home, "worktrees"),
+        ticket,
+        type: "feat",
+        branch: `feat/${ticket}`,
+        createdAt: new Date(0).toISOString(),
+        workspacePath: ticket,
+        repositories,
+      },
+      null,
+      2
+    )}\n`
+  );
+}

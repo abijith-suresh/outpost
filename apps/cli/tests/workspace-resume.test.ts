@@ -393,27 +393,6 @@ describe("safe existing workspace resume", () => {
     });
   });
 
-  it.each(["unversioned", "v2"])(
-    "keeps %s legacy root and recorded base facts without inventing provenance",
-    async (version) => {
-      const f = await fixture();
-      const manifest = JSON.parse(readFileSync(f.manifest, "utf8"));
-      for (const member of manifest.repositories)
-        for (const key of ["baseSource", "requestedBase", "baseRef", "baseCommit"])
-          delete member[key];
-      if (version === "v2") manifest.version = 2;
-      else {
-        delete manifest.version;
-        delete manifest.worktreesRoot;
-      }
-      writeFileSync(f.manifest, JSON.stringify(manifest));
-      await cli(["config", "set", "worktreesRoot", path.join(f.home, "later")]);
-      const result = await resume(f);
-      expect(result.ticketDirectory).toBe(f.created.ticketDirectory);
-      expect(result.worktrees[0].originalBase).toEqual({ base: "main" });
-    }
-  );
-
   it.each(["wrong-branch", "detached"])(
     "reports %s precisely while preserving partial healthy members",
     async (kind) => {

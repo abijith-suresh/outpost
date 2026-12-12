@@ -353,7 +353,7 @@ export function printCommandOutput(output: CommandOutput, asJson: boolean): Effe
             : []),
           ...(member.currentHead ? [Console.log(`  current HEAD: ${member.currentHead}`)] : []),
           Console.log(
-            `  original base: ${member.originalBase.base}${member.originalBase.baseCommit ? ` (${member.originalBase.baseCommit})` : " (legacy provenance not recorded)"}`
+            `  original base: ${member.originalBase.base} (${member.originalBase.baseCommit})`
           ),
           ...(member.workingState
             ? [

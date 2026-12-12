@@ -7,7 +7,7 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
-import { ProvenanceFields } from "./base-selection.js";
+import { BaseSourceSchema, CommitSchema, FetchReceiptSchema } from "./base-selection.js";
 import { WorkspaceStorageSchema } from "./borrowed-schema.js";
 import { verifyWorkspaceStorage } from "./borrowed-workspace.js";
 import { commandExitCode, readOnlyGitCommand as gitCommand } from "./child-process.js";
@@ -43,13 +43,23 @@ export class LockError extends Schema.TaggedError<LockError>()("LockError", {
   message: Schema.String,
 }) {}
 
+/** The only workspace manifest format this release reads or writes. */
+export const MANIFEST_VERSION = 8;
+
 export const RepositoryEntrySchema = Schema.Struct({
   id: semanticIdentifierSchema("repository id"),
   name: semanticIdentifierSchema("repository name"),
   base: semanticIdentifierSchema("base branch"),
-  ...ProvenanceFields,
+  storage: WorkspaceStorageSchema,
   managedPath: Schema.optional(Schema.String),
-  storage: Schema.optional(WorkspaceStorageSchema),
+  branchDisposition: Schema.Literals(["created", "existing"]),
+  baseSource: BaseSourceSchema,
+  requestedBase: Schema.NullOr(Schema.String),
+  baseRef: Schema.String,
+  baseCommit: CommitSchema,
+  baseRemote: Schema.optional(Schema.String),
+  remoteRef: Schema.optional(Schema.String),
+  fetchReceipt: Schema.optional(FetchReceiptSchema),
   worktreePath: Schema.String,
 });
 
@@ -59,180 +69,133 @@ export type RepositoryEntry = Schema.Schema.Type<typeof RepositoryEntrySchema>;
 export function recordedBase(repo: RepositoryEntry) {
   return {
     base: repo.base,
-    ...(repo.baseSource === undefined
-      ? {}
-      : {
-          baseSource: repo.baseSource,
-          requestedBase: repo.requestedBase,
-          baseRef: repo.baseRef,
-          ...(repo.fetchReceipt ? { fetchReceipt: repo.fetchReceipt } : {}),
-          ...(repo.baseRemote ? { baseRemote: repo.baseRemote, remoteRef: repo.remoteRef } : {}),
-          baseCommit: repo.baseCommit,
-          ...(repo.branchDisposition === undefined
-            ? {}
-            : { branchDisposition: repo.branchDisposition }),
-        }),
+    baseSource: repo.baseSource,
+    requestedBase: repo.requestedBase,
+    baseRef: repo.baseRef,
+    ...(repo.fetchReceipt ? { fetchReceipt: repo.fetchReceipt } : {}),
+    ...(repo.baseRemote ? { baseRemote: repo.baseRemote, remoteRef: repo.remoteRef } : {}),
+    baseCommit: repo.baseCommit,
+    branchDisposition: repo.branchDisposition,
   };
 }
 
+function invalidCachedBranch(branch: string) {
+  return (
+    !branch ||
+    ["HEAD", "default", "@"].includes(branch) ||
+    branch.startsWith("refs/") ||
+    branch.startsWith("-") ||
+    branch.startsWith("/") ||
+    [...branch].some((char) => char.charCodeAt(0) <= 32 || char.charCodeAt(0) === 127) ||
+    ["~", "^", ":", "?", "*", "[", "\\"].some((char) => branch.includes(char)) ||
+    branch.includes("..") ||
+    branch.includes("@{") ||
+    branch.includes("//") ||
+    branch.endsWith("/") ||
+    branch.endsWith(".") ||
+    branch.split("/").some((part) => part.startsWith(".") || part.endsWith(".lock")) ||
+    /^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/.test(branch)
+  );
+}
+
+/** Invariants of the workflows that write manifests: storage, base source and branch reuse. */
+function manifestInvariant(manifest: {
+  branch: string;
+  repositories: ReadonlyArray<RepositoryEntry>;
+}): string | true {
+  const dispositions = new Set(manifest.repositories.map((repo) => repo.branchDisposition));
+  if (dispositions.size > 1) return "Members must share one branch disposition.";
+  for (const [index, repo] of manifest.repositories.entries()) {
+    const borrowed = repo.storage.kind === "borrowed";
+    if (borrowed) {
+      if (repo.managedPath !== undefined || repo.branchDisposition !== "created")
+        return "Borrowed members require a new branch and frozen storage, never managedPath.";
+    } else if (repo.managedPath === undefined) return "Managed members require managedPath.";
+
+    if (repo.requestedBase !== null && !repo.requestedBase.trim())
+      return "Recorded requestedBase must be null or a non-empty ref.";
+
+    if (repo.branchDisposition === "existing") {
+      if (
+        repo.baseSource !== "local" ||
+        repo.requestedBase !== manifest.branch ||
+        repo.baseRef !== `refs/heads/${manifest.branch}` ||
+        repo.base !== manifest.branch
+      )
+        return "Existing-branch members require local admission provenance matching the frozen branch.";
+    }
+
+    if (borrowed && repo.baseSource === "fresh-remote") {
+      const receipt = repo.fetchReceipt;
+      if (
+        !receipt ||
+        receipt.commit !== repo.baseCommit ||
+        receipt.ref !== `refs/outpost/base-fetch/${receipt.operationId}/${index}` ||
+        repo.baseRef !== receipt.ref ||
+        manifest.repositories.some(
+          (other) => other.fetchReceipt?.operationId !== receipt.operationId
+        )
+      )
+        return "Fresh receipt provenance is inconsistent.";
+    } else if (repo.fetchReceipt) return "Fetch receipts require borrowed fresh members.";
+
+    const named = repo.baseRemote !== undefined || repo.remoteRef !== undefined;
+    if (borrowed && repo.baseSource !== "local") {
+      if (
+        !repo.baseRemote ||
+        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(repo.baseRemote) ||
+        repo.baseRemote.includes("..") ||
+        repo.baseRemote.endsWith(".lock") ||
+        !repo.requestedBase ||
+        !repo.remoteRef
+      )
+        return "Borrowed cached/fresh provenance requires a named remote and requested server branch.";
+      const branch = repo.requestedBase.startsWith("refs/heads/")
+        ? repo.requestedBase.slice(11)
+        : repo.requestedBase;
+      if (invalidCachedBranch(branch)) return "Invalid cached branch provenance.";
+      if (
+        repo.base !== branch ||
+        repo.remoteRef !== `refs/heads/${branch}` ||
+        (repo.baseSource === "cached-remote" &&
+          repo.baseRef !== `refs/remotes/${repo.baseRemote}/${branch}`)
+      )
+        return "Inconsistent cached remote provenance.";
+    } else if (named)
+      return "Named provenance is only supported for borrowed cached/fresh members.";
+  }
+  return true;
+}
+
 export const ManifestSchema = Schema.Struct({
-  version: Schema.optional(Schema.Literals([2, 3, 4, 5, 6, 7])),
-  worktreesRoot: Schema.optional(Schema.String),
+  version: Schema.Literal(MANIFEST_VERSION),
+  worktreesRoot: Schema.String,
   ticket: semanticIdentifierSchema("ticket"),
   type: semanticIdentifierSchema("branch type"),
   branch: semanticIdentifierSchema("branch"),
   createdAt: Schema.String,
   workspacePath: Schema.String,
   repositories: Schema.Array(RepositoryEntrySchema),
-}).check(
-  Schema.makeFilter((manifest) => {
-    if (
-      (manifest.version === 5 || manifest.version === 6 || manifest.version === 7) &&
-      !manifest.repositories.some((repo) => repo.storage?.kind === "borrowed")
-    )
-      return "Version 5 requires borrowed storage.";
-    if (
-      manifest.version === 6 &&
-      !manifest.repositories.some(
-        (repo) =>
-          repo.storage?.kind === "borrowed" &&
-          (repo.baseSource === "cached-remote" || repo.baseSource === "fresh-remote")
-      )
-    )
-      return "Version 6 requires borrowed cached members.";
-    if (
-      manifest.version === 7 &&
-      !manifest.repositories.every(
-        (repo) => repo.storage?.kind === "borrowed" && repo.baseSource === "fresh-remote"
-      )
-    )
-      return "Version7 requires borrowed fresh NEW members.";
-    for (const [index, repo] of manifest.repositories.entries()) {
-      if (repo.baseSource === "fresh-remote" && repo.storage?.kind === "borrowed") {
-        const receipt = repo.fetchReceipt;
-        if (
-          manifest.version !== 7 ||
-          !receipt ||
-          receipt.commit !== repo.baseCommit ||
-          receipt.ref !== `refs/outpost/base-fetch/${receipt.operationId}/${index}` ||
-          repo.baseRef !== receipt.ref ||
-          manifest.repositories.some(
-            (other) => other.fetchReceipt?.operationId !== receipt.operationId
-          )
-        )
-          return "Fresh receipt provenance is inconsistent.";
-      } else if (repo.fetchReceipt) return "Receipt metadata requires borrowed fresh version7.";
-
-      if (
-        (manifest.version === 5 || manifest.version === 6 || manifest.version === 7) &&
-        (!repo.storage || repo.branchDisposition !== "created")
-      )
-        return "Version 5 requires explicit backend and NEW branch disposition on every member.";
-      if (
-        repo.storage &&
-        manifest.version !== 5 &&
-        manifest.version !== 6 &&
-        manifest.version !== 7
-      )
-        return "Frozen storage requires manifest version 5.";
-      if (repo.storage?.kind === "borrowed") {
-        if (
-          repo.managedPath !== undefined ||
-          (repo.baseSource !== "local" &&
-            !(
-              (manifest.version === 6 || manifest.version === 7) &&
-              repo.baseSource === "cached-remote"
-            ) &&
-            !(manifest.version === 7 && repo.baseSource === "fresh-remote")) ||
-          repo.branchDisposition !== "created"
-        )
-          return "Borrowed entries require local NEW branch provenance and frozen storage, never managedPath.";
-      } else if (repo.managedPath === undefined) return "Managed entries require managedPath.";
-      const named = repo.baseRemote !== undefined || repo.remoteRef !== undefined;
-      if (
-        repo.storage?.kind === "borrowed" &&
-        (repo.baseSource === "cached-remote" || repo.baseSource === "fresh-remote")
-      ) {
-        if (
-          (manifest.version !== 6 && manifest.version !== 7) ||
-          !repo.baseRemote ||
-          !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(repo.baseRemote) ||
-          repo.baseRemote.includes("..") ||
-          repo.baseRemote.endsWith(".lock") ||
-          !repo.requestedBase ||
-          !repo.remoteRef
-        )
-          return "Borrowed cached provenance requires version6, named remote and requested server ref.";
-        const branch = repo.requestedBase.startsWith("refs/heads/")
-          ? repo.requestedBase.slice(11)
-          : repo.requestedBase;
-        if (
-          !branch ||
-          ["HEAD", "default", "@"].includes(branch) ||
-          branch.startsWith("refs/") ||
-          branch.startsWith("-") ||
-          branch.startsWith("/") ||
-          [...branch].some((char) => char.charCodeAt(0) <= 32 || char.charCodeAt(0) === 127) ||
-          ["~", "^", ":", "?", "*", "[", "\\"].some((char) => branch.includes(char)) ||
-          branch.includes("..") ||
-          branch.includes("@{") ||
-          branch.includes("//") ||
-          branch.endsWith("/") ||
-          branch.endsWith(".") ||
-          branch.split("/").some((part) => part.startsWith(".") || part.endsWith(".lock")) ||
-          /^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/.test(branch)
-        )
-          return "Invalid cached branch provenance.";
-        if (
-          repo.base !== branch ||
-          repo.remoteRef !== `refs/heads/${branch}` ||
-          (repo.baseSource === "cached-remote" &&
-            repo.baseRef !== `refs/remotes/${repo.baseRemote}/${branch}`)
-        )
-          return "Inconsistent cached remote provenance.";
-      } else if (named)
-        return "Named provenance is only supported for borrowed cached version6 members.";
-      const hasAny =
-        repo.baseSource !== undefined ||
-        repo.requestedBase !== undefined ||
-        repo.baseRef !== undefined ||
-        repo.baseCommit !== undefined;
-      if (
-        manifest.version === 3 ||
-        manifest.version === 4 ||
-        manifest.version === 5 ||
-        manifest.version === 6 ||
-        manifest.version === 7
-      ) {
-        if (
-          !repo.baseSource ||
-          repo.requestedBase === undefined ||
-          !repo.baseRef ||
-          !repo.baseCommit ||
-          (repo.requestedBase !== null && !repo.requestedBase.trim())
-        )
-          return "Version 3/4 manifests require complete immutable base provenance for every repository.";
-      } else if (hasAny) return "Base provenance requires manifest version 3.";
-      if (manifest.version === 4) {
-        if (
-          repo.branchDisposition !== "existing" ||
-          repo.baseSource !== "local" ||
-          repo.requestedBase !== manifest.branch ||
-          repo.baseRef !== `refs/heads/${manifest.branch}` ||
-          repo.base !== manifest.branch
-        )
-          return "Version 4 manifests require existing local branch admission provenance matching the frozen branch.";
-      } else if (manifest.version === 5 || manifest.version === 6 || manifest.version === 7) {
-        if (repo.branchDisposition !== undefined && repo.branchDisposition !== "created")
-          return "Version 5 cannot borrow existing branches.";
-      } else if (repo.branchDisposition !== undefined)
-        return "Branch disposition requires manifest version 4.";
-    }
-    return true;
-  })
-);
+}).check(Schema.makeFilter(manifestInvariant));
 
 export type Manifest = Schema.Schema.Type<typeof ManifestSchema>;
+
+/** Unversioned and older manifests are preserved, never migrated or adopted. */
+export function unsupportedManifestFormat(value: unknown, file: string): string | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const version = (value as { version?: unknown }).version;
+  if (version === MANIFEST_VERSION) return undefined;
+  const label =
+    version === undefined
+      ? "an unversioned format"
+      : typeof version === "number" && Number.isSafeInteger(version)
+        ? `format version ${version}`
+        : "an unknown format version";
+  const newer = typeof version === "number" && version > MANIFEST_VERSION;
+  return newer
+    ? `Workspace manifest ${file} uses ${label}, newer than the supported version ${MANIFEST_VERSION}. Upgrade Outpost; this release will not change, adopt or remove it.`
+    : `Workspace manifest ${file} uses ${label}; this release reads only version ${MANIFEST_VERSION} and will not migrate, adopt, rewrite or remove it. Preserve work in its worktrees and clean them up with Git directly, or finish the workspace with the Outpost release that created it.`;
+}
 
 export type WorkspaceStatus = "ready" | "missing" | "invalid" | "unmanaged";
 
@@ -526,6 +489,10 @@ export function readManifest(
           message: `Invalid JSON in manifest ${manifestFilePath}: ${String(error)}`,
         }),
     });
+
+    const unsupported = unsupportedManifestFormat(parsedJson, manifestFilePath);
+    if (unsupported)
+      return yield* new ManifestError({ ...reasonDetails("invalid-state"), message: unsupported });
 
     const manifest = yield* Schema.decodeUnknownEffect(ManifestSchema)(parsedJson, {
       onExcessProperty: "error",
@@ -1116,30 +1083,21 @@ export function acquireTicketLock(
 /** Roots come from trusted configuration; an arbitrary manifest cannot grant deletion authority. */
 export function getManifestWorktreesRoot(
   config: OutpostConfig,
-  manifest: Manifest
+  manifest: Pick<Manifest, "worktreesRoot">
 ): Effect.Effect<string, ManifestError> {
-  if (manifest.version === undefined && manifest.worktreesRoot === undefined)
-    return Effect.succeed(config.legacyWorktreesRoot ?? config.worktreesRoot);
-  if (
-    (manifest.version !== 2 &&
-      manifest.version !== 3 &&
-      manifest.version !== 4 &&
-      manifest.version !== 5 &&
-      manifest.version !== 6 &&
-      manifest.version !== 7) ||
-    !manifest.worktreesRoot ||
-    config.version < 2 ||
-    !config.trustedWorktreesRoots?.includes(manifest.worktreesRoot)
-  )
-    return Effect.fail(
-      new ManifestError({
-        message: "Manifest workspace root is not registered in version 2 configuration.",
-      })
-    );
-  return Effect.succeed(manifest.worktreesRoot);
+  return config.trustedWorktreesRoots?.includes(manifest.worktreesRoot)
+    ? Effect.succeed(manifest.worktreesRoot)
+    : Effect.fail(
+        new ManifestError({
+          message: "Manifest workspace root is not a trusted configured workspace root.",
+        })
+      );
 }
 
-export function resolveManifestWorkspacePath(config: OutpostConfig, manifest: Manifest) {
+export function resolveManifestWorkspacePath(
+  config: OutpostConfig,
+  manifest: Pick<Manifest, "worktreesRoot" | "workspacePath">
+) {
   return getManifestWorktreesRoot(config, manifest).pipe(
     Effect.flatMap((root) => resolveWorkspacePath(root, manifest.workspacePath))
   );

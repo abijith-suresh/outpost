@@ -9,7 +9,7 @@ import * as Schema from "effect/Schema";
 import type { OutpostConfig } from "./config.js";
 import { loadConfig } from "./config.js";
 import { type PathSafetyError, resolvePathWithinRoot } from "./path-safety.js";
-import type { Manifest } from "./workspace-manifest.js";
+import type { Manifest, RepositoryEntry } from "./workspace-manifest.js";
 import { resolveManifestWorkspacePath, resolveWorktreePath } from "./workspace-manifest.js";
 
 export type AgentsOwnership = "missing" | "generated" | "modified" | "foreign";
@@ -87,8 +87,16 @@ export function agentsSnapshotsEqual(left: AgentsSnapshot, right: AgentsSnapshot
   return bytesEqual(left.bytes, right.bytes);
 }
 
+/** A manifest, or a not yet executed preview whose base or storage may still be unresolved. */
+export type AgentsManifest = Omit<Manifest, "repositories"> & {
+  repositories: ReadonlyArray<
+    Omit<RepositoryEntry, "baseCommit" | "storage" | "branchDisposition"> &
+      Partial<Pick<RepositoryEntry, "baseCommit" | "storage" | "branchDisposition">>
+  >;
+};
+
 function resolveAgentsMarkdownWorkspaceDir(
-  manifest: Manifest,
+  manifest: AgentsManifest,
   config: OutpostConfig
 ): Effect.Effect<string, AgentsError, FileSystem.FileSystem | Path.Path> {
   return resolveManifestWorkspacePath(config, manifest).pipe(
@@ -97,7 +105,7 @@ function resolveAgentsMarkdownWorkspaceDir(
 }
 
 export function renderAgentsMarkdown(
-  manifest: Manifest,
+  manifest: AgentsManifest,
   config: OutpostConfig
 ): Effect.Effect<string, AgentsError, FileSystem.FileSystem | Path.Path> {
   return Effect.gen(function* () {
@@ -135,32 +143,28 @@ export function renderAgentsMarkdown(
                 "    provenanceMeaning: immutable admission commit of existing branch; no new branch or base selection",
               ]
             : []),
-          `    ${repo.baseSource === undefined ? "baseBranch" : "baseSelection"}: ${jsonEncode(repo.base)}`,
-          ...(repo.baseSource === undefined
-            ? []
-            : [
-                `    baseSource: ${jsonEncode(repo.baseSource)}`,
-                `    requestedBase: ${repo.requestedBase === null ? "null (recorded managed HEAD default)" : jsonEncode(repo.requestedBase ?? "")}`,
+          `    baseSelection: ${jsonEncode(repo.base)}`,
+          `    baseSource: ${jsonEncode(repo.baseSource)}`,
+          `    requestedBase: ${repo.requestedBase === null ? "null (recorded managed HEAD default)" : jsonEncode(repo.requestedBase)}`,
+          ...(repo.fetchReceipt
+            ? [
+                `    fetchReceipt: ${jsonEncode(JSON.stringify(repo.fetchReceipt))}`,
+                "    freshness: advertised branch SHA; conventional cache unchanged",
+              ]
+            : []),
+          ...(repo.baseRemote
+            ? [
+                `    baseRemote: ${jsonEncode(repo.baseRemote)}`,
+                `    remoteRef: ${jsonEncode(repo.remoteRef ?? "")}`,
                 ...(repo.fetchReceipt
-                  ? [
-                      `    fetchReceipt: ${jsonEncode(JSON.stringify(repo.fetchReceipt))}`,
-                      "    freshness: advertised branch SHA; conventional cache unchanged",
-                    ]
-                  : []),
-                ...(repo.baseRemote
-                  ? [
-                      `    baseRemote: ${jsonEncode(repo.baseRemote)}`,
-                      `    remoteRef: ${jsonEncode(repo.remoteRef ?? "")}`,
-                      ...(repo.fetchReceipt
-                        ? []
-                        : [
-                            "    cacheMeaning: unverified cached snapshot; no server freshness or endpoint provenance is claimed",
-                          ]),
-                    ]
-                  : []),
-                `    baseRef: ${jsonEncode(repo.baseRef ?? "")}`,
-                `    baseCommit: ${repo.baseCommit ? jsonEncode(repo.baseCommit) : "unresolved (fetch-required; preview did not fetch)"}`,
-              ]),
+                  ? []
+                  : [
+                      "    cacheMeaning: unverified cached snapshot; no server freshness or endpoint provenance is claimed",
+                    ]),
+              ]
+            : []),
+          `    baseRef: ${jsonEncode(repo.baseRef)}`,
+          `    baseCommit: ${repo.baseCommit ? jsonEncode(repo.baseCommit) : "unresolved (fetch-required; preview did not fetch)"}`,
           "```",
         ].join("\n")
       );

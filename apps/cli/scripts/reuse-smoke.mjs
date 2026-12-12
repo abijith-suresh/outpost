@@ -179,7 +179,7 @@ export function verifyReuseWorkflow({ runInstalled, validateInstalled, smokeRoot
   const manifestFile = join(home, "workspaces", "BORROW-NEW.json");
   const manifestBytes = readFileSync(manifestFile);
   const manifest = JSON.parse(manifestBytes);
-  assert.equal(manifest.version, 4);
+  assert.equal(manifest.version, 8);
   for (let index = 0; index < created.worktrees.length; index++) {
     const member = created.worktrees[index];
     assert.equal(member.branch, branch);

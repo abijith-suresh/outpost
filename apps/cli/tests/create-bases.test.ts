@@ -2,7 +2,6 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, renameSync } from "node:fs";
 import { NodeServices } from "@effect/platform-node";
 import { Effect, Fiber } from "effect";
-import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vitest";
 import { runCreate } from "../src/commands/create.ts";
 import * as Store from "../src/store.ts";
@@ -41,7 +40,7 @@ describe("explicit workspace base selection", () => {
       const manifest = JSON.parse(
         readFileSync(path.join(f.home, "workspaces", "BASE.json"), "utf8")
       );
-      expect(manifest.version).toBe(3);
+      expect(manifest.version).toBe(8);
       expect(manifest.repositories[0]).toMatchObject({
         baseSource: source,
         requestedBase: null,
@@ -237,24 +236,8 @@ describe("explicit workspace base selection", () => {
     expect(existsSync(path.join(f.home, "workspaces", "ROLLBACKSYM.json"))).toBe(false);
     checkSource(f);
   });
-  it("keeps legacy root interpretation and refuses incomplete v3 provenance", async () => {
+  it("refuses a manifest with incomplete provenance without removing it", async () => {
     const f = await baseFixture();
-    await ok("create", ...baseArgs(f, "LEGACY"));
-    const manifestPath = path.join(f.home, "workspaces", "LEGACY.json");
-    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-    const oldRoot = manifest.worktreesRoot;
-    delete manifest.version;
-    delete manifest.worktreesRoot;
-    for (const repo of manifest.repositories)
-      for (const key of ["baseSource", "requestedBase", "baseRef", "baseCommit"]) delete repo[key];
-    const bytes = JSON.stringify(manifest);
-    writeFileSync(manifestPath, bytes);
-    await ok("config", "set", "worktreesRoot", path.join(createTempDir(), "future"));
-    expect((await ok("workspace", "show", "LEGACY")).ticketDirectory).toBe(
-      path.join(oldRoot, "LEGACY")
-    );
-    expect(readFileSync(manifestPath, "utf8")).toBe(bytes);
-    await ok("workspace", "remove", "LEGACY");
     await ok("create", ...baseArgs(f, "SCHEMA"));
     const nextPath = path.join(f.home, "workspaces", "SCHEMA.json");
     const next = JSON.parse(readFileSync(nextPath, "utf8"));
@@ -428,29 +411,11 @@ describe("explicit workspace base selection", () => {
     expect(journal).toContain("confirmed");
     checkSource(f);
   });
-  it("uses a v3 manifest that the previous strict version contract rejects", async () => {
+  it("writes the current manifest format and preserves invalid manifests on removal", async () => {
     const f = await baseFixture();
     await ok("create", ...baseArgs(f, "VERSION"));
     const state = JSON.parse(readFileSync(path.join(f.home, "workspaces", "VERSION.json"), "utf8"));
-    const old = Schema.Struct({
-      version: Schema.optional(Schema.Literal(2)),
-      worktreesRoot: Schema.optional(Schema.String),
-      ticket: Schema.String,
-      type: Schema.String,
-      branch: Schema.String,
-      createdAt: Schema.String,
-      workspacePath: Schema.String,
-      repositories: Schema.Array(
-        Schema.Struct({
-          id: Schema.String,
-          name: Schema.String,
-          base: Schema.String,
-          managedPath: Schema.String,
-          worktreePath: Schema.String,
-        })
-      ),
-    });
-    expect(() => Schema.decodeUnknownSync(old)(state, { onExcessProperty: "error" })).toThrow();
+    expect(state).toMatchObject({ version: 8, repositories: [{ storage: { kind: "managed" } }] });
     const file = path.join(f.home, "workspaces", "VERSION.json");
     for (const change of [
       { ...state, version: 4 },
