@@ -5,8 +5,16 @@ import { Effect, Fiber } from "effect";
 import * as ChildProcess from "effect/process/ChildProcess";
 import { describe, expect, it } from "vitest";
 import { commandExitCode, commandResult, commandString } from "../src/child-process.ts";
-import { fetchBareRepository } from "../src/commands/repo-mirror.ts";
-import { createTempDir, path, setupAfterEach, writeFileSync } from "./helpers.ts";
+import {
+  createRemote,
+  createTempDir,
+  fail,
+  ok,
+  path,
+  setupAfterEach,
+  useHome,
+  writeFileSync,
+} from "./helpers.ts";
 
 setupAfterEach();
 
@@ -80,59 +88,27 @@ describe("checked process execution", () => {
   });
 });
 
-it("keeps a failure containing many short diagnostic lines structured and bounded", async () => {
-  const root = createTempDir("outpost-short-diagnostics-");
-  const repo = path.join(root, "repo.git");
+it("keeps a fetch failure flooding stderr bounded and classified", async () => {
+  const root = createTempDir("outpost-noisy-git-");
   const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
-  execFileSync(realGit, ["init", "--bare", repo]);
-  const shim = path.join(root, "git");
   writeFileSync(
-    shim,
+    path.join(root, "git"),
     `#!${process.execPath}
 const args = process.argv.slice(2);
-if (args[0] === 'fetch') {
-  process.stderr.write('x\\n'.repeat(200000));
+if (args.includes("fetch")) {
+  process.stderr.write("x\\n".repeat(200000));
   process.exitCode = 23;
 } else {
-  const result = require('node:child_process').spawnSync(${JSON.stringify(realGit)}, args, {stdio: 'inherit'});
+  const result = require("node:child_process").spawnSync(${JSON.stringify(realGit)}, args, { stdio: "inherit" });
   process.exitCode = result.status ?? 1;
 }
 `
   );
-  chmodSync(shim, 0o755);
+  chmodSync(path.join(root, "git"), 0o755);
+  useHome();
+  await ok("repo", "add", createRemote("svc").url);
   process.env.PATH = `${root}:${process.env.PATH}`;
-  const result = await Effect.runPromise(
-    fetchBareRepository(repo).pipe(Effect.result, Effect.provide(NodeServices.layer))
-  );
-  expect(result._tag).toBe("Failure");
-  if (result._tag !== "Failure") throw new Error("Expected noisy fetch failure");
-  expect(result.failure.message).toMatch(/exit status 23/);
-  expect(result.failure.diagnostics.length).toBeLessThanOrEqual(80);
-  expect(JSON.stringify(result.failure).length).toBeLessThan(30_000);
-  expect(result.failure.diagnosticTruncation).toMatchObject({
-    truncated: true,
-    capturedOutputTruncated: true,
-    omittedLineCount: expect.any(Number),
-  });
+  const error = await fail("create", "T-1", "--repo", "svc");
+  expect(error.reason).toBe("fetch-failed");
+  expect(error.message.length).toBeLessThan(3000);
 });
-
-it.each([8192, 9000])(
-  "counts cumulative UTF8 stderr bytes for strict ref protocol (%i bytes)",
-  async (bytes) => {
-    const { acquireBranchCreation } = await import("../src/child-process.ts");
-    const script = `let input='';process.stdin.on('data',b=>{input+=b;while(input.includes('\\n')){const i=input.indexOf('\\n');const line=input.slice(0,i);input=input.slice(i+1);if(line==='start')process.stdout.write('start: ok\\n');if(line==='prepare'){process.stderr.write('é'.repeat(1500));setTimeout(()=>process.stderr.write('é'.repeat(1500)),30);setTimeout(()=>{process.stderr.write('é'.repeat(${(bytes - 6000) / 2}));process.stdout.write('prepare: ok\\n');},60);}if(line==='commit')process.stdout.write('commit: ok\\n');if(line==='abort')process.stdout.write('abort: ok\\n');}});`;
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
-        const transaction = yield* acquireBranchCreation(
-          "unused",
-          "refs/outpost/protocol-test",
-          "1".repeat(40),
-          () => node(script),
-          true
-        );
-        yield* transaction.commit;
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer), Effect.result)
-    );
-    expect(result._tag).toBe(bytes > 8192 ? "Failure" : "Success");
-  }
-);

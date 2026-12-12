@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { rmdir } from "node:fs/promises";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -53,5 +54,14 @@ export function writeJsonFileAtomic(
     });
 
     yield* writeTextFileAtomic(filePath, contents);
+  });
+}
+
+/** Removes a directory only if it is empty. Never recursive. */
+export function removeEmptyDirectory(directory: string) {
+  return Effect.tryPromise({
+    try: () => rmdir(directory),
+    catch: (error) =>
+      new StoreError({ message: `Could not remove ${directory}: ${String(error)}` }),
   });
 }

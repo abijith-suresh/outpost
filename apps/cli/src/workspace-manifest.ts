@@ -1,1104 +1,190 @@
-import { hostname } from "node:os";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import type { PlatformError } from "effect/PlatformError";
-import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
-import { BaseSourceSchema, CommitSchema, FetchReceiptSchema } from "./base-selection.js";
-import { WorkspaceStorageSchema } from "./borrowed-schema.js";
-import { verifyWorkspaceStorage } from "./borrowed-workspace.js";
-import { commandExitCode, readOnlyGitCommand as gitCommand } from "./child-process.js";
 import type { OutpostConfig } from "./config.js";
-import { knownWorktreesRoots, loadConfig } from "./config.js";
-import { ErrorDetailFields, reasonDetails, rewrapAs } from "./error-details.js";
-import {
-  getCanonicalPortablePathKey,
-  getPortablePathKey,
-  resolvePathWithinRoot,
-  semanticIdentifierSchema,
-  validatePathSegment,
-  validateSemanticIdentifier,
-  validateWorktreeGuidancePath,
-} from "./path-safety.js";
+import { asOutpostError, outpostError } from "./outpost-error.js";
+import { validatePortableFilename } from "./path-safety.js";
 import { writeJsonFileAtomic } from "./store.js";
 
-export class ManifestError extends Schema.TaggedError<ManifestError>()("ManifestError", {
-  ...ErrorDetailFields,
-  message: Schema.String,
-}) {}
+export const MANIFEST_VERSION = 9;
 
-export class ManifestNotFoundError extends Schema.TaggedError<ManifestNotFoundError>()(
-  "ManifestNotFoundError",
-  {
-    ...ErrorDetailFields,
-    message: Schema.String,
-  }
-) {}
+export const CommitSchema = Schema.String.check(
+  Schema.isPattern(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)
+);
 
-export class LockError extends Schema.TaggedError<LockError>()("LockError", {
-  ...ErrorDetailFields,
-  message: Schema.String,
-}) {}
+/**
+ * - pending: recorded before its worktree was created; never adopted or deleted by recovery.
+ * - active: Outpost created its worktree and branch.
+ * - retained: its worktree was removed and its branch kept, awaiting merge or approval.
+ */
+export const MemberStateSchema = Schema.Literals(["pending", "active", "retained"]);
+export type MemberState = typeof MemberStateSchema.Type;
 
-/** The only workspace manifest format this release reads or writes. */
-export const MANIFEST_VERSION = 8;
-
-export const RepositoryEntrySchema = Schema.Struct({
-  id: semanticIdentifierSchema("repository id"),
-  name: semanticIdentifierSchema("repository name"),
-  base: semanticIdentifierSchema("base branch"),
-  storage: WorkspaceStorageSchema,
-  managedPath: Schema.optional(Schema.String),
-  branchDisposition: Schema.Literals(["created", "existing"]),
-  baseSource: BaseSourceSchema,
-  requestedBase: Schema.NullOr(Schema.String),
-  baseRef: Schema.String.check(Schema.isPattern(/\S/)),
+export const MemberSchema = Schema.Struct({
+  id: Schema.String.check(Schema.isMinLength(1)),
+  remoteUrl: Schema.String,
+  /** Base branch on the remote, fetched to refs/remotes/origin/<base>. */
+  base: Schema.String.check(Schema.isMinLength(1)),
   baseCommit: CommitSchema,
-  baseRemote: Schema.optional(Schema.String),
-  remoteRef: Schema.optional(Schema.String),
-  fetchReceipt: Schema.optional(FetchReceiptSchema),
-  worktreePath: Schema.String,
+  state: MemberStateSchema,
 });
-
-export type RepositoryEntry = Schema.Schema.Type<typeof RepositoryEntrySchema>;
-
-/** A member's recorded base with its immutable provenance, in output field order. */
-export function recordedBase(repo: RepositoryEntry) {
-  return {
-    base: repo.base,
-    baseSource: repo.baseSource,
-    requestedBase: repo.requestedBase,
-    baseRef: repo.baseRef,
-    ...(repo.fetchReceipt ? { fetchReceipt: repo.fetchReceipt } : {}),
-    ...(repo.baseRemote ? { baseRemote: repo.baseRemote, remoteRef: repo.remoteRef } : {}),
-    baseCommit: repo.baseCommit,
-    branchDisposition: repo.branchDisposition,
-  };
-}
-
-function invalidCachedBranch(branch: string) {
-  return (
-    !branch ||
-    ["HEAD", "default", "@"].includes(branch) ||
-    branch.startsWith("refs/") ||
-    branch.startsWith("-") ||
-    branch.startsWith("/") ||
-    [...branch].some((char) => char.charCodeAt(0) <= 32 || char.charCodeAt(0) === 127) ||
-    ["~", "^", ":", "?", "*", "[", "\\"].some((char) => branch.includes(char)) ||
-    branch.includes("..") ||
-    branch.includes("@{") ||
-    branch.includes("//") ||
-    branch.endsWith("/") ||
-    branch.endsWith(".") ||
-    branch.split("/").some((part) => part.startsWith(".") || part.endsWith(".lock")) ||
-    /^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/.test(branch)
-  );
-}
-
-/** Invariants of the workflows that write manifests: storage, base source and branch reuse. */
-function manifestInvariant(manifest: {
-  branch: string;
-  repositories: ReadonlyArray<RepositoryEntry>;
-}): string | true {
-  const dispositions = new Set(manifest.repositories.map((repo) => repo.branchDisposition));
-  if (dispositions.size > 1) return "Members must share one branch disposition.";
-  for (const [index, repo] of manifest.repositories.entries()) {
-    const borrowed = repo.storage.kind === "borrowed";
-    if (borrowed) {
-      if (repo.managedPath !== undefined || repo.branchDisposition !== "created")
-        return "Borrowed members require a new branch and frozen storage, never managedPath.";
-    } else if (repo.managedPath === undefined) return "Managed members require managedPath.";
-
-    if (repo.requestedBase !== null && !repo.requestedBase.trim())
-      return "Recorded requestedBase must be null or a non-empty ref.";
-
-    if (repo.branchDisposition === "existing") {
-      if (
-        repo.baseSource !== "local" ||
-        repo.requestedBase !== manifest.branch ||
-        repo.baseRef !== `refs/heads/${manifest.branch}` ||
-        repo.base !== manifest.branch
-      )
-        return "Existing-branch members require local admission provenance matching the frozen branch.";
-    }
-
-    if (borrowed && repo.baseSource === "fresh-remote") {
-      const receipt = repo.fetchReceipt;
-      if (
-        !receipt ||
-        receipt.commit !== repo.baseCommit ||
-        receipt.ref !== `refs/outpost/base-fetch/${receipt.operationId}/${index}` ||
-        repo.baseRef !== receipt.ref ||
-        manifest.repositories.some(
-          (other) => other.fetchReceipt?.operationId !== receipt.operationId
-        )
-      )
-        return "Fresh receipt provenance is inconsistent.";
-    } else if (repo.fetchReceipt) return "Fetch receipts require borrowed fresh members.";
-
-    const named = repo.baseRemote !== undefined || repo.remoteRef !== undefined;
-    if (borrowed && repo.baseSource !== "local") {
-      if (
-        !repo.baseRemote ||
-        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(repo.baseRemote) ||
-        repo.baseRemote.includes("..") ||
-        repo.baseRemote.endsWith(".lock") ||
-        !repo.requestedBase ||
-        !repo.remoteRef
-      )
-        return "Borrowed cached/fresh provenance requires a named remote and requested server branch.";
-      const branch = repo.requestedBase.startsWith("refs/heads/")
-        ? repo.requestedBase.slice(11)
-        : repo.requestedBase;
-      if (invalidCachedBranch(branch)) return "Invalid cached branch provenance.";
-      if (
-        repo.base !== branch ||
-        repo.remoteRef !== `refs/heads/${branch}` ||
-        (repo.baseSource === "cached-remote" &&
-          repo.baseRef !== `refs/remotes/${repo.baseRemote}/${branch}`)
-      )
-        return "Inconsistent cached remote provenance.";
-    } else if (named)
-      return "Named provenance is only supported for borrowed cached/fresh members.";
-  }
-  return true;
-}
+export type Member = typeof MemberSchema.Type;
 
 export const ManifestSchema = Schema.Struct({
   version: Schema.Literal(MANIFEST_VERSION),
-  worktreesRoot: Schema.String,
-  ticket: semanticIdentifierSchema("ticket"),
-  type: semanticIdentifierSchema("branch type"),
-  branch: semanticIdentifierSchema("branch"),
+  ticket: Schema.String.check(Schema.isMinLength(1)),
+  /** The one branch Outpost created in every member. */
+  branch: Schema.String.check(Schema.isMinLength(1)),
+  /** The workspaces root at creation; the folder is <root>/<ticket>. */
+  root: Schema.String.check(Schema.isMinLength(1)),
   createdAt: Schema.String,
-  workspacePath: Schema.String,
-  repositories: Schema.Array(RepositoryEntrySchema).check(Schema.isMinLength(1)),
-}).check(Schema.makeFilter(manifestInvariant));
+  members: Schema.Array(MemberSchema).check(Schema.isMinLength(1)),
+}).check(
+  Schema.makeFilter((manifest) =>
+    new Set(manifest.members.map((member) => member.id)).size === manifest.members.length
+      ? undefined
+      : "member ids must be unique"
+  )
+);
+export type Manifest = typeof ManifestSchema.Type;
 
-export type Manifest = Schema.Schema.Type<typeof ManifestSchema>;
-
-/** Unversioned and older manifests are preserved, never migrated or adopted. */
-export function unsupportedManifestFormat(value: unknown, file: string): string | undefined {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
-  const version = (value as { version?: unknown }).version;
-  if (version === MANIFEST_VERSION) return undefined;
-  const label =
-    version === undefined
-      ? "an unversioned format"
-      : typeof version === "number" && Number.isSafeInteger(version)
-        ? `format version ${version}`
-        : "an unknown format version";
-  const newer = typeof version === "number" && version > MANIFEST_VERSION;
-  return newer
-    ? `Workspace manifest ${file} uses ${label}, newer than the supported version ${MANIFEST_VERSION}. Upgrade Outpost; this release will not change, adopt or remove it.`
-    : `Workspace manifest ${file} uses ${label}; this release reads only version ${MANIFEST_VERSION} and will not migrate, adopt, rewrite or remove it. Preserve work in its worktrees and clean them up with Git directly, or finish the workspace with the Outpost release that created it.`;
+export function validateTicket(ticket: string) {
+  return validatePortableFilename("Ticket", ticket).pipe(
+    Effect.andThen(
+      ticket.startsWith(".") || ticket.length > 64
+        ? Effect.fail(
+            outpostError(
+              "invalid-arguments",
+              "Ticket must be at most 64 characters and not start with a dot."
+            )
+          )
+        : Effect.void
+    ),
+    Effect.mapError(asOutpostError("invalid-arguments"))
+  );
 }
 
-export type WorkspaceStatus = "ready" | "missing" | "invalid" | "unmanaged";
-
-function validateTicketIdentifier(ticket: string) {
-  return Effect.gen(function* () {
-    yield* validateSemanticIdentifier("ticket", ticket);
-    yield* validatePathSegment("ticket", ticket);
-  });
+export function manifestsRoot(home: string) {
+  return Effect.map(Path.Path, (path) => path.join(home, "workspaces"));
 }
 
-function validateManifestTicket(ticket: string) {
-  return validateTicketIdentifier(ticket).pipe(Effect.mapError(rewrapAs(ManifestError)));
+export function manifestPath(home: string, ticket: string) {
+  return Effect.map(Path.Path, (path) => path.join(home, "workspaces", `${ticket}.json`));
 }
 
-function validateLockTicket(ticket: string) {
-  return validateTicketIdentifier(ticket).pipe(Effect.mapError(rewrapAs(LockError)));
+export function workspacePath(manifest: Pick<Manifest, "root" | "ticket">) {
+  return Effect.map(Path.Path, (path) => path.join(manifest.root, manifest.ticket));
 }
 
-export function getWorkspaceStateRoot(
-  outpostHome: string
-): Effect.Effect<string, never, Path.Path> {
-  return Effect.gen(function* () {
-    const path = yield* Path.Path;
-    return path.join(outpostHome, "workspaces");
-  });
+export function memberPath(manifest: Pick<Manifest, "root" | "ticket">, id: string) {
+  return Effect.map(Path.Path, (path) => path.join(manifest.root, manifest.ticket, id));
 }
 
-export function getManifestFilePath(
-  outpostHome: string,
-  ticket: string
-): Effect.Effect<string, never, Path.Path> {
-  return Effect.gen(function* () {
-    const stateRoot = yield* getWorkspaceStateRoot(outpostHome);
-    const path = yield* Path.Path;
-    return path.join(stateRoot, `${ticket}.json`);
-  });
-}
-
-export function ensureWorkspaceStateRoot(
-  outpostHome: string
-): Effect.Effect<void, PlatformError, FileSystem.FileSystem | Path.Path> {
-  return Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const stateRoot = yield* getWorkspaceStateRoot(outpostHome);
-    yield* fs.makeDirectory(stateRoot, { recursive: true });
-  });
-}
-
-function resolveCanonicalPath(
-  value: string
-): Effect.Effect<string, ManifestError, FileSystem.FileSystem | Path.Path> {
-  return Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const suffix: Array<string> = [];
-    let existingAncestor = path.resolve(value);
-
-    while (true) {
-      const exists = yield* fs
-        .exists(existingAncestor)
-        .pipe(Effect.mapError(rewrapAs(ManifestError)));
-
-      if (exists) {
-        break;
-      }
-
-      const parent = path.dirname(existingAncestor);
-      if (parent === existingAncestor) {
-        break;
-      }
-
-      suffix.unshift(path.basename(existingAncestor));
-      existingAncestor = parent;
-    }
-
-    const canonicalAncestor = yield* fs.realPath(existingAncestor).pipe(
-      Effect.mapError(
-        (error) =>
-          new ManifestError({
-            message: `Failed to resolve path ${existingAncestor}: ${error.message}`,
-          })
-      )
-    );
-
-    return path.resolve(canonicalAncestor, ...suffix);
-  });
-}
-
-function ensureCanonicalPathWithinRoot(
-  root: string,
-  resolvedPath: string
-): Effect.Effect<string, ManifestError, FileSystem.FileSystem | Path.Path> {
-  return Effect.gen(function* () {
-    const path = yield* Path.Path;
-    const canonicalRoot = yield* resolveCanonicalPath(root);
-    const canonicalPath = yield* resolveCanonicalPath(resolvedPath);
-    const relativePath = path.relative(canonicalRoot, canonicalPath);
-    const isOutsideRoot =
-      path.isAbsolute(relativePath) ||
-      relativePath === ".." ||
-      relativePath.startsWith(`..${path.sep}`);
-
-    if (isOutsideRoot) {
-      return yield* Effect.fail(
-        new ManifestError({
-          message: `Path must remain within ${canonicalRoot}: ${canonicalPath}`,
-        })
-      );
-    }
-
-    return resolvedPath;
-  });
-}
-
-function ensureWorkspaceMatchesTicket(
-  worktreesRoot: string,
-  ticket: string,
-  workspacePath: string,
-  workspaceDir: string
-): Effect.Effect<void, ManifestError, FileSystem.FileSystem | Path.Path> {
-  return Effect.gen(function* () {
-    const path = yield* Path.Path;
-    const canonicalRoot = yield* resolveCanonicalPath(worktreesRoot);
-    const canonicalWorkspaceDir = yield* resolveCanonicalPath(workspaceDir);
-    const expectedWorkspaceDir = path.resolve(canonicalRoot, ticket);
-    const actualKey = yield* getPortablePathKey(canonicalWorkspaceDir);
-    const expectedKey = yield* getPortablePathKey(expectedWorkspaceDir);
-
-    if (actualKey !== expectedKey) {
-      return yield* Effect.fail(
-        new ManifestError({
-          message: `Manifest workspacePath ${workspacePath} does not resolve to the expected ticket directory ${path.resolve(worktreesRoot, ticket)}`,
-        })
-      );
-    }
-  });
-}
-
-export function resolveWorkspacePath(
-  worktreesRoot: string,
-  workspacePath: string
-): Effect.Effect<string, ManifestError, FileSystem.FileSystem | Path.Path> {
-  return Effect.gen(function* () {
-    const resolvedPath = yield* resolvePathWithinRoot(worktreesRoot, workspacePath).pipe(
-      Effect.mapError(rewrapAs(ManifestError))
-    );
-
-    return yield* ensureCanonicalPathWithinRoot(worktreesRoot, resolvedPath);
-  });
-}
-
-/** Separate versioned backend resolver; managed containment is never relaxed. */
-export function resolveRepositoryStoragePath(
-  reposRoot: string,
-  repo: RepositoryEntry,
-  lexicalOnly = false
-) {
-  return Effect.gen(function* () {
-    const path = yield* Path.Path;
-    if (repo.storage?.kind === "borrowed") {
-      if (!path.isAbsolute(repo.storage.common.path))
-        return yield* new ManifestError({
-          message: "Frozen borrowed common directory must be absolute.",
-        });
-      return repo.storage.common.path;
-    }
-    if (repo.managedPath === undefined)
-      return yield* new ManifestError({ message: "Missing managed repository path." });
-    return yield* lexicalOnly
-      ? resolvePathWithinRoot(reposRoot, repo.managedPath).pipe(
-          Effect.mapError((error) => new ManifestError({ message: error.message }))
+/** A manifest names its own root, but only configured roots grant any authority. */
+export function trustRoot(config: OutpostConfig, manifest: Pick<Manifest, "root">) {
+  return config.trustedWorktreesRoots.includes(manifest.root)
+    ? Effect.void
+    : Effect.fail(
+        outpostError(
+          "invalid-state",
+          `Workspace root ${manifest.root} is not a configured workspaces root.`
         )
-      : resolveManagedPath(reposRoot, repo.managedPath);
-  });
-}
-
-export function resolveManagedPath(
-  reposRoot: string,
-  managedPath: string
-): Effect.Effect<string, ManifestError, FileSystem.FileSystem | Path.Path> {
-  return Effect.gen(function* () {
-    const resolvedPath = yield* resolvePathWithinRoot(reposRoot, managedPath).pipe(
-      Effect.mapError(rewrapAs(ManifestError))
-    );
-
-    return yield* ensureCanonicalPathWithinRoot(reposRoot, resolvedPath);
-  });
-}
-
-export function resolveWorktreePath(
-  workspaceDir: string,
-  worktreePath: string
-): Effect.Effect<string, ManifestError, FileSystem.FileSystem | Path.Path> {
-  return Effect.gen(function* () {
-    const path = yield* Path.Path;
-    const resolved = yield* resolvePathWithinRoot(workspaceDir, worktreePath).pipe(
-      Effect.mapError(rewrapAs(ManifestError))
-    );
-    const relativePath = path.relative(workspaceDir, resolved);
-
-    if (relativePath === "" || relativePath.includes(path.sep)) {
-      return yield* Effect.fail(
-        new ManifestError({
-          message: `Worktree path must be a direct child of the workspace directory: ${worktreePath}`,
-        })
       );
-    }
-
-    return yield* ensureCanonicalPathWithinRoot(workspaceDir, resolved);
-  });
 }
 
-/** One inspection's identity index. Never persist it or pass it to a mutation. */
-export type ManifestReadSnapshot = {
-  outpostHome: string;
-  config: OutpostConfig;
-  tickets: readonly string[];
-  keysByFile: ReadonlyMap<string, string>;
-  filesByKey: ReadonlyMap<string, readonly string[]>;
-};
-
-export function buildManifestReadSnapshot(outpostHome: string, config: OutpostConfig) {
+function decodeManifest(text: string, file: string, ticket: string) {
   return Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const stateRoot = yield* getWorkspaceStateRoot(outpostHome);
-    const entries = (yield* fs.exists(stateRoot)) ? yield* fs.readDirectory(stateRoot) : [];
-    const files = entries.filter((entry) => entry.endsWith(".json"));
-    const keysByFile = new Map<string, string>();
-    const filesByKey = new Map<string, string[]>();
-    for (const file of files) {
-      const key = yield* getCanonicalPortablePathKey(path.join(stateRoot, file));
-      keysByFile.set(file, key);
-      const collisions = filesByKey.get(key) ?? [];
-      collisions.push(file);
-      filesByKey.set(key, collisions);
-    }
-    return {
-      outpostHome,
-      config,
-      keysByFile,
-      filesByKey,
-      tickets: files
-        .map((file) => file.slice(0, -".json".length))
-        .sort((a, b) => a.localeCompare(b)),
-    } satisfies ManifestReadSnapshot;
-  });
-}
-
-export function readManifest(
-  outpostHome: string,
-  ticket: string,
-  inspection?: ManifestReadSnapshot,
-  options: { memberPaths?: "canonical" | "lexical"; contents?: string; config?: OutpostConfig } = {}
-): Effect.Effect<
-  Manifest,
-  ManifestError | ManifestNotFoundError | PlatformError,
-  FileSystem.FileSystem | Path.Path
-> {
-  return Effect.gen(function* () {
-    yield* validateManifestTicket(ticket);
-
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const manifestFilePath = yield* getManifestFilePath(outpostHome, ticket);
-    const exists = yield* fs.exists(manifestFilePath);
-
-    if (!exists) {
-      return yield* Effect.fail(
-        new ManifestNotFoundError({
-          message: `No manifest found for ticket ${ticket}`,
-        })
-      );
-    }
-
-    const contents =
-      options.contents ??
-      (yield* fs.readFileString(manifestFilePath).pipe(
-        Effect.mapError(
-          (error) =>
-            new ManifestError({
-              message: `Failed to read manifest ${manifestFilePath}: ${error.message}`,
-            })
-        )
-      ));
-
-    const parsedJson = yield* Effect.try({
-      try: () => JSON.parse(contents) as unknown,
-      catch: (error) =>
-        new ManifestError({
-          message: `Invalid JSON in manifest ${manifestFilePath}: ${String(error)}`,
-        }),
+    const raw = yield* Effect.try({
+      try: () => JSON.parse(text) as unknown,
+      catch: () => outpostError("invalid-state", `${file} is not valid JSON.`),
     });
-
-    const unsupported = unsupportedManifestFormat(parsedJson, manifestFilePath);
-    if (unsupported)
-      return yield* new ManifestError({ ...reasonDetails("invalid-state"), message: unsupported });
-
-    const manifest = yield* Schema.decodeUnknownEffect(ManifestSchema)(parsedJson, {
+    const version =
+      typeof raw === "object" && raw !== null && "version" in raw ? raw.version : undefined;
+    if (version !== MANIFEST_VERSION)
+      return yield* Effect.fail(
+        outpostError(
+          "unsupported-state",
+          `${file} uses ${typeof version === "number" ? `manifest version ${version}` : "an unversioned manifest"}; this release reads only version ${MANIFEST_VERSION} and will not adopt, rewrite or remove it.`,
+          "Preserve work in its worktrees and finish the workspace with the release that created it or with Git directly."
+        )
+      );
+    const manifest = yield* Schema.decodeUnknownEffect(ManifestSchema)(raw, {
       onExcessProperty: "error",
     }).pipe(
-      Effect.mapError(
-        (error) =>
-          new ManifestError({
-            message: `Invalid manifest ${manifestFilePath}: ${error.message}`,
-          })
-      )
+      Effect.mapError((error) => outpostError("invalid-state", `Invalid ${file}: ${error.message}`))
     );
-
-    if (manifest.ticket !== ticket) {
+    if (manifest.ticket !== ticket)
       return yield* Effect.fail(
-        new ManifestError({
-          message: `Manifest ticket ${manifest.ticket} does not match filename ticket ${ticket}`,
-        })
+        outpostError("invalid-state", `${file} records a different ticket.`)
       );
-    }
-
-    const config =
-      options.config ??
-      (inspection?.outpostHome === outpostHome
-        ? inspection.config
-        : yield* loadConfig(outpostHome).pipe(Effect.mapError(rewrapAs(ManifestError))));
-    // Default reads (including all mutation preflights) always build a fresh identity index.
-    const snapshot =
-      inspection?.outpostHome === outpostHome
-        ? inspection
-        : yield* buildManifestReadSnapshot(outpostHome, config);
-    const targetFileName = path.basename(manifestFilePath);
-    const targetKey = snapshot.keysByFile.get(targetFileName);
-    if (targetKey === undefined)
-      return yield* Effect.fail(
-        new ManifestError({ message: `Manifest changed during inspection: ${manifestFilePath}` })
-      );
-    const collision = snapshot.filesByKey.get(targetKey)?.find((file) => file !== targetFileName);
-    if (collision)
-      return yield* Effect.fail(
-        new ManifestError({
-          message: `Ticket identity collision detected for ${ticket}: manifest ${collision} has the same canonical path identity`,
-        })
-      );
-
-    if (path.isAbsolute(manifest.workspacePath)) {
-      return yield* Effect.fail(
-        new ManifestError({
-          message: "workspacePath must not be an absolute path",
-        })
-      );
-    }
-
-    const workspaceDir = yield* resolveManifestWorkspacePath(config, manifest);
-    yield* ensureWorkspaceMatchesTicket(
-      yield* getManifestWorktreesRoot(config, manifest),
-      ticket,
-      manifest.workspacePath,
-      workspaceDir
-    );
-
-    const repoIds = new Set<string>();
-    const managedPathKeys = new Set<string>();
-    const worktreePathKeys = new Set<string>();
-    const resolvedRepos: Array<{
-      originalIndex: number;
-      managedPath: string;
-      worktreePath: string;
-    }> = [];
-
-    for (let i = 0; i < manifest.repositories.length; i++) {
-      const repo = manifest.repositories[i];
-
-      if (repoIds.has(repo.id)) {
-        return yield* Effect.fail(
-          new ManifestError({
-            message: `Duplicate repository id in manifest: ${repo.id}`,
-          })
-        );
-      }
-      repoIds.add(repo.id);
-
-      yield* validatePathSegment("worktreePath", repo.worktreePath).pipe(
-        Effect.mapError(rewrapAs(ManifestError))
-      );
-
-      if (repo.managedPath !== undefined && path.isAbsolute(repo.managedPath)) {
-        return yield* Effect.fail(
-          new ManifestError({
-            message: `managedPath must not be an absolute path: ${repo.managedPath}`,
-          })
-        );
-      }
-
-      if (path.isAbsolute(repo.worktreePath)) {
-        return yield* Effect.fail(
-          new ManifestError({
-            message: `worktreePath must not be an absolute path: ${repo.worktreePath}`,
-          })
-        );
-      }
-
-      // Named resume defers existing member filesystem inspection so one foreign
-      // member can be diagnosed without hiding the other frozen members. Every
-      // mutating/default reader retains the exhaustive canonical checks.
-      const lexicalOnly = options.memberPaths === "lexical";
-      if (lexicalOnly && repo.worktreePath.length === 0)
-        return yield* Effect.fail(new ManifestError({ message: "worktreePath may not be empty." }));
-      const lexicalPath = (root: string, relative: string) =>
-        resolvePathWithinRoot(root, relative).pipe(Effect.mapError(rewrapAs(ManifestError)));
-      const resolvedManagedPath = yield* resolveRepositoryStoragePath(
-        config.reposRoot,
-        repo,
-        lexicalOnly
-      );
-      const resolvedWorktreePath = yield* lexicalOnly
-        ? lexicalPath(workspaceDir, repo.worktreePath)
-        : resolveWorktreePath(workspaceDir, repo.worktreePath);
-
-      if (lexicalOnly) {
-        if (
-          (yield* getPortablePathKey(resolvedWorktreePath)) ===
-          (yield* getPortablePathKey(path.join(workspaceDir, "AGENTS.md")))
-        )
-          return yield* Effect.fail(
-            new ManifestError({ message: "Worktree collides with reserved guidance AGENTS.md." })
-          );
-      } else
-        yield* validateWorktreeGuidancePath(workspaceDir, resolvedWorktreePath).pipe(
-          Effect.mapError(rewrapAs(ManifestError))
-        );
-
-      resolvedRepos.push({
-        originalIndex: i,
-        managedPath: resolvedManagedPath,
-        worktreePath: resolvedWorktreePath,
-      });
-    }
-
-    for (const resolved of resolvedRepos) {
-      const managedKey = yield* options.memberPaths === "lexical"
-        ? getPortablePathKey(resolved.managedPath)
-        : getCanonicalPortablePathKey(resolved.managedPath);
-
-      if (managedPathKeys.has(managedKey)) {
-        const repo = manifest.repositories[resolved.originalIndex];
-        return yield* Effect.fail(
-          new ManifestError({
-            message: `Duplicate managed path in manifest: ${repo.managedPath}`,
-          })
-        );
-      }
-      managedPathKeys.add(managedKey);
-
-      const worktreeKey = yield* options.memberPaths === "lexical"
-        ? getPortablePathKey(resolved.worktreePath)
-        : getCanonicalPortablePathKey(resolved.worktreePath);
-
-      if (worktreePathKeys.has(worktreeKey)) {
-        const repo = manifest.repositories[resolved.originalIndex];
-        return yield* Effect.fail(
-          new ManifestError({
-            message: `Duplicate worktree path in manifest: ${repo.worktreePath}`,
-          })
-        );
-      }
-      worktreePathKeys.add(worktreeKey);
-    }
-
     return manifest;
   });
 }
 
-export function writeManifest(
-  outpostHome: string,
-  manifest: Manifest
-): Effect.Effect<void, ManifestError | PlatformError, FileSystem.FileSystem | Path.Path> {
+export function readManifest(home: string, ticket: string) {
   return Effect.gen(function* () {
-    const validatedManifest = yield* Schema.decodeUnknownEffect(ManifestSchema)(manifest, {
+    yield* validateTicket(ticket);
+    const fs = yield* FileSystem.FileSystem;
+    const file = yield* manifestPath(home, ticket);
+    if (!(yield* fs.exists(file)))
+      return yield* Effect.fail(
+        outpostError("workspace-missing", `No workspace is recorded for ticket ${ticket}.`)
+      );
+    return yield* decodeManifest(yield* fs.readFileString(file), file, ticket);
+  }).pipe(Effect.mapError(asOutpostError("invalid-state")));
+}
+
+export function writeManifest(home: string, manifest: Manifest) {
+  return Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const checked = yield* Schema.decodeUnknownEffect(ManifestSchema)(manifest, {
       onExcessProperty: "error",
     }).pipe(
-      Effect.mapError(
-        (error) =>
-          new ManifestError({
-            message: `Invalid manifest: ${error.message}`,
-          })
+      Effect.mapError((error) =>
+        outpostError("invalid-state", `Refusing to write an invalid manifest: ${error.message}`)
       )
     );
-    yield* validateManifestTicket(validatedManifest.ticket);
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const manifestFilePath = yield* getManifestFilePath(outpostHome, validatedManifest.ticket);
-
-    yield* ensureWorkspaceStateRoot(outpostHome).pipe(
-      Effect.mapError(
-        (error) =>
-          new ManifestError({
-            message: `Failed to create workspace state root: ${error.message}`,
-          })
-      )
-    );
-
-    const stateRoot = yield* getWorkspaceStateRoot(outpostHome);
-    const allEntries = yield* fs.readDirectory(stateRoot).pipe(
-      Effect.mapError(
-        (error) =>
-          new ManifestError({
-            message: `Failed to read workspace state directory ${stateRoot}: ${error.message}`,
-          })
-      )
-    );
-
-    const manifestFiles = allEntries.filter((entry) => entry.endsWith(".json"));
-    const targetFileName = path.basename(manifestFilePath);
-    const targetKey = yield* getCanonicalPortablePathKey(manifestFilePath);
-
-    for (const file of manifestFiles) {
-      if (file === targetFileName) continue;
-      const candidatePath = path.join(stateRoot, file);
-      const candidateKey = yield* getCanonicalPortablePathKey(candidatePath);
-
-      if (candidateKey === targetKey) {
-        return yield* Effect.fail(
-          new ManifestError({
-            message: `Ticket identity collision detected for ${validatedManifest.ticket}: manifest ${file} has the same canonical path identity`,
-          })
-        );
-      }
-    }
-
-    if (path.isAbsolute(validatedManifest.workspacePath)) {
-      return yield* Effect.fail(
-        new ManifestError({
-          message: "workspacePath must not be an absolute path",
-        })
-      );
-    }
-
-    const config = yield* loadConfig(outpostHome).pipe(Effect.mapError(rewrapAs(ManifestError)));
-    const workspaceDir = yield* resolveManifestWorkspacePath(config, validatedManifest);
-    yield* ensureWorkspaceMatchesTicket(
-      yield* getManifestWorktreesRoot(config, validatedManifest),
-      validatedManifest.ticket,
-      validatedManifest.workspacePath,
-      workspaceDir
-    );
-
-    for (let i = 0; i < validatedManifest.repositories.length; i++) {
-      const repo = validatedManifest.repositories[i];
-
-      if (repo.managedPath !== undefined && path.isAbsolute(repo.managedPath)) {
-        return yield* Effect.fail(
-          new ManifestError({
-            message: `managedPath must not be an absolute path: ${repo.managedPath}`,
-          })
-        );
-      }
-
-      if (path.isAbsolute(repo.worktreePath)) {
-        return yield* Effect.fail(
-          new ManifestError({
-            message: `worktreePath must not be an absolute path: ${repo.worktreePath}`,
-          })
-        );
-      }
-
-      yield* resolveRepositoryStoragePath(config.reposRoot, repo);
-      yield* resolveWorktreePath(workspaceDir, repo.worktreePath);
-    }
-
-    yield* writeJsonFileAtomic(manifestFilePath, validatedManifest).pipe(
-      Effect.mapError(
-        (error) =>
-          new ManifestError({
-            message: `Failed to write manifest ${manifestFilePath}: ${error.message}`,
-          })
-      )
-    );
-  });
+    yield* fs.makeDirectory(yield* manifestsRoot(home), { recursive: true });
+    yield* writeJsonFileAtomic(yield* manifestPath(home, manifest.ticket), checked);
+  }).pipe(Effect.mapError(asOutpostError()));
 }
 
-export function deleteManifest(
-  outpostHome: string,
-  ticket: string
-): Effect.Effect<void, ManifestError | PlatformError, FileSystem.FileSystem | Path.Path> {
-  return Effect.gen(function* () {
-    yield* validateManifestTicket(ticket);
-    const fs = yield* FileSystem.FileSystem;
-    const manifestFilePath = yield* getManifestFilePath(outpostHome, ticket);
-    yield* fs.remove(manifestFilePath, { force: true });
-  });
-}
-
-export function manifestExists(
-  outpostHome: string,
-  ticket: string
-): Effect.Effect<boolean, ManifestError | PlatformError, FileSystem.FileSystem | Path.Path> {
-  return Effect.gen(function* () {
-    yield* validateManifestTicket(ticket);
-    const fs = yield* FileSystem.FileSystem;
-    const manifestFilePath = yield* getManifestFilePath(outpostHome, ticket);
-    return yield* fs.exists(manifestFilePath);
-  });
-}
-
-export function listManifestTickets(
-  outpostHome: string
-): Effect.Effect<ReadonlyArray<string>, PlatformError, FileSystem.FileSystem | Path.Path> {
+export function deleteManifest(home: string, ticket: string) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const stateRoot = yield* getWorkspaceStateRoot(outpostHome);
-    const stateRootExists = yield* fs.exists(stateRoot);
-
-    if (!stateRootExists) {
-      return [];
-    }
-
-    const entries = yield* fs.readDirectory(stateRoot);
-    const tickets = entries
-      .filter((entry) => entry.endsWith(".json"))
-      .map((entry) => entry.slice(0, -".json".length))
-      .sort((left, right) => left.localeCompare(right));
-
-    return tickets;
-  });
+    yield* fs.remove(yield* manifestPath(home, ticket), { force: true });
+  }).pipe(Effect.mapError(asOutpostError()));
 }
 
-export function verifyWorktreeOwnership(
-  worktreePath: string,
-  managedRepoPath: string
-): Effect.Effect<boolean, ManifestError, FileSystem.FileSystem | Path.Path> {
+export type ManifestEntry =
+  | { ticket: string; manifest: Manifest }
+  | { ticket: string; error: { reason: string; message: string } };
+
+/** Cheap listing: reads recorded manifests only and never runs Git. */
+export function listManifests(home: string) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const gitFilePath = path.join(worktreePath, ".git");
-    const gitFileExists = yield* fs
-      .exists(gitFilePath)
-      .pipe(Effect.mapError(rewrapAs(ManifestError)));
-
-    if (!gitFileExists) {
-      return false;
-    }
-
-    const gitFile = yield* fs.readFileString(gitFilePath).pipe(
-      Effect.mapError(
-        (error) =>
-          new ManifestError({
-            message: `Failed to read worktree metadata ${gitFilePath}: ${error.message}`,
+    const root = yield* manifestsRoot(home);
+    if (!(yield* fs.exists(root))) return [] as ManifestEntry[];
+    const names = (yield* fs.readDirectory(root))
+      .filter((name) => name.endsWith(".json") && !name.startsWith("."))
+      .sort();
+    return yield* Effect.forEach(names, (name) => {
+      const ticket = name.slice(0, -5);
+      const file = path.join(root, name);
+      return fs.readFileString(file).pipe(
+        Effect.mapError(asOutpostError("invalid-state")),
+        Effect.flatMap((text) => decodeManifest(text, file, ticket)),
+        Effect.map((manifest): ManifestEntry => ({ ticket, manifest })),
+        Effect.catch((error) =>
+          Effect.succeed<ManifestEntry>({
+            ticket,
+            error: { reason: error.reason ?? "invalid-state", message: error.message },
           })
-      )
-    );
-    const match = /^gitdir:\s*(.+)\s*$/m.exec(gitFile);
-
-    if (!match?.[1]) {
-      return false;
-    }
-
-    const gitDirectory = path.resolve(worktreePath, match[1]);
-    const worktreesDir = path.dirname(gitDirectory);
-
-    if (path.basename(worktreesDir) !== "worktrees") {
-      return false;
-    }
-
-    const resolvedManagedDir = path.dirname(worktreesDir);
-    const expectedKey = yield* getCanonicalPortablePathKey(managedRepoPath);
-    const actualKey = yield* getCanonicalPortablePathKey(resolvedManagedDir);
-
-    return expectedKey === actualKey;
-  });
-}
-
-export function deriveWorkspaceStatus(
-  outpostHome: string,
-  config: OutpostConfig,
-  ticket: string
-): Effect.Effect<
-  WorkspaceStatus,
-  PlatformError,
-  FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
-> {
-  return Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const manifestFilePath = yield* getManifestFilePath(outpostHome, ticket);
-    const manifestFileExists = yield* fs.exists(manifestFilePath);
-
-    if (!manifestFileExists) {
-      for (const root of knownWorktreesRoots(config)) {
-        const workspaceDirResult = yield* Effect.result(resolvePathWithinRoot(root, ticket));
-        if (Result.isFailure(workspaceDirResult)) continue;
-        const workspaceDir = workspaceDirResult.success;
-        if ((yield* fs.exists(workspaceDir)) && (yield* fs.stat(workspaceDir)).type === "Directory")
-          return "unmanaged";
-      }
-      return "missing";
-    }
-
-    const manifestResult = yield* readManifest(outpostHome, ticket).pipe(
-      Effect.map((manifest) => ({ _tag: "ok" as const, manifest })),
-      Effect.catch(() => Effect.succeed({ _tag: "invalid" as const }))
-    );
-
-    if (manifestResult._tag === "invalid") {
-      return "invalid";
-    }
-
-    return yield* deriveManifestStatus(config, manifestResult.manifest);
-  });
-}
-
-/** Health checks for a manifest already validated during this inspection. */
-export function deriveManifestStatus(
-  config: OutpostConfig,
-  manifest: Manifest
-): Effect.Effect<
-  WorkspaceStatus,
-  PlatformError,
-  FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
-> {
-  return Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const workspaceDirResult = yield* Effect.result(resolveManifestWorkspacePath(config, manifest));
-
-    if (Result.isFailure(workspaceDirResult)) {
-      return "invalid";
-    }
-
-    const workspaceDir = workspaceDirResult.success;
-    let hasMissingPath = !(yield* fs.exists(workspaceDir));
-
-    for (const repo of manifest.repositories) {
-      const resolvedManagedPathResult = yield* Effect.result(
-        resolveRepositoryStoragePath(config.reposRoot, repo)
+        )
       );
-
-      if (Result.isFailure(resolvedManagedPathResult)) {
-        return "invalid";
-      }
-
-      const resolvedManagedPath = resolvedManagedPathResult.success;
-      const managedExists = yield* fs.exists(resolvedManagedPath);
-
-      const resolvedWorktreePathResult = yield* Effect.result(
-        resolveWorktreePath(workspaceDir, repo.worktreePath)
-      );
-
-      if (Result.isFailure(resolvedWorktreePathResult)) {
-        return "invalid";
-      }
-
-      const resolvedWorktree = resolvedWorktreePathResult.success;
-      const worktreeExists = yield* fs.exists(resolvedWorktree);
-
-      if (!managedExists || !worktreeExists) {
-        hasMissingPath = true;
-        continue;
-      }
-
-      if (repo.storage?.kind === "borrowed") {
-        const frozen = yield* verifyWorkspaceStorage(repo.storage, resolvedWorktree).pipe(
-          Effect.result
-        );
-        if (frozen._tag === "Failure") return "invalid";
-      }
-      const ownershipValid = yield* verifyWorktreeOwnership(
-        resolvedWorktree,
-        resolvedManagedPath
-      ).pipe(Effect.catch(() => Effect.succeed(false)));
-
-      if (!ownershipValid) {
-        return "invalid";
-      }
-      const headValid = yield* commandExitCode(
-        gitCommand("-C", resolvedWorktree, "rev-parse", "--verify", "HEAD^{commit}")
-      ).pipe(
-        Effect.map((status) => status === 0),
-        Effect.orElseSucceed(() => false)
-      );
-      if (!headValid) return "invalid";
-    }
-
-    return hasMissingPath ? "missing" : "ready";
-  });
-}
-
-export function scanWorktreesRoot(
-  worktreesRoot: string,
-  outpostHome: string,
-  options: { includeRegisteredDirectories?: boolean } = {}
-): Effect.Effect<ReadonlyArray<string>, PlatformError, FileSystem.FileSystem | Path.Path> {
-  return Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const exists = yield* fs.exists(worktreesRoot);
-
-    if (!exists) {
-      return [];
-    }
-
-    const entries = yield* fs.readDirectory(worktreesRoot);
-    const unmanagedTickets: Array<string> = [];
-
-    for (const entry of entries) {
-      const entryPath = path.join(worktreesRoot, entry);
-      const stat = yield* fs.stat(entryPath).pipe(Effect.catch(() => Effect.succeed(undefined)));
-
-      if (!stat || stat.type !== "Directory") {
-        continue;
-      }
-
-      // A manifest identifies one path, not every same-named directory across
-      // historical roots. Listing excludes its validated paths after this scan.
-      if (options.includeRegisteredDirectories) {
-        unmanagedTickets.push(entry);
-        continue;
-      }
-      const manifestFilePath = path.join(outpostHome, "workspaces", `${entry}.json`);
-      const manifestExists = yield* fs
-        .exists(manifestFilePath)
-        .pipe(Effect.catch(() => Effect.succeed(false)));
-
-      if (!manifestExists) {
-        unmanagedTickets.push(entry);
-      }
-    }
-
-    return unmanagedTickets.sort((left, right) => left.localeCompare(right));
-  });
-}
-
-export function getLockFilePath(
-  outpostHome: string,
-  ticket: string
-): Effect.Effect<string, never, Path.Path> {
-  return Effect.gen(function* () {
-    const path = yield* Path.Path;
-    const stateRoot = yield* getWorkspaceStateRoot(outpostHome);
-    const portableTicket = ticket.replace(/[ .]+$/g, "").toLowerCase();
-    return path.join(stateRoot, `.${portableTicket}.lock`);
-  });
-}
-
-/** Holds the ticket lock for the enclosing scope; it is removed when the scope closes. */
-export function acquireTicketLock(
-  outpostHome: string,
-  ticket: string
-): Effect.Effect<void, LockError | PlatformError, FileSystem.FileSystem | Path.Path | Scope.Scope> {
-  return Effect.gen(function* () {
-    yield* validateLockTicket(ticket);
-    const fs = yield* FileSystem.FileSystem;
-    const lockFilePath = yield* getLockFilePath(outpostHome, ticket);
-
-    yield* ensureWorkspaceStateRoot(outpostHome).pipe(
-      Effect.mapError(
-        (error) =>
-          new LockError({
-            message: `Failed to create workspace state root for lock: ${error.message}`,
-          })
-      )
-    );
-
-    const write = fs
-      .writeFileString(
-        lockFilePath,
-        `${JSON.stringify({ ticket, pid: process.pid, hostname: hostname(), startedAt: new Date().toISOString() })}\n`,
-        { flag: "wx" }
-      )
-      .pipe(
-        Effect.mapError((error) => {
-          // effect v4 normalizes EEXIST to the `AlreadyExists` system error tag;
-          // detect the held-lock case on the reason, not the message text.
-          if (error._tag === "PlatformError" && error.reason._tag === "AlreadyExists") {
-            return new LockError({
-              ...reasonDetails("lock-held"),
-              message: `Ticket ${ticket} is locked by another operation. Wait for it to complete. After a crash, run outpost doctor and inspect the recorded owner and artifacts before manually removing the lock.`,
-            });
-          }
-          return new LockError({
-            message: `Failed to acquire lock for ticket ${ticket}: ${error.message}`,
-          });
-        })
-      );
-    yield* Effect.acquireRelease(write, () =>
-      fs.remove(lockFilePath, { force: true }).pipe(Effect.ignore)
-    );
-  });
-}
-
-/** Roots come from trusted configuration; an arbitrary manifest cannot grant deletion authority. */
-export function getManifestWorktreesRoot(
-  config: OutpostConfig,
-  manifest: Pick<Manifest, "worktreesRoot">
-): Effect.Effect<string, ManifestError> {
-  return config.trustedWorktreesRoots?.includes(manifest.worktreesRoot)
-    ? Effect.succeed(manifest.worktreesRoot)
-    : Effect.fail(
-        new ManifestError({
-          message: "Manifest workspace root is not a trusted configured workspace root.",
-        })
-      );
-}
-
-export function resolveManifestWorkspacePath(
-  config: OutpostConfig,
-  manifest: Pick<Manifest, "worktreesRoot" | "workspacePath">
-) {
-  return getManifestWorktreesRoot(config, manifest).pipe(
-    Effect.flatMap((root) => resolveWorkspacePath(root, manifest.workspacePath))
-  );
+    });
+  }).pipe(Effect.mapError(asOutpostError("invalid-state")));
 }

@@ -2,8 +2,7 @@ import { fileURLToPath } from "node:url";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
-import { ErrorDetailFields, reasonDetails, rewrapAs } from "../error-details.js";
+import { asOutpostError, outpostError } from "../outpost-error.js";
 import type { CommandOutput } from "../types.js";
 
 export const GUIDANCE_PATHS = {
@@ -13,11 +12,7 @@ export const GUIDANCE_PATHS = {
   manPath: fileURLToPath(new URL("../../man/outpost.1", import.meta.url)),
   schemasPath: fileURLToPath(new URL("../../schemas/", import.meta.url)),
 };
-export class GuidanceError extends Schema.TaggedError<GuidanceError>()("GuidanceError", {
-  ...ErrorDetailFields,
-  message: Schema.String,
-}) {}
-const mapError = rewrapAs(GuidanceError);
+const mapError = asOutpostError("invalid-state");
 
 export function runDocs(topic = "overview") {
   return Effect.gen(function* () {
@@ -32,10 +27,10 @@ export function runDocs(topic = "overview") {
     const filePath = topics.get(topic);
     if (!filePath)
       return yield* Effect.fail(
-        new GuidanceError({
-          ...reasonDetails("invalid-arguments"),
-          message: `Unknown docs topic: ${topic}. Available topics: ${[...topics.keys()].join(", ")}.`,
-        })
+        outpostError(
+          "invalid-arguments",
+          `Unknown docs topic: ${topic}. Available topics: ${[...topics.keys()].join(", ")}.`
+        )
       );
     const content = yield* fs.readFileString(filePath).pipe(Effect.mapError(mapError));
     return {
@@ -69,10 +64,10 @@ export function runSkillExport(directory: string) {
     const destination = path.join(selected, "outpost");
     if (yield* fs.exists(destination))
       return yield* Effect.fail(
-        new GuidanceError({
-          ...reasonDetails("invalid-state"),
-          message: `Refusing existing skill destination: ${destination}. Select a directory without an outpost entry.`,
-        })
+        outpostError(
+          "invalid-state",
+          `Refusing existing skill destination: ${destination}. Select a directory without an outpost entry.`
+        )
       );
     yield* fs.makeDirectory(selected, { recursive: true });
     // Exclusive directory creation also rejects dangling symlinks and competing exports.

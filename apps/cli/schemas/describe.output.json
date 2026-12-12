@@ -111,9 +111,6 @@
                       "mutation": {
                         "type": "boolean"
                       },
-                      "interactive": {
-                        "type": "boolean"
-                      },
                       "json": {
                         "type": "boolean"
                       },
@@ -122,40 +119,13 @@
                       },
                       "network": {
                         "type": "string",
-                        "enum": ["none", "explicit"]
-                      },
-                      "retry": {
-                        "type": "string",
-                        "enum": ["safe", "inspect-before-retry"]
+                        "enum": ["none", "fetch"]
                       },
                       "sideEffects": {
                         "type": "array",
                         "items": {
                           "type": "string"
                         }
-                      },
-                      "dryRunPolicy": {
-                        "anyOf": [
-                          {
-                            "type": "object",
-                            "properties": {
-                              "mutations": {
-                                "type": "boolean"
-                              },
-                              "locks": {
-                                "type": "boolean"
-                              },
-                              "advisory": {
-                                "type": "boolean"
-                              }
-                            },
-                            "required": ["mutations", "locks", "advisory"],
-                            "additionalProperties": true
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
                       },
                       "inputSchema": {
                         "type": "object"
@@ -178,13 +148,10 @@
                       "arguments",
                       "options",
                       "mutation",
-                      "interactive",
                       "json",
                       "dryRun",
                       "network",
-                      "retry",
                       "sideEffects",
-                      "dryRunPolicy",
                       "inputSchema",
                       "outputSchema"
                     ],
@@ -287,9 +254,6 @@
                 "mutation": {
                   "type": "boolean"
                 },
-                "interactive": {
-                  "type": "boolean"
-                },
                 "json": {
                   "type": "boolean"
                 },
@@ -298,40 +262,13 @@
                 },
                 "network": {
                   "type": "string",
-                  "enum": ["none", "explicit"]
-                },
-                "retry": {
-                  "type": "string",
-                  "enum": ["safe", "inspect-before-retry"]
+                  "enum": ["none", "fetch"]
                 },
                 "sideEffects": {
                   "type": "array",
                   "items": {
                     "type": "string"
                   }
-                },
-                "dryRunPolicy": {
-                  "anyOf": [
-                    {
-                      "type": "object",
-                      "properties": {
-                        "mutations": {
-                          "type": "boolean"
-                        },
-                        "locks": {
-                          "type": "boolean"
-                        },
-                        "advisory": {
-                          "type": "boolean"
-                        }
-                      },
-                      "required": ["mutations", "locks", "advisory"],
-                      "additionalProperties": true
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
                 },
                 "inputSchema": {
                   "type": "object"
@@ -356,13 +293,10 @@
                 "arguments",
                 "options",
                 "mutation",
-                "interactive",
                 "json",
                 "dryRun",
                 "network",
-                "retry",
                 "sideEffects",
-                "dryRunPolicy",
                 "inputSchema",
                 "outputSchema"
               ],
@@ -401,26 +335,19 @@
             "code": {
               "type": "string",
               "enum": [
-                "CONFIG_FAILED",
-                "REPO_TAG_FAILED",
-                "GUIDANCE_FAILED",
                 "INVALID_ARGUMENT",
                 "UNKNOWN_COMMAND",
                 "CREATE_FAILED",
-                "NEW_FAILED",
-                "DOCTOR_FAILED",
-                "INIT_FAILED",
+                "STATUS_FAILED",
+                "LIST_FAILED",
+                "REMOVE_FAILED",
                 "REPO_ADD_FAILED",
-                "REPO_REGISTER_FAILED",
-                "REPO_FETCH_FAILED",
                 "REPO_LIST_FAILED",
+                "REPO_SET_FAILED",
                 "REPO_REMOVE_FAILED",
-                "REPO_RESTORE_FAILED",
-                "REPO_SHOW_FAILED",
-                "WORKSPACE_LIST_FAILED",
-                "WORKSPACE_REMOVE_FAILED",
-                "WORKSPACE_SHOW_FAILED",
-                "WORKSPACE_RESUME_FAILED"
+                "CONFIG_FAILED",
+                "GUIDANCE_FAILED",
+                "DOCTOR_FAILED"
               ]
             },
             "message": {
@@ -431,12 +358,18 @@
               "enum": [
                 "lock-held",
                 "dirty-worktree",
-                "repo-in-use",
                 "repo-missing",
+                "repo-exists",
+                "repo-in-use",
+                "ambiguous-remote",
                 "workspace-missing",
+                "workspace-exists",
+                "branch-exists",
+                "fetch-failed",
+                "base-missing",
+                "unsupported-state",
                 "invalid-arguments",
                 "invalid-state",
-                "approval-needed",
                 "operation-failed"
               ]
             },
@@ -445,71 +378,6 @@
             },
             "action": {
               "type": "string"
-            },
-            "diagnostics": {
-              "anyOf": [
-                {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "stream": {
-                        "type": "string",
-                        "enum": ["stdout", "stderr"]
-                      },
-                      "line": {
-                        "type": "string"
-                      }
-                    },
-                    "required": ["stream", "line"],
-                    "additionalProperties": true
-                  }
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "diagnosticTruncation": {
-              "anyOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "truncated": {
-                      "type": "boolean"
-                    },
-                    "omittedLineCount": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "capturedOutputTruncated": {
-                      "type": "boolean"
-                    },
-                    "maxLines": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "maxCharacters": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    }
-                  },
-                  "required": [
-                    "truncated",
-                    "omittedLineCount",
-                    "capturedOutputTruncated",
-                    "maxLines",
-                    "maxCharacters"
-                  ],
-                  "additionalProperties": true
-                },
-                {
-                  "type": "null"
-                }
-              ]
             }
           },
           "required": ["code", "message", "reason", "retryable", "action"],

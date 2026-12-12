@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import { type CommandSpec, describeCommandMetadata } from "./command-spec.js";
-import { ERROR_REASONS } from "./error-details.js";
-import { DiagnosticSchema, DiagnosticTruncationSchema, ResultSchemas } from "./result-schemas.js";
+import { ERROR_REASONS } from "./error-reasons.js";
+import { PARTIAL_RESULT_COMMANDS, ResultSchemas } from "./result-schemas.js";
 import { CLI_ERROR_CODES } from "./types.js";
 
 const schemaDocument = Schema.Record(Schema.String, Schema.Unknown);
@@ -25,15 +25,10 @@ export const CommandDescriptionSchema = Schema.Struct({
   arguments: Schema.Array(argument),
   options: Schema.Array(option),
   mutation: Schema.Boolean,
-  interactive: Schema.Boolean,
   json: Schema.Boolean,
   dryRun: Schema.Boolean,
-  network: Schema.Literals(["none", "explicit"]),
-  retry: Schema.Literals(["safe", "inspect-before-retry"]),
+  network: Schema.Literals(["none", "fetch"]),
   sideEffects: Schema.Array(Schema.String),
-  dryRunPolicy: Schema.NullOr(
-    Schema.Struct({ mutations: Schema.Boolean, locks: Schema.Boolean, advisory: Schema.Boolean })
-  ),
   inputSchema: schemaDocument,
   outputSchema: Schema.NullOr(schemaDocument),
 });
@@ -57,8 +52,6 @@ export const ErrorSchema = Schema.Struct({
   reason: Schema.Literals(ERROR_REASONS),
   retryable: Schema.Boolean,
   action: Schema.String,
-  diagnostics: Schema.optional(Schema.Array(DiagnosticSchema)),
-  diagnosticTruncation: Schema.optional(DiagnosticTruncationSchema),
 });
 
 export function outputSchema(spec: CommandSpec) {
@@ -75,10 +68,7 @@ export function outputSchema(spec: CommandSpec) {
         data,
         exitCode: Schema.Literal(0),
       }),
-      ...(name === "doctor" ||
-      name === "repo fetch" ||
-      name === "workspace remove" ||
-      name === "workspace resume"
+      ...((PARTIAL_RESULT_COMMANDS as readonly string[]).includes(name)
         ? [
             Schema.Struct({
               ok: Schema.Literal(false),

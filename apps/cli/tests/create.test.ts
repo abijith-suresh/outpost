@@ -1,1249 +1,284 @@
-import { execFileSync } from "node:child_process";
-import { NodeServices } from "@effect/platform-node";
-import { Effect, Exit } from "effect";
-import * as FileSystem from "effect/FileSystem";
+import { rmSync } from "node:fs";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import { describe, expect, it, vi } from "vitest";
-import { formatCommandUsageLine, requireCommand } from "../src/command-spec.ts";
-import { runCreate } from "../src/commands/create.ts";
-import * as CreatePrompt from "../src/commands/create-prompt.ts";
-import * as WorkspaceManifest from "../src/workspace-manifest.ts";
-
+import { createWorkspace } from "../src/application/workspace-create.ts";
+import { outpostError } from "../src/outpost-error.ts";
+import * as Agents from "../src/workspace-agents.ts";
+import * as Manifest from "../src/workspace-manifest.ts";
 import {
-  commitFile,
-  createManagedRepoFixture,
-  createTempDir,
-  currentBranch,
-  currentCommit,
+  createRemote,
   existsSync,
-  localRepoId,
-  makeRepoRecord,
+  fail,
+  git,
   mkdirSync,
+  ok,
   path,
-  pushBranch,
+  preserved,
+  type Remote,
   readFileSync,
-  readRegistry,
-  restoreTtyProperty,
-  runCli,
+  readJson,
   setupAfterEach,
-  writeFileSync,
-  writeRegistry,
+  snapshot,
+  storeOf,
+  useHome,
 } from "./helpers.ts";
 
 setupAfterEach();
 
-// Usage errors must be rendered from the registry, never from a hand-kept copy.
-const createUsage = formatCommandUsageLine(requireCommand(["create"]), false);
+async function registered(...names: string[]) {
+  const home = useHome();
+  const remotes: Record<string, Remote> = {};
+  for (const name of names) {
+    remotes[name] = createRemote(name);
+    await ok("repo", "add", remotes[name].url);
+  }
+  return { home, remotes };
+}
 
-describe("run", () => {
-  it("creates worktrees for repeated --repo selections", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
+const branches = (store: string) =>
+  git(store, "for-each-ref", "--format=%(refname)", "refs/heads").split("\n").filter(Boolean);
 
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    const beta = await createManagedRepoFixture({ defaultBranch: "develop" });
-
-    await runCli(["repo", "add", alpha.tempRepo]);
-    await runCli(["repo", "add", beta.tempRepo]);
-
-    const infoSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
-
-    const exitCode = await runCli([
+describe("create", () => {
+  it("creates the ticket folder with one fresh branch per repository from the latest base", async () => {
+    const { home, remotes } = await registered("pricing-service", "user-service");
+    const created = await ok(
       "create",
-      "--ticket",
-      "TICKET-123",
-      "--type",
-      "feat",
+      "TCK-1234",
       "--repo",
-      localRepoId(alpha.tempRemote),
+      "pricing-service",
       "--repo",
-      localRepoId(beta.tempRemote),
-    ]);
-    const alphaPath = path.join(tempHome, "worktrees", "TICKET-123", path.basename(alpha.tempRepo));
-    const betaPath = path.join(tempHome, "worktrees", "TICKET-123", path.basename(beta.tempRepo));
-
-    expect(exitCode).toBe(0);
-    expect(infoSpy).toHaveBeenNthCalledWith(1, "outpost create");
-    expect(infoSpy).toHaveBeenNthCalledWith(2, "ticket: TICKET-123");
-    expect(infoSpy).toHaveBeenNthCalledWith(3, "branch: feat/TICKET-123");
-    expect(infoSpy).toHaveBeenNthCalledWith(
-      4,
-      `workspace directory: ${path.join(tempHome, "worktrees", "TICKET-123")}`
+      "user-service"
     );
-    expect(infoSpy).toHaveBeenNthCalledWith(5, "worktrees: 2");
-    expect(existsSync(alphaPath)).toBe(true);
-    expect(existsSync(betaPath)).toBe(true);
-    expect(await currentBranch(alphaPath)).toBe("feat/TICKET-123");
-    expect(await currentBranch(betaPath)).toBe("feat/TICKET-123");
-  });
-
-  it("uses an explicit --base override for all selected repos", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    const beta = await createManagedRepoFixture({ defaultBranch: "main" });
-    const { execFileSync } = await import("node:child_process");
-
-    execFileSync("git", ["checkout", "-b", "release"], { cwd: alpha.tempRepo });
-    await commitFile(alpha.tempRepo, "alpha.txt", "alpha\n", "release alpha");
-    await pushBranch(alpha.tempRepo, "origin", "release");
-    execFileSync("git", ["checkout", "main"], { cwd: alpha.tempRepo });
-
-    execFileSync("git", ["checkout", "-b", "release"], { cwd: beta.tempRepo });
-    await commitFile(beta.tempRepo, "beta.txt", "beta\n", "release beta");
-    await pushBranch(beta.tempRepo, "origin", "release");
-    execFileSync("git", ["checkout", "main"], { cwd: beta.tempRepo });
-
-    await runCli(["repo", "add", alpha.tempRepo]);
-    await runCli(["repo", "add", beta.tempRepo]);
-
-    const exitCode = await runCli([
-      "create",
-      "--ticket",
-      "TICKET-456",
-      "--type",
-      "fix",
-      "--base",
-      "release",
-      "--repo",
-      localRepoId(alpha.tempRemote),
-      "--repo",
-      localRepoId(beta.tempRemote),
-    ]);
-    const alphaPath = path.join(tempHome, "worktrees", "TICKET-456", path.basename(alpha.tempRepo));
-    const betaPath = path.join(tempHome, "worktrees", "TICKET-456", path.basename(beta.tempRepo));
-
-    expect(exitCode).toBe(0);
-    expect(await currentCommit(alphaPath)).toBe(
-      execFileSync("git", ["rev-parse", "origin/release"], {
-        cwd: alpha.tempRepo,
-        encoding: "utf8",
-      }).trim()
-    );
-    expect(await currentCommit(betaPath)).toBe(
-      execFileSync("git", ["rev-parse", "origin/release"], {
-        cwd: beta.tempRepo,
-        encoding: "utf8",
-      }).trim()
-    );
-  });
-
-  it("fails before creating anything when a repo id is unknown", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    const exitCode = await runCli([
-      "create",
-      "--ticket",
-      "TICKET-789",
-      "--type",
-      "feat",
-      "--repo",
-      localRepoId(alpha.tempRemote),
-      "--repo",
-      "missing",
-    ]);
-
-    expect(exitCode).toBe(1);
-    expect(errorSpy).toHaveBeenNthCalledWith(1, "Unknown repo id: missing");
-    expect(existsSync(path.join(tempHome, "worktrees", "TICKET-789"))).toBe(false);
-  });
-
-  it("fails non-interactively when required create flags are missing", async () => {
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    const exitCode = await runCli(["create", "--ticket", "TICKET-100"]);
-
-    expect(exitCode).toBe(1);
-    expect(errorSpy).toHaveBeenNthCalledWith(
-      1,
-      [createUsage, "--type is required.", "At least one --repo or --tag is required."].join("\n")
-    );
-  });
-
-  it("includes --remote in semantic create usage errors", async () => {
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    const exitCode = await runCli([
-      "create",
-      "--ticket",
-      "TICKET-100",
-      "--type",
-      "feat",
-      "--repo",
-      "alpha",
-      "--base-source",
-      "invalid",
-    ]);
-
-    expect(exitCode).toBe(1);
-    expect(errorSpy).toHaveBeenNthCalledWith(
-      1,
-      `${createUsage}\n--base-source must be local, cached-remote or fresh-remote.`
-    );
-    expect(errorSpy.mock.calls[0]?.[0]).toContain("[--remote <name>]");
-  });
-
-  it("rejects create ticket values with path separators", async () => {
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    const exitCode = await runCli([
-      "create",
-      "--ticket",
-      "BAD/TICKET",
-      "--type",
-      "feat",
-      "--repo",
-      "alpha",
-    ]);
-
-    expect(exitCode).toBe(1);
-    expect(errorSpy).toHaveBeenNthCalledWith(1, "--ticket may not contain path separators.");
-  });
-
-  it("preserves git validation for traversal-only ticket values", async () => {
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    const exitCode = await runCli(["create", "--ticket", ".", "--type", "feat", "--repo", "alpha"]);
-
-    expect(exitCode).toBe(1);
-    expect(errorSpy).toHaveBeenNthCalledWith(1, "Invalid create branch name: feat/.");
-  });
-
-  it("rejects create branch names that are not valid git branches", async () => {
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    const exitCode = await runCli([
-      "create",
-      "--ticket",
-      "VALID-123",
-      "--type",
-      "feat test",
-      "--repo",
-      "alpha",
-    ]);
-
-    expect(exitCode).toBe(1);
-    expect(errorSpy).toHaveBeenNthCalledWith(1, "Invalid create branch name: feat test/VALID-123");
-  });
-
-  it("prompts for all missing create inputs on an interactive tty", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-
-    const stdinDescriptor = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
-    const stdoutDescriptor = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
-
-    Object.defineProperty(process.stdin, "isTTY", {
-      configurable: true,
-      value: true,
-    });
-    Object.defineProperty(process.stdout, "isTTY", {
-      configurable: true,
-      value: true,
-    });
-
-    const promptSpy = vi.spyOn(CreatePrompt, "promptForMissingCreateArgs").mockResolvedValue({
-      ticket: "PROMPT-123",
-      type: "feat",
-      repoIds: [localRepoId(alpha.tempRemote)],
-    });
-
-    try {
-      const exitCode = await runCli(["create"]);
-      const worktreePath = path.join(
-        tempHome,
-        "worktrees",
-        "PROMPT-123",
-        path.basename(alpha.tempRepo)
-      );
-
-      expect(exitCode).toBe(0);
-      expect(promptSpy).toHaveBeenCalledTimes(1);
-      expect(promptSpy).toHaveBeenCalledWith({
-        ticket: undefined,
-        type: undefined,
-        repoIds: [],
-        base: undefined,
-        availableRepos: [
-          {
-            id: localRepoId(alpha.tempRemote),
-            name: path.basename(alpha.tempRepo),
-          },
-        ],
+    const folder = path.join(home, "worktrees", "TCK-1234");
+    expect(created).toMatchObject({ ticket: "TCK-1234", path: folder, branch: "feat/TCK-1234" });
+    for (const member of created.members) {
+      const remote = remotes[member.id] as Remote;
+      expect(member).toMatchObject({
+        path: path.join(folder, member.id),
+        base: "main",
+        fetched: true,
       });
-      expect(existsSync(worktreePath)).toBe(true);
-      expect(await currentBranch(worktreePath)).toBe("feat/PROMPT-123");
-    } finally {
-      restoreTtyProperty(process.stdin, stdinDescriptor);
-      restoreTtyProperty(process.stdout, stdoutDescriptor);
-    }
-  });
-
-  it("fails clearly when interactive create has no repos to choose from", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const stdinDescriptor = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
-    const stdoutDescriptor = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
-
-    Object.defineProperty(process.stdin, "isTTY", {
-      configurable: true,
-      value: true,
-    });
-    Object.defineProperty(process.stdout, "isTTY", {
-      configurable: true,
-      value: true,
-    });
-
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    try {
-      const exitCode = await runCli(["create"]);
-
-      expect(exitCode).toBe(1);
-      expect(errorSpy).toHaveBeenNthCalledWith(
-        1,
-        "No repos are available. Run `outpost repo add <path>` first."
+      expect(member.baseCommit).toBe(git(remote.bare, "rev-parse", "main"));
+      expect(git(member.path, "branch", "--show-current")).toBe("feat/TCK-1234");
+      expect(git(member.path, "rev-parse", "HEAD")).toBe(member.baseCommit);
+      // New branches never track the base and nothing is pushed.
+      expect(() => git(member.path, "rev-parse", "--abbrev-ref", "@{upstream}")).toThrow();
+      expect(git(remote.bare, "branch", "--list", "feat/*")).toBe("");
+      // The lazily created store fetched only the base branch.
+      const store = storeOf(home, member.id);
+      expect(git(store, "for-each-ref", "--format=%(refname)", "refs/remotes")).toBe(
+        "refs/remotes/origin/HEAD\nrefs/remotes/origin/main"
       );
-    } finally {
-      restoreTtyProperty(process.stdin, stdinDescriptor);
-      restoreTtyProperty(process.stdout, stdoutDescriptor);
+      expect(() => git(store, "config", "--get-all", "remote.origin.fetch")).toThrow();
     }
-  });
-
-  it("prompts only for missing create inputs on an interactive tty", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-
-    const stdinDescriptor = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
-    const stdoutDescriptor = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
-
-    Object.defineProperty(process.stdin, "isTTY", {
-      configurable: true,
-      value: true,
-    });
-    Object.defineProperty(process.stdout, "isTTY", {
-      configurable: true,
-      value: true,
-    });
-
-    const promptSpy = vi.spyOn(CreatePrompt, "promptForMissingCreateArgs").mockResolvedValue({
-      ticket: "PARTIAL-456",
-      type: "fix",
-      repoIds: [localRepoId(alpha.tempRemote)],
-    });
-
-    try {
-      const exitCode = await runCli(["create", "--ticket", "PARTIAL-456"]);
-      const worktreePath = path.join(
-        tempHome,
-        "worktrees",
-        "PARTIAL-456",
-        path.basename(alpha.tempRepo)
-      );
-
-      expect(exitCode).toBe(0);
-      expect(promptSpy).toHaveBeenCalledTimes(1);
-      expect(promptSpy).toHaveBeenCalledWith({
-        ticket: "PARTIAL-456",
-        type: undefined,
-        repoIds: [],
-        base: undefined,
-        availableRepos: [
-          {
-            id: localRepoId(alpha.tempRemote),
-            name: path.basename(alpha.tempRepo),
-          },
-        ],
-      });
-      expect(existsSync(worktreePath)).toBe(true);
-      expect(await currentBranch(worktreePath)).toBe("fix/PARTIAL-456");
-    } finally {
-      restoreTtyProperty(process.stdin, stdinDescriptor);
-      restoreTtyProperty(process.stdout, stdoutDescriptor);
-    }
-  });
-
-  it.each([
-    {
-      input: "a ticket with a path separator",
-      ticket: "ticket/with/slash",
-      type: "feat",
-      error: "--ticket may not contain path separators.",
-    },
-    {
-      input: "a type with a path separator",
-      ticket: "TICKET-456",
-      type: "feat/something",
-      error: "--type may not contain path separators.",
-    },
-    {
-      input: "an invalid branch name",
-      ticket: "VALID-123",
-      type: "feat test",
-      error: "Invalid create branch name: feat test/VALID-123",
-    },
-  ])("rejects $input from an interactive prompt", async ({ ticket, type, error }) => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-    // Prompted values are validated before any repository is touched, so a
-    // registered record without storage is enough to reach the prompt.
-    writeRegistry(tempHome, [
-      makeRepoRecord({ id: "alpha", managedRepoPath: path.join(tempHome, "repos", "alpha.git") }),
-    ]);
-
-    const stdinDescriptor = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
-    const stdoutDescriptor = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
-
-    Object.defineProperty(process.stdin, "isTTY", {
-      configurable: true,
-      value: true,
-    });
-    Object.defineProperty(process.stdout, "isTTY", {
-      configurable: true,
-      value: true,
-    });
-
-    const promptSpy = vi
-      .spyOn(CreatePrompt, "promptForMissingCreateArgs")
-      .mockResolvedValue({ ticket, type, repoIds: ["alpha"] });
-
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    try {
-      const exitCode = await runCli(["create"]);
-
-      expect(exitCode).toBe(1);
-      expect(promptSpy).toHaveBeenCalledTimes(1);
-      expect(errorSpy).toHaveBeenNthCalledWith(1, error);
-      expect(existsSync(path.join(tempHome, "worktrees", ticket))).toBe(false);
-    } finally {
-      restoreTtyProperty(process.stdin, stdinDescriptor);
-      restoreTtyProperty(process.stdout, stdoutDescriptor);
-    }
-  });
-
-  it("accepts valid ticket and type without path separators", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-
-    const stdinDescriptor = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
-    const stdoutDescriptor = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
-
-    Object.defineProperty(process.stdin, "isTTY", {
-      configurable: true,
-      value: true,
-    });
-    Object.defineProperty(process.stdout, "isTTY", {
-      configurable: true,
-      value: true,
-    });
-
-    vi.spyOn(CreatePrompt, "promptForMissingCreateArgs").mockResolvedValue({
-      ticket: "VALID-123",
-      type: "feat",
-      repoIds: [localRepoId(alpha.tempRemote)],
-    });
-
-    try {
-      const exitCode = await runCli(["create"]);
-      const worktreePath = path.join(
-        tempHome,
-        "worktrees",
-        "VALID-123",
-        path.basename(alpha.tempRepo)
-      );
-
-      expect(exitCode).toBe(0);
-      expect(existsSync(worktreePath)).toBe(true);
-      expect(await currentBranch(worktreePath)).toBe("feat/VALID-123");
-    } finally {
-      restoreTtyProperty(process.stdin, stdinDescriptor);
-      restoreTtyProperty(process.stdout, stdoutDescriptor);
-    }
-  });
-
-  it("re-prompts for repo ids when interactive create input includes unknown repos", async () => {
-    const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
-    const ask = vi
-      .fn<(question: string) => Promise<string>>()
-      .mockResolvedValueOnce("REPROMPT-789")
-      .mockResolvedValueOnce("feat")
-      .mockResolvedValueOnce("missing")
-      .mockResolvedValueOnce("alpha");
-
-    const result = await CreatePrompt.promptForMissingCreateArgs(
-      {
-        ticket: undefined,
-        type: undefined,
-        repoIds: [],
-        base: undefined,
-        availableRepos: [{ id: "alpha", name: "alpha" }],
-      },
-      { ask }
-    );
-
-    expect(result).toEqual({
-      ticket: "REPROMPT-789",
-      type: "feat",
-      repoIds: ["alpha"],
-      base: undefined,
-    });
-    expect(ask).toHaveBeenCalledTimes(4);
-    expect(logSpy).toHaveBeenCalledWith("Unknown repo id: missing");
-  });
-
-  it("fails before creating anything when the ticket directory already exists", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-    const ticketDirectory = path.join(tempHome, "worktrees", "TICKET-321");
-    mkdirSync(ticketDirectory, {
-      recursive: true,
-    });
-    const sentinelPath = path.join(ticketDirectory, "keep.txt");
-    writeFileSync(sentinelPath, "keep\n");
-
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    const exitCode = await runCli([
-      "create",
-      "--ticket",
-      "TICKET-321",
-      "--type",
-      "feat",
-      "--repo",
-      localRepoId(alpha.tempRemote),
-    ]);
-
-    expect(exitCode).toBe(1);
-    expect(errorSpy).toHaveBeenNthCalledWith(
-      1,
-      `A workspace directory already exists for ticket TICKET-321: ${ticketDirectory}\nPreserve its contents and run outpost doctor --json to inspect incomplete or interrupted creation. A directory alone is never adopted or repaired.`
-    );
-    expect(readFileSync(sentinelPath, "utf8")).toBe("keep\n");
-  });
-
-  it("creates the worktree, branch, relative manifest and AGENTS.md before the manifest", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-    await runCli(["init"]);
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-    const ticketDirectory = path.join(tempHome, "worktrees", "ABC-999");
-    const agentsPath = path.join(ticketDirectory, "AGENTS.md");
-    const worktreePath = path.join(ticketDirectory, path.basename(alpha.tempRepo));
-    const writeManifest = WorkspaceManifest.writeManifest;
-    let agentsBeforeManifest: boolean | undefined;
-    vi.spyOn(WorkspaceManifest, "writeManifest").mockImplementation((...args) => {
-      agentsBeforeManifest ??= existsSync(agentsPath);
-      return writeManifest(...args);
-    });
-
-    const exitCode = await runCli([
-      "create",
-      "--ticket",
-      "ABC-999",
-      "--type",
-      "chore",
-      "--repo",
-      localRepoId(alpha.tempRemote),
-    ]);
-
-    expect(exitCode).toBe(0);
-    expect(existsSync(worktreePath)).toBe(true);
-    expect(await currentBranch(worktreePath)).toBe("chore/ABC-999");
-    expect(agentsBeforeManifest).toBe(true);
-    const agents = readFileSync(agentsPath, "utf8");
-    expect(agents.startsWith("<!-- outpost:workspace-agents sha256=")).toBe(true);
-    expect(agents).toContain("ABC-999");
-    expect(agents).toContain(path.basename(alpha.tempRepo));
-    const manifest = JSON.parse(
-      readFileSync(path.join(tempHome, "workspaces", "ABC-999.json"), "utf8")
-    );
-    expect(manifest).toMatchObject({
-      ticket: "ABC-999",
-      type: "chore",
-      branch: "chore/ABC-999",
-      workspacePath: "ABC-999",
-      createdAt: expect.any(String),
-      repositories: [
-        {
-          id: localRepoId(alpha.tempRemote),
-          name: path.basename(alpha.tempRepo),
-          base: "main",
-          managedPath: expect.any(String),
-          worktreePath: path.basename(alpha.tempRepo),
-        },
+    expect(readFileSync(path.join(folder, "AGENTS.md"), "utf8")).toContain("feat/TCK-1234");
+    expect(readJson(path.join(home, "workspaces", "TCK-1234.json"))).toMatchObject({
+      version: 9,
+      branch: "feat/TCK-1234",
+      members: [
+        { id: "pricing-service", state: "active" },
+        { id: "user-service", state: "active" },
       ],
     });
-    expect(manifest.repositories).toHaveLength(1);
-    expect(path.isAbsolute(manifest.repositories[0].managedPath)).toBe(false);
   });
 
-  it("plans with --dry-run without writing worktrees, manifest, lock or AGENTS.md", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-    await runCli(["init"]);
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-    const infoSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
-
-    const exitCode = await runCli([
-      "create",
-      "--ticket",
-      "DRY-101",
-      "--type",
-      "feat",
-      "--repo",
-      localRepoId(alpha.tempRemote),
-      "--dry-run",
-    ]);
-
-    expect(exitCode).toBe(0);
-    expect(infoSpy).toHaveBeenNthCalledWith(4, "dry run: true");
-    expect(existsSync(path.join(tempHome, "worktrees", "DRY-101"))).toBe(false);
-    expect(existsSync(path.join(tempHome, "workspaces", "DRY-101.json"))).toBe(false);
-    expect(existsSync(path.join(tempHome, "workspaces", ".dry-101.lock"))).toBe(false);
+  it("fetches the latest base on every online create, reusing each store", async () => {
+    const { home, remotes } = await registered("svc");
+    await ok("create", "A-1", "--repo", "svc");
+    const storeId = git(storeOf(home, "svc"), "rev-parse", "--git-dir");
+    const newer = remotes.svc?.push("change.txt", "new\n") as string;
+    const second = await ok("create", "A-2", "--repo", "svc", "--type", "fix");
+    expect(second.branch).toBe("fix/A-2");
+    expect(second.members[0].baseCommit).toBe(newer);
+    expect(git(storeOf(home, "svc"), "rev-parse", "--git-dir")).toBe(storeId);
   });
 
-  it("prints create output as json", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-
-    const infoSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
-
-    const exitCode = await runCli([
-      "create",
-      "--ticket",
-      "JSON-42",
-      "--type",
-      "feat",
-      "--repo",
-      localRepoId(alpha.tempRemote),
-      "--json",
-    ]);
-    const output = infoSpy.mock.calls[0]?.[0] as string;
-
-    expect(exitCode).toBe(0);
-    expect(infoSpy).toHaveBeenCalledTimes(1);
-    expect(output).toContain('"command": "create"');
-    expect(output).toContain('"ticket": "JSON-42"');
-    expect(output).toContain('"branch": "feat/JSON-42"');
-    expect(output).toContain(`"ticketDirectory": "${path.join(tempHome, "worktrees", "JSON-42")}"`);
-    expect(output).toContain(`"repoId": "${localRepoId(alpha.tempRemote)}"`);
-    expect(output).toContain(
-      `"path": "${path.join(tempHome, "worktrees", "JSON-42", path.basename(alpha.tempRepo))}"`
-    );
-    expect(output).toContain('"base": "main"');
-    expect(output).toContain('"dryRun": false');
-  });
-
-  it("prints create dry run output as json", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-
-    const infoSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
-
-    const exitCode = await runCli([
-      "create",
-      "--ticket",
-      "DRY-JSON-202",
-      "--type",
-      "feat",
-      "--repo",
-      localRepoId(alpha.tempRemote),
-      "--dry-run",
-      "--json",
-    ]);
-    const output = infoSpy.mock.calls[0]?.[0] as string;
-
-    expect(exitCode).toBe(0);
-    expect(output).toContain('"command": "create"');
-    expect(output).toContain('"ticket": "DRY-JSON-202"');
-    expect(output).toContain('"dryRun": true');
-  });
-
-  it("rolls back every member, AGENTS.md and the lock and reports the original manifest write error", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-    await runCli(["init"]);
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    const beta = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-    await runCli(["repo", "add", beta.tempRepo]);
-    vi.spyOn(WorkspaceManifest, "writeManifest").mockImplementation(() =>
-      Effect.fail(
-        new WorkspaceManifest.ManifestError({ message: "Simulated manifest write failure" })
-      )
-    );
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    const exitCode = await runCli([
-      "create",
-      "--ticket",
-      "ROLLBACK-1",
-      "--type",
-      "feat",
-      "--repo",
-      localRepoId(alpha.tempRemote),
-      "--repo",
-      localRepoId(beta.tempRemote),
-    ]);
-
-    expect(exitCode).toBe(1);
-    expect(errorSpy.mock.calls.map((call) => call[0]).join("\n")).toContain(
-      "Simulated manifest write failure"
-    );
-    const ticketDirectory = path.join(tempHome, "worktrees", "ROLLBACK-1");
-    expect(existsSync(path.join(ticketDirectory, "AGENTS.md"))).toBe(false);
-    expect(existsSync(ticketDirectory)).toBe(false);
-    expect(existsSync(path.join(tempHome, "workspaces", "ROLLBACK-1.json"))).toBe(false);
-    expect(existsSync(path.join(tempHome, "workspaces", ".rollback-1.lock"))).toBe(false);
-    const { repos } = readRegistry(tempHome);
-    expect(repos).toHaveLength(2);
-    for (const repo of repos)
-      expect(
-        execFileSync(
-          "git",
-          ["--git-dir", repo.managedRepoPath, "branch", "--list", "feat/ROLLBACK-1"],
-          {
-            encoding: "utf8",
-          }
-        )
-      ).toBe("");
-  });
-
-  it("preserves residual files created during a failed create rollback", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-
-    const ticketDirectory = path.join(tempHome, "worktrees", "ROLLBACK-RESIDUAL");
-    const sentinelPath = path.join(ticketDirectory, "keep.txt");
-
-    vi.spyOn(WorkspaceManifest, "writeManifest").mockImplementation(() => {
-      writeFileSync(sentinelPath, "keep\n");
-      return Effect.fail(
-        new WorkspaceManifest.ManifestError({
-          message: "Simulated manifest write failure",
-        })
-      );
+  it("follows the remote HEAD by default and honors repository and explicit bases", async () => {
+    const home = useHome();
+    const remote = createRemote("app", { branches: ["develop", "release"], head: "develop" });
+    await ok("repo", "add", remote.url);
+    const followed = await ok("create", "B-1", "--repo", "app");
+    expect(followed.members[0]).toMatchObject({
+      base: "develop",
+      baseCommit: git(remote.bare, "rev-parse", "develop"),
     });
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    const exitCode = await runCli([
+    await ok("repo", "set", "app", "--base", "release");
+    expect((await ok("create", "B-2", "--repo", "app")).members[0].base).toBe("release");
+    const explicit = await ok(
       "create",
-      "--ticket",
-      "ROLLBACK-RESIDUAL",
-      "--type",
-      "feat",
+      "B-3",
       "--repo",
-      localRepoId(alpha.tempRemote),
-    ]);
-
-    expect(exitCode).toBe(1);
-    expect(readFileSync(sentinelPath, "utf8")).toBe("keep\n");
-    expect(existsSync(path.join(ticketDirectory, path.basename(alpha.tempRepo)))).toBe(false);
-  });
-
-  it("rejects concurrent create for the same ticket", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-
-    const createPromise1 = runCli([
-      "create",
-      "--ticket",
-      "CONCURRENT",
-      "--type",
-      "feat",
-      "--repo",
-      localRepoId(alpha.tempRemote),
-    ]);
-
-    const createPromise2 = runCli([
-      "create",
-      "--ticket",
-      "CONCURRENT",
-      "--type",
-      "fix",
-      "--repo",
-      localRepoId(alpha.tempRemote),
-    ]);
-
-    const [exitCode1, exitCode2] = await Promise.all([createPromise1, createPromise2]);
-
-    const successCodes = [exitCode1, exitCode2].filter((c) => c === 0);
-    const failCodes = [exitCode1, exitCode2].filter((c) => c === 1);
-
-    expect(successCodes.length).toBe(1);
-    expect(failCodes.length).toBe(1);
-
-    const manifestPath = path.join(tempHome, "workspaces", "CONCURRENT.json");
-    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-    const worktreePath = path.join(
-      tempHome,
-      "worktrees",
-      "CONCURRENT",
-      path.basename(alpha.tempRepo)
+      "app",
+      "--base",
+      "main",
+      "--branch",
+      "spike/custom"
     );
-
-    expect(existsSync(worktreePath)).toBe(true);
-    expect(await currentBranch(worktreePath)).toBe(manifest.branch);
-  });
-
-  it("serializes concurrent portable ticket aliases", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-
-    const [upperExitCode, lowerExitCode] = await Promise.all([
-      runCli([
-        "create",
-        "--ticket",
-        "PORTABLE-ALIAS",
-        "--type",
-        "feat",
-        "--repo",
-        localRepoId(alpha.tempRemote),
-      ]),
-      runCli([
-        "create",
-        "--ticket",
-        "portable-alias",
-        "--type",
-        "fix",
-        "--repo",
-        localRepoId(alpha.tempRemote),
-      ]),
-    ]);
-
-    expect([upperExitCode, lowerExitCode].sort()).toEqual([0, 1]);
-
-    const manifests = ["PORTABLE-ALIAS", "portable-alias"].filter((ticket) =>
-      existsSync(path.join(tempHome, "workspaces", `${ticket}.json`))
+    expect(explicit).toMatchObject({ branch: "spike/custom", members: [{ base: "main" }] });
+    expect(git(path.join(home, "worktrees", "B-3", "app"), "branch", "--show-current")).toBe(
+      "spike/custom"
     );
-    expect(manifests).toHaveLength(1);
-
-    const winningTicket = manifests[0];
-    const worktreePath = path.join(
-      tempHome,
-      "worktrees",
-      winningTicket,
-      path.basename(alpha.tempRepo)
-    );
-    expect(existsSync(worktreePath)).toBe(true);
   });
 
-  it("reports clear diagnostic when a lock exists for the ticket", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-
-    const workspacesDir = path.join(tempHome, "workspaces");
-    mkdirSync(workspacesDir, { recursive: true });
-    const lockPath = path.join(workspacesDir, ".stale-lock.lock");
-    writeFileSync(lockPath, "", { flag: "wx" });
-
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    const exitCode = await runCli([
-      "create",
-      "--ticket",
-      "STALE-LOCK",
-      "--type",
-      "feat",
-      "--repo",
-      localRepoId(alpha.tempRemote),
-    ]);
-
-    expect(exitCode).toBe(1);
-    expect(errorSpy.mock.calls[0]?.[0]).toContain("is locked by another operation");
-  });
-
-  it("rejects create when a manifest already exists for the ticket", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-
-    await runCli([
-      "create",
-      "--ticket",
-      "EXISTING-MANIFEST",
-      "--type",
-      "feat",
-      "--repo",
-      localRepoId(alpha.tempRemote),
-    ]);
-
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    const exitCode = await runCli([
-      "create",
-      "--ticket",
-      "EXISTING-MANIFEST",
-      "--type",
-      "fix",
-      "--repo",
-      localRepoId(alpha.tempRemote),
-    ]);
-
-    expect(exitCode).toBe(1);
-    expect(errorSpy.mock.calls[0]?.[0]).toContain("workspace manifest already exists");
-  });
-
-  it("rejects create when a portable ticket collision exists in manifests", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-
-    await runCli([
-      "create",
-      "--ticket",
-      "case-ticket",
-      "--type",
-      "feat",
-      "--repo",
-      localRepoId(alpha.tempRemote),
-    ]);
-
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    const exitCode = await runCli([
-      "create",
-      "--ticket",
-      "CASE-TICKET",
-      "--type",
-      "fix",
-      "--repo",
-      localRepoId(alpha.tempRemote),
-    ]);
-
-    expect(exitCode).toBe(1);
-    expect(errorSpy.mock.calls[0]?.[0]).toContain("Ticket identity collision");
-  });
-
-  it("rejects create when the target branch already exists", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-
-    const { execFileSync } = await import("node:child_process");
-    const registry = JSON.parse(readFileSync(path.join(tempHome, "repos.json"), "utf8"));
-    const managedRepo = registry.repos.find(
-      (r: { id: string }) => r.id === localRepoId(alpha.tempRemote)
-    );
-
-    execFileSync("git", [
-      "--git-dir",
-      managedRepo.managedRepoPath,
-      "branch",
-      "feat/BRANCH-EXISTS",
-      "HEAD",
-    ]);
-
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    const exitCode = await runCli([
-      "create",
-      "--ticket",
-      "BRANCH-EXISTS",
-      "--type",
-      "feat",
-      "--repo",
-      localRepoId(alpha.tempRemote),
-    ]);
-
-    expect(exitCode).toBe(1);
-    expect(errorSpy.mock.calls[0]?.[0]).toContain("already exists for repo");
-  });
-
-  it("rejects repos whose worktree names have a real case collision", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({
-      defaultBranch: "main",
-      repoName: "CaseRepo",
+  it("fails without falling back when the remote cannot be fetched, then works offline from the cache", async () => {
+    const { home, remotes } = await registered("svc");
+    await ok("create", "C-1", "--repo", "svc");
+    const cached = git(remotes.svc?.bare as string, "rev-parse", "main");
+    remotes.svc?.push("later.txt", "later\n");
+    rmSync(remotes.svc?.bare as string, { recursive: true, force: true });
+    expect(await fail("create", "C-2", "--repo", "svc")).toMatchObject({ reason: "fetch-failed" });
+    expect(existsSync(path.join(home, "worktrees", "C-2"))).toBe(false);
+    expect(existsSync(path.join(home, "workspaces", "C-2.json"))).toBe(false);
+    const offline = await ok("create", "C-2", "--repo", "svc", "--offline");
+    expect(offline).toMatchObject({
+      offline: true,
+      members: [{ base: "main", baseCommit: cached, fetched: false }],
     });
-    const beta = await createManagedRepoFixture({
-      defaultBranch: "main",
-      repoName: "caserepo",
-    });
-    await runCli(["repo", "add", alpha.tempRepo]);
-    await runCli(["repo", "add", beta.tempRepo]);
-
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    const exitCode = await runCli([
-      "create",
-      "--ticket",
-      "WORKTREE-CASE-COLLISION",
-      "--type",
-      "feat",
-      "--repo",
-      localRepoId(alpha.tempRemote),
-      "--repo",
-      localRepoId(beta.tempRemote),
-    ]);
-
-    expect(exitCode).toBe(1);
-    expect(errorSpy.mock.calls[0]?.[0]).toContain("same portable worktree path");
-    expect(existsSync(path.join(tempHome, "worktrees", "WORKTREE-CASE-COLLISION"))).toBe(false);
-  });
-
-  it("rollback preserves residual files and removes AGENTS.md", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-
-    const ticketDirectory = path.join(tempHome, "worktrees", "ROLLBACK-RESIDUAL-AGENTS");
-    const sentinelPath = path.join(ticketDirectory, "keep.txt");
-
-    vi.spyOn(WorkspaceManifest, "writeManifest").mockImplementation(() => {
-      writeFileSync(sentinelPath, "keep\n");
-      return Effect.fail(
-        new WorkspaceManifest.ManifestError({
-          message: "Simulated manifest write failure",
-        })
-      );
-    });
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    const exitCode = await runCli([
-      "create",
-      "--ticket",
-      "ROLLBACK-RESIDUAL-AGENTS",
-      "--type",
-      "feat",
-      "--repo",
-      localRepoId(alpha.tempRemote),
-    ]);
-
-    expect(exitCode).toBe(1);
-    expect(readFileSync(sentinelPath, "utf8")).toBe("keep\n");
-
-    const agentsPath = path.join(ticketDirectory, "AGENTS.md");
-    expect(existsSync(agentsPath)).toBe(false);
-
-    expect(existsSync(path.join(ticketDirectory, path.basename(alpha.tempRepo)))).toBe(false);
-  });
-
-  it("preserves and diagnoses AGENTS.md edited during rollback", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-
-    const ticket = "ROLLBACK-EDITED-AGENTS";
-    const ticketDirectory = path.join(tempHome, "worktrees", ticket);
-    const agentsPath = path.join(ticketDirectory, "AGENTS.md");
-    const editedContent = "# edited while manifest write failed\n";
-    vi.spyOn(WorkspaceManifest, "writeManifest").mockImplementation(() => {
-      writeFileSync(agentsPath, editedContent);
-      return Effect.fail(
-        new WorkspaceManifest.ManifestError({
-          message: "Simulated manifest write failure",
-        })
-      );
-    });
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
     expect(
-      await runCli([
-        "create",
-        "--ticket",
-        ticket,
-        "--type",
-        "feat",
-        "--repo",
-        localRepoId(alpha.tempRemote),
-      ])
-    ).toBe(1);
-
-    expect(readFileSync(agentsPath, "utf8")).toBe(editedContent);
-    expect(existsSync(ticketDirectory)).toBe(true);
-    expect(existsSync(path.join(tempHome, "workspaces", `${ticket}.json`))).toBe(false);
-    expect(existsSync(path.join(ticketDirectory, path.basename(alpha.tempRepo)))).toBe(false);
-    expect(errorSpy.mock.calls.map((call) => call[0]).join("\n")).toContain(
-      `Preserved AGENTS.md at ${agentsPath} because it changed during rollback`
-    );
-
-    const { execFileSync } = await import("node:child_process");
-    const managedRepoPath = readRegistry(tempHome).repos[0].managedRepoPath;
-    expect(() =>
-      execFileSync("git", [
-        "--git-dir",
-        managedRepoPath,
-        "show-ref",
-        "--verify",
-        "--quiet",
-        `refs/heads/feat/${ticket}`,
-      ])
-    ).toThrow();
+      await fail("create", "C-3", "--repo", "svc", "--offline", "--base", "develop")
+    ).toMatchObject({
+      reason: "base-missing",
+    });
   });
 
-  it("rolls back branches and worktrees when AGENTS.md writing fails", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
+  it("fails offline when nothing was cached yet and reports a missing remote base", async () => {
+    const { home } = await registered("svc");
+    expect(await fail("create", "D-1", "--repo", "svc", "--offline")).toMatchObject({
+      reason: "base-missing",
+    });
+    expect(existsSync(storeOf(home, "svc"))).toBe(false);
+    expect(await fail("create", "D-1", "--repo", "svc", "--base", "nope")).toMatchObject({
+      reason: "base-missing",
+    });
+    expect(existsSync(path.join(home, "worktrees", "D-1"))).toBe(false);
+  });
 
-    await runCli(["init"]);
+  it("previews without network access or writes", async () => {
+    const { home, remotes } = await registered("svc");
+    await ok("create", "E-1", "--repo", "svc");
+    const before = snapshot(home);
+    const remoteBefore = snapshot(remotes.svc?.bare as string);
+    const preview = await ok("create", "E-2", "--repo", "svc", "--dry-run");
+    expect(preview).toMatchObject({
+      dryRun: true,
+      members: [{ base: "remote HEAD", baseCommit: null }],
+    });
+    const offline = await ok(
+      "create",
+      "E-2",
+      "--repo",
+      "svc",
+      "--dry-run",
+      "--offline",
+      "--base",
+      "main"
+    );
+    expect(offline.members[0].baseCommit).toBe(
+      git(remotes.svc?.bare as string, "rev-parse", "main")
+    );
+    preserved(before);
+    preserved(remoteBefore);
+    expect(existsSync(path.join(home, "worktrees", "E-2"))).toBe(false);
+  });
 
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
+  it("selects repositories by tag", async () => {
+    useHome();
+    for (const [name, tag] of [
+      ["a", "web"],
+      ["b", "web"],
+      ["c", "jobs"],
+    ] as const) {
+      const remote = createRemote(name);
+      await ok("repo", "add", remote.url, "--tag", tag);
+    }
+    const created = await ok("create", "F-1", "--tag", "web");
+    expect(created.members.map((member: { id: string }) => member.id)).toEqual(["a", "b"]);
+    expect(await fail("create", "F-2", "--tag", "none")).toMatchObject({
+      reason: "invalid-arguments",
+    });
+    expect(await fail("create", "F-2", "--repo", "zzz")).toMatchObject({ reason: "repo-missing" });
+  });
 
-    const ticket = "AGENTS-WRITE-FAIL";
-    const exit = await Effect.runPromise(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const failingFs = {
-          ...fs,
-          writeFile: (
-            filePath: string,
-            data: Uint8Array,
-            options?: {
-              readonly flag?: FileSystem.OpenFlag | undefined;
-              readonly mode?: number | undefined;
-            }
-          ) =>
-            path.basename(filePath).startsWith(".AGENTS.md.")
-              ? fs.writeFile(path.join(tempHome, "missing-parent", "write-failure"), data, options)
-              : fs.writeFile(filePath, data, options),
-        };
+  it("points existing tickets to status and never adopts folders or branches", async () => {
+    const { home } = await registered("svc");
+    await ok("create", "G-1", "--repo", "svc");
+    expect(await fail("create", "G-1", "--repo", "svc")).toMatchObject({
+      reason: "workspace-exists",
+    });
+    expect(await fail("create", "g-1", "--repo", "svc")).toMatchObject({
+      reason: "workspace-exists",
+    });
+    mkdirSync(path.join(home, "worktrees", "G-2"), { recursive: true });
+    expect(await fail("create", "G-2", "--repo", "svc")).toMatchObject({
+      reason: "workspace-exists",
+    });
+    const store = storeOf(home, "svc");
+    git(store, "branch", "feat/G-3", "refs/remotes/origin/main");
+    const before = git(store, "rev-parse", "feat/G-3");
+    expect(await fail("create", "G-3", "--repo", "svc")).toMatchObject({ reason: "branch-exists" });
+    expect(git(store, "rev-parse", "feat/G-3")).toBe(before);
+    expect(existsSync(path.join(home, "worktrees", "G-3"))).toBe(false);
+    expect(
+      await fail("create", "G-4", "--repo", "svc", "--type", "fix", "--branch", "x")
+    ).toMatchObject({
+      reason: "invalid-arguments",
+    });
+    expect(await fail("create", "../G", "--repo", "svc")).toMatchObject({
+      reason: "invalid-arguments",
+    });
+  });
 
-        return yield* Effect.exit(
-          runCreate(
-            ["--ticket", ticket, "--type", "feat", "--repo", localRepoId(alpha.tempRemote)],
-            { interactive: false }
-          ).pipe(Effect.provideService(FileSystem.FileSystem, failingFs))
-        );
+  it("rolls back every member when a late step fails", async () => {
+    const { home } = await registered("a", "b");
+    vi.spyOn(Agents, "writeAgents").mockImplementation(() =>
+      Effect.fail(outpostError("operation-failed", "injected AGENTS.md failure"))
+    );
+    expect(await fail("create", "H-1", "--repo", "a", "--repo", "b")).toMatchObject({
+      reason: "operation-failed",
+      message: "injected AGENTS.md failure",
+    });
+    for (const id of ["a", "b"]) {
+      expect(branches(storeOf(home, id))).toEqual([]);
+      expect(git(storeOf(home, id), "worktree", "list", "--porcelain")).not.toContain("H-1");
+    }
+    expect(existsSync(path.join(home, "worktrees", "H-1"))).toBe(false);
+    expect(existsSync(path.join(home, "workspaces", "H-1.json"))).toBe(false);
+  });
+
+  it("rolls back confirmed members when interrupted and keeps nothing it did not create", async () => {
+    const { home } = await registered("a", "b");
+    const original = Manifest.writeManifest;
+    let reached = () => {};
+    const gate = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    vi.spyOn(Manifest, "writeManifest").mockImplementation((target, manifest) =>
+      manifest.members.some((member) => member.state === "active")
+        ? original(target, manifest).pipe(
+            Effect.andThen(Effect.sync(reached)),
+            Effect.andThen(Effect.never)
+          )
+        : original(target, manifest)
+    );
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const fiber = Effect.runFork(
+      createWorkspace({
+        ticket: "I-1",
+        repos: ["a", "b"],
+        tags: [],
+        offline: false,
+        dryRun: false,
       }).pipe(Effect.provide(NodeServices.layer))
     );
-
-    expect(Exit.isFailure(exit)).toBe(true);
-    const ticketDirectory = path.join(tempHome, "worktrees", ticket);
-    expect(existsSync(ticketDirectory)).toBe(false);
-    expect(existsSync(path.join(tempHome, "workspaces", `${ticket}.json`))).toBe(false);
-
-    const { execFileSync } = await import("node:child_process");
-    const managedRepoPath = readRegistry(tempHome).repos[0].managedRepoPath;
-    expect(() =>
-      execFileSync("git", [
-        "--git-dir",
-        managedRepoPath,
-        "show-ref",
-        "--verify",
-        "--quiet",
-        `refs/heads/feat/${ticket}`,
-      ])
-    ).toThrow();
-    const registrations = execFileSync(
-      "git",
-      ["--git-dir", managedRepoPath, "worktree", "list", "--porcelain"],
-      { encoding: "utf8" }
-    );
-    expect(registrations).not.toContain(ticketDirectory);
+    await gate;
+    expect(existsSync(path.join(home, "worktrees", "I-1", "a"))).toBe(true);
+    await Effect.runPromise(Fiber.interrupt(fiber));
+    vi.restoreAllMocks();
+    for (const id of ["a", "b"]) expect(branches(storeOf(home, id))).toEqual([]);
+    expect(existsSync(path.join(home, "worktrees", "I-1"))).toBe(false);
+    expect(existsSync(path.join(home, "workspaces", "I-1.json"))).toBe(false);
+    expect(existsSync(path.join(home, ".mutation.lock"))).toBe(false);
   });
-});
-
-it("retains named-remote privacy even when create arguments are invalid", async () => {
-  for (const args of [
-    ["--remote", "secret-value", "--unknown"],
-    ["--remote=secret-value", "--base-source=fresh-remote", "--unknown"],
-  ]) {
-    const result = await Effect.runPromise(
-      Effect.result(runCreate(args, { interactive: false })).pipe(
-        Effect.provide(NodeServices.layer)
-      )
-    );
-    expect(result._tag).toBe("Failure");
-    if (result._tag !== "Failure") throw new Error("Expected refusal");
-    expect(result.failure.message).toContain(
-      args.some((arg) => arg.includes("fresh-remote")) ? "Fresh base:" : "Cached base:"
-    );
-    expect(result.failure.message).not.toContain("secret-value");
-  }
 });

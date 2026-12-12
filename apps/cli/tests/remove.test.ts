@@ -1,0 +1,318 @@
+import { rmSync, writeFileSync } from "node:fs";
+import * as Effect from "effect/Effect";
+import { describe, expect, it, vi } from "vitest";
+import * as Git from "../src/git.ts";
+import {
+  createRemote,
+  existsSync,
+  fail,
+  git,
+  ok,
+  partial,
+  path,
+  preserved,
+  type Remote,
+  readFileSync,
+  readJson,
+  setupAfterEach,
+  snapshot,
+  storeOf,
+  useHome,
+} from "./helpers.ts";
+
+setupAfterEach();
+
+async function workspace(ticket = "TCK-1") {
+  const home = useHome();
+  const remotes: Record<string, Remote> = { a: createRemote("a"), b: createRemote("b") };
+  for (const remote of Object.values(remotes)) await ok("repo", "add", remote.url);
+  const created = await ok("create", ticket, "--repo", "a", "--repo", "b");
+  const pathOf = (id: string) => path.join(created.path, id);
+  const commit = (id: string, file = "work.txt") => {
+    writeFileSync(path.join(pathOf(id), file), `${id} ${file}\n`);
+    git(pathOf(id), "add", file);
+    git(
+      pathOf(id),
+      "-c",
+      "user.name=T",
+      "-c",
+      "user.email=t@e.invalid",
+      "commit",
+      "--quiet",
+      "-m",
+      file
+    );
+    return git(pathOf(id), "rev-parse", "HEAD");
+  };
+  /** Simulates the pull request merging: the remote's main gains the ticket commits. */
+  const merge = (id: string) => {
+    git(pathOf(id), "push", "--quiet", (remotes[id] as Remote).bare, `HEAD:refs/heads/main`);
+  };
+  const branchOf = (id: string) => {
+    try {
+      return git(
+        storeOf(home, id),
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        `refs/heads/feat/${ticket}`
+      );
+    } catch {
+      return null;
+    }
+  };
+  return {
+    home,
+    remotes,
+    created,
+    pathOf,
+    commit,
+    merge,
+    branchOf,
+    manifestFile: path.join(home, "workspaces", `${ticket}.json`),
+  };
+}
+
+describe("remove", () => {
+  it("removes clean worktrees, the folder and the record, deleting branches merged into the fetched base", async () => {
+    const w = await workspace();
+    w.commit("a");
+    w.merge("a");
+    const removed = await ok("remove", "TCK-1");
+    expect(removed).toMatchObject({ status: "removed", manifest: "deleted", leftovers: [] });
+    expect(
+      removed.members.map(
+        (m: { worktree: string; branch: { outcome: string; reason?: string } }) => [
+          m.worktree,
+          m.branch.outcome,
+          m.branch.reason,
+        ]
+      )
+    ).toEqual([
+      ["removed", "deleted", "merged"],
+      ["removed", "deleted", "merged"],
+    ]);
+    expect(existsSync(w.created.path)).toBe(false);
+    expect(existsSync(w.manifestFile)).toBe(false);
+    expect([w.branchOf("a"), w.branchOf("b")]).toEqual([null, null]);
+  });
+
+  it("keeps unmerged and squash-merged branches recorded until a later removal proves the merge", async () => {
+    const w = await workspace();
+    const tip = w.commit("a");
+    // A squash merge puts the same content on main under a different commit.
+    w.remotes.a?.push("work.txt", "a work.txt\n");
+    const first = await ok("remove", "TCK-1");
+    expect(first.members[0].branch).toMatchObject({ outcome: "kept", reason: "not-merged", tip });
+    expect(first.members[1].branch).toMatchObject({ outcome: "deleted", reason: "merged" });
+    expect(first.manifest).toBe("kept");
+    expect(existsSync(w.created.path)).toBe(false);
+    expect(readJson(w.manifestFile).members).toEqual([
+      expect.objectContaining({ id: "a", state: "retained" }),
+    ]);
+    const status = await partial("status", "TCK-1");
+    expect(status.members[0]).toMatchObject({
+      state: "retained",
+      branchTip: tip,
+      blockers: [{ code: "worktree-removed" }],
+    });
+    expect(await fail("create", "TCK-1", "--repo", "a")).toMatchObject({
+      reason: "workspace-exists",
+    });
+    expect(w.branchOf("a")).toBe(tip);
+    // The real merge lands; the next removal verifies it and finishes.
+    git(
+      storeOf(w.home, "a"),
+      "push",
+      "--quiet",
+      "--force",
+      w.remotes.a?.bare as string,
+      `${tip}:refs/heads/main`
+    );
+    const second = await ok("remove", "TCK-1");
+    expect(second).toMatchObject({
+      manifest: "deleted",
+      members: [{ branch: { outcome: "deleted", reason: "merged" } }],
+    });
+    expect(w.branchOf("a")).toBeNull();
+  });
+
+  it("keeps every branch offline or when the base cannot be fetched", async () => {
+    const w = await workspace();
+    const offline = await ok("remove", "TCK-1", "--offline");
+    expect(offline.members.map((m: { branch: { reason: string } }) => m.branch.reason)).toEqual([
+      "offline",
+      "offline",
+    ]);
+    expect(existsSync(w.created.path)).toBe(false);
+    rmSync(w.remotes.a?.bare as string, { recursive: true, force: true });
+    const retry = await ok("remove", "TCK-1");
+    expect(
+      retry.members.map((m: { branch: { outcome: string; reason?: string } }) => [
+        m.branch.outcome,
+        m.branch.reason,
+      ])
+    ).toEqual([
+      ["kept", "fetch-failed"],
+      ["deleted", "merged"],
+    ]);
+    expect(readJson(w.manifestFile).members).toEqual([
+      expect.objectContaining({ id: "a", state: "retained" }),
+    ]);
+  });
+
+  it("refuses dirty, untracked or ignored work in any member before touching any member", async () => {
+    const w = await workspace();
+    writeFileSync(path.join(w.pathOf("b"), ".gitignore"), ".env\n");
+    git(w.pathOf("b"), "add", ".gitignore");
+    git(
+      w.pathOf("b"),
+      "-c",
+      "user.name=T",
+      "-c",
+      "user.email=t@e.invalid",
+      "commit",
+      "--quiet",
+      "-m",
+      "ignore"
+    );
+    writeFileSync(path.join(w.pathOf("b"), ".env"), "SECRET=1\n");
+    const before = snapshot(w.created.path);
+    const preview = await partial("remove", "TCK-1", "--dry-run");
+    expect(preview.status).toBe("blocked");
+    expect(preview.blockers).toEqual([expect.objectContaining({ member: "b", code: "dirty" })]);
+    expect(preview.members[1].changes.ignored).toBe(1);
+    const blocked = await partial("remove", "TCK-1");
+    expect(blocked.status).toBe("blocked");
+    preserved(before);
+    expect(readFileSync(path.join(w.pathOf("b"), ".env"), "utf8")).toBe("SECRET=1\n");
+  });
+
+  it("discards work with --force but keeps unmerged branches unless each tip is approved", async () => {
+    const w = await workspace();
+    const tipA = w.commit("a");
+    const tipB = w.commit("b");
+    writeFileSync(path.join(w.pathOf("a"), "scratch.txt"), "draft\n");
+    const forced = await ok("remove", "TCK-1", "--force");
+    expect(
+      forced.members.map((m: { worktree: string; branch: { outcome: string } }) => [
+        m.worktree,
+        m.branch.outcome,
+      ])
+    ).toEqual([
+      ["removed", "kept"],
+      ["removed", "kept"],
+    ]);
+    expect([w.branchOf("a"), w.branchOf("b")]).toEqual([tipA, tipB]);
+    // Approval names an exact tip; a stale approval deletes nothing.
+    const stale = await ok(
+      "remove",
+      "TCK-1",
+      "--discard-branch",
+      `a=${"0".repeat(40)}`,
+      "--offline"
+    );
+    expect(stale.members[0].branch).toMatchObject({ outcome: "kept", reason: "approval-stale" });
+    const approved = await ok("remove", "TCK-1", "--discard-branch", `a=${tipA}`, "--offline");
+    expect(
+      approved.members.map((m: { branch: { outcome: string; reason: string } }) => [
+        m.branch.outcome,
+        m.branch.reason,
+      ])
+    ).toEqual([
+      ["deleted", "approved"],
+      ["kept", "offline"],
+    ]);
+    expect([w.branchOf("a"), w.branchOf("b")]).toEqual([null, tipB]);
+    expect(await fail("remove", "TCK-1", "--discard-branch", `zzz=${tipB}`)).toMatchObject({
+      reason: "invalid-arguments",
+    });
+    expect(await fail("remove", "TCK-1", "--discard-branch", "b=abc")).toMatchObject({
+      reason: "invalid-arguments",
+    });
+  });
+
+  it("never removes locked or foreign worktrees, even with --force", async () => {
+    const w = await workspace();
+    git(storeOf(w.home, "a"), "worktree", "lock", w.pathOf("a"));
+    const locked = await partial("remove", "TCK-1", "--force");
+    expect(locked.blockers).toEqual([expect.objectContaining({ member: "a", code: "locked" })]);
+    git(storeOf(w.home, "a"), "worktree", "unlock", w.pathOf("a"));
+    rmSync(w.pathOf("b"), { recursive: true, force: true });
+    git(w.created.path, "init", "--quiet", "b");
+    writeFileSync(path.join(w.pathOf("b"), "mine.txt"), "user\n");
+    const foreign = await partial("remove", "TCK-1", "--force");
+    expect(foreign.blockers).toEqual([expect.objectContaining({ member: "b", code: "foreign" })]);
+    expect(existsSync(w.pathOf("a"))).toBe(true);
+    expect(readFileSync(path.join(w.pathOf("b"), "mine.txt"), "utf8")).toBe("user\n");
+  });
+
+  it("needs --force for a modified AGENTS.md and never deletes unrecognized folder contents", async () => {
+    const w = await workspace();
+    const agents = path.join(w.created.path, "AGENTS.md");
+    writeFileSync(agents, `${readFileSync(agents, "utf8")}\nmy notes\n`);
+    writeFileSync(path.join(w.created.path, "notes.md"), "keep me\n");
+    expect((await partial("remove", "TCK-1")).blockers).toEqual([
+      expect.objectContaining({ code: "agents-modified" }),
+    ]);
+    const removed = await ok("remove", "TCK-1", "--force");
+    expect(removed).toMatchObject({ manifest: "deleted", leftovers: ["notes.md"] });
+    expect(readFileSync(path.join(w.created.path, "notes.md"), "utf8")).toBe("keep me\n");
+    expect(existsSync(agents)).toBe(false);
+  });
+
+  it("previews without fetching or writing", async () => {
+    const w = await workspace();
+    w.commit("a");
+    // Git may refresh index stat data; Outpost records and refs must not change.
+    const refs = () => git(storeOf(w.home, "a"), "for-each-ref");
+    const before = {
+      records: snapshot(path.join(w.home, "workspaces")),
+      remote: snapshot(w.remotes.a?.bare as string),
+      refs: refs(),
+    };
+    const preview = await ok("remove", "TCK-1", "--dry-run");
+    expect(preview).toMatchObject({ status: "preview", manifest: "kept" });
+    expect(
+      preview.members.map((m: { worktree: string; branch: { outcome: string } }) => [
+        m.worktree,
+        m.branch.outcome,
+      ])
+    ).toEqual([
+      ["would-remove", "verify-on-removal"],
+      ["would-remove", "verify-on-removal"],
+    ]);
+    preserved(before.records);
+    preserved(before.remote);
+    expect(refs()).toBe(before.refs);
+    expect(existsSync(w.pathOf("a"))).toBe(true);
+  });
+
+  it("records progress so a failed member can be retried without redoing completed ones", async () => {
+    const w = await workspace();
+    const real = Git.gitResult;
+    const spy = vi.spyOn(Git, "gitResult").mockImplementation((cwd, args, options) =>
+      args[0] === "worktree" && args[1] === "remove" && args.at(-1) === w.pathOf("b")
+        ? Effect.succeed({
+            exitCode: 1,
+            stdout: "",
+            stdoutTruncated: false,
+            stderr: "injected failure",
+          })
+        : real(cwd, args, options)
+    );
+    const failed = await partial("remove", "TCK-1");
+    expect(failed).toMatchObject({ status: "partial", manifest: "kept" });
+    expect(failed.members.map((m: { worktree: string }) => m.worktree)).toEqual([
+      "removed",
+      "kept",
+    ]);
+    expect(readJson(w.manifestFile).members).toEqual([
+      expect.objectContaining({ id: "b", state: "active" }),
+    ]);
+    expect(w.branchOf("a")).toBeNull();
+    spy.mockRestore();
+    expect(await ok("remove", "TCK-1")).toMatchObject({ status: "removed", manifest: "deleted" });
+    expect(existsSync(w.created.path)).toBe(false);
+  });
+});

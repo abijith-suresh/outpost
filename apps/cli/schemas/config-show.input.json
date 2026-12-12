@@ -13,8 +13,7 @@
     "options": {
       "type": "object",
       "additionalProperties": false,
-      "properties": {},
-      "required": []
+      "properties": {}
     }
   }
 }

@@ -1,0 +1,498 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "enum": [true]
+        },
+        "command": {
+          "type": "string",
+          "enum": ["remove"]
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "ticket": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "dryRun": {
+              "type": "boolean"
+            },
+            "status": {
+              "type": "string",
+              "enum": ["preview", "blocked", "removed", "partial"]
+            },
+            "blockers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "member": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "code": {
+                    "type": "string",
+                    "enum": [
+                      "dirty",
+                      "agents-modified",
+                      "foreign",
+                      "locked",
+                      "unknown",
+                      "unconfirmed"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "required": ["member", "code", "message"],
+                "additionalProperties": true
+              }
+            },
+            "members": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "store": {
+                    "type": "string"
+                  },
+                  "worktree": {
+                    "type": "string",
+                    "enum": ["removed", "would-remove", "absent", "kept"]
+                  },
+                  "changes": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "staged": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "unstaged": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "untracked": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "conflicted": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "ignored": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": ["staged", "unstaged", "untracked", "conflicted", "ignored"],
+                        "additionalProperties": true
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "branch": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "tip": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "base": {
+                        "type": "string"
+                      },
+                      "outcome": {
+                        "type": "string",
+                        "enum": ["deleted", "would-delete", "verify-on-removal", "kept", "missing"]
+                      },
+                      "reason": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "merged",
+                              "approved",
+                              "not-merged",
+                              "offline",
+                              "fetch-failed",
+                              "target-missing",
+                              "checked-out",
+                              "approval-stale",
+                              "pending"
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": ["name", "tip", "base", "outcome"],
+                    "additionalProperties": true
+                  }
+                },
+                "required": ["id", "path", "store", "worktree", "changes", "branch"],
+                "additionalProperties": true
+              }
+            },
+            "agents": {
+              "type": "string",
+              "enum": ["missing", "generated", "modified"]
+            },
+            "leftovers": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "manifest": {
+              "type": "string",
+              "enum": ["deleted", "kept"]
+            }
+          },
+          "required": [
+            "ticket",
+            "path",
+            "dryRun",
+            "status",
+            "blockers",
+            "members",
+            "agents",
+            "leftovers",
+            "manifest"
+          ],
+          "additionalProperties": true
+        },
+        "exitCode": {
+          "type": "number",
+          "enum": [0]
+        }
+      },
+      "required": ["ok", "command", "data", "exitCode"],
+      "additionalProperties": true
+    },
+    {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "enum": [false]
+        },
+        "command": {
+          "type": "string",
+          "enum": ["remove"]
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "ticket": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "dryRun": {
+              "type": "boolean"
+            },
+            "status": {
+              "type": "string",
+              "enum": ["preview", "blocked", "removed", "partial"]
+            },
+            "blockers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "member": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "code": {
+                    "type": "string",
+                    "enum": [
+                      "dirty",
+                      "agents-modified",
+                      "foreign",
+                      "locked",
+                      "unknown",
+                      "unconfirmed"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "required": ["member", "code", "message"],
+                "additionalProperties": true
+              }
+            },
+            "members": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "store": {
+                    "type": "string"
+                  },
+                  "worktree": {
+                    "type": "string",
+                    "enum": ["removed", "would-remove", "absent", "kept"]
+                  },
+                  "changes": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "staged": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "unstaged": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "untracked": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "conflicted": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "ignored": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": ["staged", "unstaged", "untracked", "conflicted", "ignored"],
+                        "additionalProperties": true
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "branch": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "tip": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "base": {
+                        "type": "string"
+                      },
+                      "outcome": {
+                        "type": "string",
+                        "enum": ["deleted", "would-delete", "verify-on-removal", "kept", "missing"]
+                      },
+                      "reason": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "merged",
+                              "approved",
+                              "not-merged",
+                              "offline",
+                              "fetch-failed",
+                              "target-missing",
+                              "checked-out",
+                              "approval-stale",
+                              "pending"
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": ["name", "tip", "base", "outcome"],
+                    "additionalProperties": true
+                  }
+                },
+                "required": ["id", "path", "store", "worktree", "changes", "branch"],
+                "additionalProperties": true
+              }
+            },
+            "agents": {
+              "type": "string",
+              "enum": ["missing", "generated", "modified"]
+            },
+            "leftovers": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "manifest": {
+              "type": "string",
+              "enum": ["deleted", "kept"]
+            }
+          },
+          "required": [
+            "ticket",
+            "path",
+            "dryRun",
+            "status",
+            "blockers",
+            "members",
+            "agents",
+            "leftovers",
+            "manifest"
+          ],
+          "additionalProperties": true
+        },
+        "exitCode": {
+          "type": "number",
+          "enum": [1]
+        }
+      },
+      "required": ["ok", "command", "data", "exitCode"],
+      "additionalProperties": true
+    },
+    {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "enum": [false]
+        },
+        "command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "enum": [
+                "INVALID_ARGUMENT",
+                "UNKNOWN_COMMAND",
+                "CREATE_FAILED",
+                "STATUS_FAILED",
+                "LIST_FAILED",
+                "REMOVE_FAILED",
+                "REPO_ADD_FAILED",
+                "REPO_LIST_FAILED",
+                "REPO_SET_FAILED",
+                "REPO_REMOVE_FAILED",
+                "CONFIG_FAILED",
+                "GUIDANCE_FAILED",
+                "DOCTOR_FAILED"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "lock-held",
+                "dirty-worktree",
+                "repo-missing",
+                "repo-exists",
+                "repo-in-use",
+                "ambiguous-remote",
+                "workspace-missing",
+                "workspace-exists",
+                "branch-exists",
+                "fetch-failed",
+                "base-missing",
+                "unsupported-state",
+                "invalid-arguments",
+                "invalid-state",
+                "operation-failed"
+              ]
+            },
+            "retryable": {
+              "type": "boolean"
+            },
+            "action": {
+              "type": "string"
+            }
+          },
+          "required": ["code", "message", "reason", "retryable", "action"],
+          "additionalProperties": true
+        },
+        "exitCode": {
+          "type": "number",
+          "enum": [1]
+        }
+      },
+      "required": ["ok", "command", "error", "exitCode"],
+      "additionalProperties": true
+    }
+  ]
+}

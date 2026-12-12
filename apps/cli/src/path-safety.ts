@@ -2,12 +2,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { ErrorDetailFields, reasonDetails } from "./error-details.js";
-
-export class PathSafetyError extends Schema.TaggedError<PathSafetyError>()("PathSafetyError", {
-  ...ErrorDetailFields,
-  message: Schema.String,
-}) {}
+import { reasonDetails } from "./error-reasons.js";
+import { OutpostError } from "./outpost-error.js";
 
 export function containsAsciiControlCharacter(value: string): boolean {
   for (const character of value) {
@@ -42,11 +38,11 @@ export function semanticIdentifierSchema(label: string) {
 export function validateSemanticIdentifier(
   label: string,
   value: string
-): Effect.Effect<void, PathSafetyError> {
+): Effect.Effect<void, OutpostError> {
   const message = getSemanticIdentifierError(label, value);
 
   return message
-    ? Effect.fail(new PathSafetyError({ ...reasonDetails("invalid-arguments"), message }))
+    ? Effect.fail(new OutpostError({ ...reasonDetails("invalid-arguments"), message }))
     : Effect.void;
 }
 
@@ -54,10 +50,10 @@ export function validatePathSegment(
   label: string,
   value: string,
   options: { allowTraversalSegments?: boolean } = {}
-): Effect.Effect<void, PathSafetyError> {
+): Effect.Effect<void, OutpostError> {
   if (value.includes("/") || value.includes("\\")) {
     return Effect.fail(
-      new PathSafetyError({
+      new OutpostError({
         ...reasonDetails("invalid-arguments"),
         message: `${label} may not contain path separators.`,
       })
@@ -66,7 +62,7 @@ export function validatePathSegment(
 
   if (!options.allowTraversalSegments && (value === "." || value === "..")) {
     return Effect.fail(
-      new PathSafetyError({
+      new OutpostError({
         ...reasonDetails("invalid-arguments"),
         message: `${label} may not contain path traversal.`,
       })
@@ -79,7 +75,7 @@ export function validatePathSegment(
 export function resolvePathWithinRoot(
   root: string,
   ...segments: ReadonlyArray<string>
-): Effect.Effect<string, PathSafetyError, Path.Path> {
+): Effect.Effect<string, OutpostError, Path.Path> {
   return Effect.gen(function* () {
     const path = yield* Path.Path;
     const resolvedRoot = path.resolve(root);
@@ -92,7 +88,7 @@ export function resolvePathWithinRoot(
 
     if (isOutsideRoot) {
       return yield* Effect.fail(
-        new PathSafetyError({
+        new OutpostError({
           ...reasonDetails("invalid-arguments"),
           message: `Path must remain within ${resolvedRoot}: ${resolvedPath}`,
         })
@@ -133,7 +129,7 @@ export function validateWorktreeGuidancePath(workspaceDirectory: string, worktre
     const reserved = yield* getCanonicalPortablePathKey(path.join(workspaceDirectory, "AGENTS.md"));
     if (candidate === reserved)
       return yield* Effect.fail(
-        new PathSafetyError({
+        new OutpostError({
           ...reasonDetails("invalid-state"),
           message: `Worktree collides with reserved generated path AGENTS.md: ${worktreePath}`,
         })
@@ -151,7 +147,7 @@ export function validatePortableFilename(label: string, value: string) {
         /[ .]$/.test(value) ||
         /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(value)
         ? Effect.fail(
-            new PathSafetyError({
+            new OutpostError({
               ...reasonDetails("invalid-arguments"),
               message: `${label} must be a portable Windows filename: ${value}`,
             })

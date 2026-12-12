@@ -7,55 +7,53 @@
     "arguments": {
       "type": "object",
       "additionalProperties": false,
-      "properties": {},
-      "required": []
+      "properties": {
+        "ticket": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "maxItems": 1
+        }
+      },
+      "required": ["ticket"]
     },
     "options": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "--remote": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "minItems": 1,
-          "maxItems": 1
-        },
-        "--ticket": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "minItems": 1,
-          "maxItems": 1
-        },
-        "--type": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "minItems": 1,
-          "maxItems": 1
-        },
         "--repo": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           },
           "minItems": 1
         },
         "--tag": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           },
           "minItems": 1
         },
-        "--base-source": {
+        "--type": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "--branch": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
           },
           "minItems": 1,
           "maxItems": 1
@@ -63,48 +61,19 @@
         "--base": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           },
           "minItems": 1,
           "maxItems": 1
         },
-        "--reuse-branch": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "minItems": 1,
-          "maxItems": 1
+        "--offline": {
+          "const": true
         },
         "--dry-run": {
           "const": true
         }
       },
-      "required": ["--ticket", "--type"],
-      "allOf": [
-        {
-          "not": {
-            "properties": {
-              "--reuse-branch": {}
-            },
-            "required": ["--reuse-branch"],
-            "anyOf": [
-              {
-                "properties": {
-                  "--base": {}
-                },
-                "required": ["--base"]
-              },
-              {
-                "properties": {
-                  "--base-source": {}
-                },
-                "required": ["--base-source"]
-              }
-            ]
-          }
-        }
-      ],
       "anyOf": [
         {
           "properties": {

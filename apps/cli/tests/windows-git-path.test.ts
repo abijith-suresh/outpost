@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process";
 import { realpathSync, symlinkSync } from "node:fs";
-import { pathToFileURL } from "node:url";
 import { NodeServices } from "@effect/platform-node";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -9,11 +8,8 @@ import {
   administrativeNameBudget,
   sanitizedWorktreeName,
   validateWindowsCheckout,
-  validateWindowsConfiguredTransport,
   validateWindowsGitPath,
   validateWindowsGitPathLength,
-  validateWindowsLocalTransport,
-  validateWindowsManagedGitDir,
   validateWindowsWorktreePlan,
 } from "../src/windows-git-path.ts";
 import { createTempDir, mkdirSync, path, setupAfterEach, writeFileSync } from "./helpers.ts";
@@ -116,18 +112,6 @@ describe("bounded Windows Git paths", () => {
       "259 UTF-16 code units",
       "maximum 258"
     );
-    rejection(
-      await provided(validateWindowsLocalTransport(pathToFileURL(beyond).href, outer, "win32")),
-      "259 UTF-16 code units",
-      "maximum 258"
-    );
-    expect(
-      Exit.isSuccess(
-        await provided(
-          validateWindowsLocalTransport("https://example.invalid/project.git", outer, "win32")
-        )
-      )
-    ).toBe(true);
   });
 
   it("reserves config.worktree and NUL at the exact administrative bootstrap boundary", async () => {
@@ -177,7 +161,7 @@ describe("bounded Windows Git paths", () => {
     symlinkSync(target, alias, process.platform === "win32" ? "junction" : "dir");
     expect(realpathSync.native(alias)).toBe(target);
     rejection(
-      await provided(validateWindowsManagedGitDir(alias, "win32")),
+      await provided(validateWindowsGitPath(alias, "gitdir", "win32")),
       alias,
       "232 UTF-8 bytes",
       "maximum 220"
@@ -185,7 +169,7 @@ describe("bounded Windows Git paths", () => {
     const raw = `${outer}${path.sep}${`a${path.sep}..${path.sep}`.repeat(100)}short`;
     expect(path.resolve(raw)).toBe(target);
     rejection(
-      await provided(validateWindowsManagedGitDir(raw, "win32")),
+      await provided(validateWindowsGitPath(raw, "gitdir", "win32")),
       `${Buffer.byteLength(raw, "utf8")} UTF-8 bytes`,
       "maximum 220"
     );
@@ -211,43 +195,4 @@ describe("bounded Windows Git paths", () => {
       "maximum 243"
     );
   });
-
-  it("measures absent local transports without requiring their original source checkout", async () => {
-    const outer = realpathSync.native(createTempDir());
-    const source = path.join(outer, "removed source");
-    const remote = path.join(outer, "missing café.git");
-    for (const transport of [pathToFileURL(remote).href, remote, "../missing café.git"]) {
-      expect(
-        Exit.isSuccess(await provided(validateWindowsLocalTransport(transport, source, "win32")))
-      ).toBe(true);
-    }
-  });
-});
-
-it.each([
-  "http://127.0.0.1:12345/app.git",
-  "https://example.invalid/team/app.git?configured-query",
-  "ssh://git@example.invalid/team/app.git",
-  "git@example.invalid:team/app.git",
-  "x:group/repo.git",
-])(
-  "classifies configured %s as non-local on win32 without importing an identity or contacting it",
-  async (transport) => {
-    expect(
-      Exit.isSuccess(
-        await provided(validateWindowsConfiguredTransport(transport, "/unused-anchor", "win32"))
-      )
-    ).toBe(true);
-  }
-);
-it("keeps raw/canonical local configured transport budgets on win32", async () => {
-  const root = realpathSync.native(createTempDir("of-transport-"));
-  const local = path.join(root, "x".repeat(259 - root.length - 1));
-  mkdirSync(local);
-  for (const transport of [local, path.relative(root, local), pathToFileURL(local).href])
-    rejection(
-      await provided(validateWindowsConfiguredTransport(transport, root, "win32")),
-      "259 UTF-16",
-      "maximum 258"
-    );
 });

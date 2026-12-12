@@ -11,7 +11,8 @@
         "command": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           },
           "minItems": 0
         }
@@ -21,8 +22,7 @@
     "options": {
       "type": "object",
       "additionalProperties": false,
-      "properties": {},
-      "required": []
+      "properties": {}
     }
   }
 }

@@ -19,505 +19,249 @@ export interface CommandSpec {
   arguments?: readonly CommandArgument[];
   options?: readonly CommandOption[];
   mutation: boolean;
-  interactive: boolean;
   json: boolean;
   dryRun: boolean;
+  /** none: never contacts a remote. fetch: contacts remotes unless --offline or --dry-run. */
+  network: "none" | "fetch";
+  sideEffects: readonly string[];
 }
 
-function joinPath(path: readonly string[]): string {
-  return path.join(" ");
-}
+/** Version of the machine contract, independent of the npm package version. */
+export const CONTRACT_VERSION = "5.0.0";
 
-const CREATE_OPTIONS: readonly CommandOption[] = [
-  {
-    name: "--remote",
-    valueName: "name",
-    description:
-      "Explicit borrowed cached/fresh named remote; named fresh leaves tracking refs unchanged and requires borrowed-only membership",
-    required: false,
-  },
-  {
-    name: "--ticket",
-    valueName: "id",
-    description: "Ticket identifier",
-    required: true,
-  },
-  {
-    name: "--type",
-    valueName: "branch-type",
-    description: "Branch type prefix (e.g. feat, fix)",
-    required: true,
-  },
-  {
-    name: "--repo",
-    valueName: "id",
-    description: "Repository identifier (repeatable; optional with --tag)",
-    required: false,
-    repeatable: true,
-  },
-  {
-    name: "--tag",
-    valueName: "tag",
-    description: "Require every selected tag (repeatable); filters explicit IDs when combined",
-    required: false,
-    repeatable: true,
-  },
-  {
-    name: "--base-source",
-    valueName: "source",
-    description: "local, cached-remote (default) or explicit fresh-remote fetch",
-    required: false,
-  },
-  {
-    name: "--base",
-    valueName: "ref",
-    description: "Base ref (defaults to each repository's recorded managed HEAD branch)",
-    required: false,
-  },
-  {
-    name: "--reuse-branch",
-    valueName: "name",
-    description:
-      "Attach an existing owned managed local branch; incompatible with --base/--base-source",
-    required: false,
-  },
-  {
-    name: "--dry-run",
-    description: "Validate without creating",
-    required: false,
-  },
+const option = (
+  name: string,
+  description: string,
+  extra: Partial<CommandOption> = {}
+): CommandOption => ({ name, description, required: false, ...extra });
+const valued = (name: string, valueName: string, description: string, repeatable = false) =>
+  option(name, description, { valueName, ...(repeatable ? { repeatable } : {}) });
+const argument = (name: string, description: string, required = true): CommandArgument => ({
+  name,
+  description,
+  required,
+});
+
+const DRY_RUN = option("--dry-run", "Report what would happen without network access or writes");
+const SELECTION = [
+  valued("--repo", "id", "Repository id (repeatable)", true),
+  valued(
+    "--tag",
+    "tag",
+    "Select repositories carrying every tag (repeatable); filters --repo",
+    true
+  ),
 ];
+const BRANCH = [
+  valued("--type", "type", "Branch prefix for <type>/<ticket> (default feat)"),
+  valued("--branch", "name", "Exact name for the new branch instead of <type>/<ticket>"),
+  valued(
+    "--base",
+    "branch",
+    "Base branch for every member (default: repo setting, else remote HEAD)"
+  ),
+];
+
+const base = {
+  mutation: false,
+  json: true,
+  dryRun: false,
+  network: "none",
+  sideEffects: [],
+} as const;
 
 export const ALL_COMMANDS: readonly CommandSpec[] = [
   {
-    path: ["manage"],
-    description:
-      "Run the foreground human manager with bundled assets; browser opening is explicit",
-    options: [
-      {
-        name: "--port",
-        valueName: "port",
-        description: "Local loopback port (0 chooses an available port)",
-        required: false,
-      },
-      {
-        name: "--open",
-        description: "Explicitly open the pairing link in your browser",
-        required: false,
-      },
-    ],
-    mutation: false,
-    interactive: false,
-    json: false,
-    dryRun: false,
-  },
-  {
-    path: ["help"],
-    description: "Show this help output",
-    arguments: [
-      {
-        name: "command",
-        description: "Command path to show help for",
-        required: false,
-        repeatable: true,
-      },
-    ],
-    mutation: false,
-    interactive: false,
-    json: false,
-    dryRun: false,
-  },
-  {
-    path: ["describe"],
-    description: "Show command specifications",
-    arguments: [
-      {
-        name: "command",
-        description: "Command path to describe",
-        required: false,
-        repeatable: true,
-      },
-    ],
-    mutation: false,
-    interactive: false,
-    json: true,
-    dryRun: false,
-  },
-  {
-    path: ["docs"],
-    description: "Read bundled offline guidance",
-    arguments: [
-      { name: "topic", description: "overview, commands, recovery or schemas", required: false },
-    ],
-    mutation: false,
-    interactive: false,
-    json: true,
-    dryRun: false,
-  },
-  {
-    path: ["skill", "show"],
-    description: "Read the bundled portable Outpost skill",
-    mutation: false,
-    interactive: false,
-    json: true,
-    dryRun: false,
-  },
-  {
-    path: ["skill", "path"],
-    description: "Locate installed skill, reference, man and schema assets",
-    mutation: false,
-    interactive: false,
-    json: true,
-    dryRun: false,
-  },
-  {
-    path: ["skill", "export"],
-    description: "Copy the portable skill to a selected directory without overwriting",
-    arguments: [
-      {
-        name: "directory",
-        description: "Parent directory for a new outpost skill folder",
-        required: true,
-      },
-    ],
-    mutation: true,
-    interactive: false,
-    json: true,
-    dryRun: false,
-  },
-  {
-    path: ["new"],
-    description:
-      "Create a ticket workspace for managed repositories using feat/<ticket> by default; use outpost create with --base-source for registered local clones",
-    arguments: [
-      {
-        name: "ticket",
-        description: "Ticket identifier",
-        required: true,
-      },
-    ],
-    options: [
-      {
-        name: "--type",
-        valueName: "branch-type",
-        description: "Branch type prefix (defaults to feat)",
-        required: false,
-      },
-      {
-        name: "--repo",
-        valueName: "id",
-        description:
-          "Managed repository identifier (repeatable; prompts interactively when omitted)",
-        required: false,
-        repeatable: true,
-      },
-      {
-        name: "--base",
-        valueName: "ref",
-        description: "Base ref (defaults to each repository's recorded managed HEAD branch)",
-        required: false,
-      },
-      {
-        name: "--dry-run",
-        description: "Validate without creating",
-        required: false,
-      },
-    ],
-    mutation: true,
-    interactive: true,
-    json: true,
-    dryRun: true,
-  },
-  {
+    ...base,
     path: ["create"],
     description:
-      "Create worktrees; explicit local borrowed clones trust configured Git conversions",
-    options: CREATE_OPTIONS,
-    mutation: true,
-    interactive: true,
-    json: true,
-    dryRun: true,
-  },
-  {
-    path: ["guidance", "preview"],
-    description: "Preview factual workspace AGENTS.md using current settings without writing files",
-    options: CREATE_OPTIONS.filter(
-      (option) => !["--dry-run", "--reuse-branch"].includes(option.name)
-    ),
-    mutation: false,
-    interactive: false,
-    json: true,
-    dryRun: false,
-  },
-  {
-    path: ["config", "show"],
-    description: "Show validated configuration and future workspace defaults",
-    mutation: false,
-    interactive: false,
-    json: true,
-    dryRun: false,
-  },
-  {
-    path: ["config", "set"],
-    description: "Set worktreesRoot for future workspaces without moving existing workspaces",
-    arguments: [
-      { name: "key", description: "worktreesRoot", required: true },
-      { name: "value", description: "Absolute native directory path", required: true },
+      "Create a ticket folder with one new branch and worktree per repository, from freshly fetched bases",
+    arguments: [argument("ticket", "Ticket identifier, also the folder name")],
+    options: [
+      ...SELECTION,
+      ...BRANCH,
+      option("--offline", "Use cached remote-tracking bases only; fail if a base is not cached"),
+      DRY_RUN,
     ],
     mutation: true,
-    interactive: false,
-    json: true,
-    dryRun: false,
+    dryRun: true,
+    network: "fetch",
+    sideEffects: [
+      "repository-stores",
+      "remote-tracking-refs",
+      "local-branches",
+      "worktrees",
+      "workspace-metadata",
+    ],
   },
   {
-    path: ["guidance", "set"],
-    description: "Read optional global extra instructions from a UTF-8 file for future workspaces",
-    arguments: [{ name: "file", description: "UTF-8 file, at most 65536 bytes", required: true }],
+    ...base,
+    path: ["status"],
+    description: "Report each member's path, branch, base, HEAD, changes and blockers",
+    arguments: [argument("ticket", "Ticket identifier")],
+  },
+  {
+    ...base,
+    path: ["list"],
+    description: "List recorded workspaces without running Git",
+  },
+  {
+    ...base,
+    path: ["remove"],
+    description:
+      "Remove a ticket's worktrees and folder; delete branches only when merged into a freshly fetched base or approved",
+    arguments: [argument("ticket", "Ticket identifier")],
+    options: [
+      option(
+        "--force",
+        "Discard uncommitted, untracked and ignored files and a modified AGENTS.md"
+      ),
+      valued(
+        "--discard-branch",
+        "repo=commit",
+        "Delete this member's unmerged branch only while it is at this exact tip (repeatable)",
+        true
+      ),
+      option("--offline", "Do not fetch; keep every branch that is not explicitly discarded"),
+      DRY_RUN,
+    ],
     mutation: true,
-    interactive: false,
-    json: true,
-    dryRun: false,
+    dryRun: true,
+    network: "fetch",
+    sideEffects: ["worktrees", "local-branches", "remote-tracking-refs", "workspace-metadata"],
   },
   {
+    ...base,
+    path: ["repo", "add"],
+    description:
+      "Register a repository by remote URL, or by a local clone whose remote URL is read; never clones or fetches",
+    arguments: [argument("source", "https, ssh or file:// URL, or an existing clone path")],
+    options: [
+      valued("--id", "id", "Repository id (default: lowercase name from the URL)"),
+      valued("--remote", "name", "Remote to read when the clone has several"),
+      valued("--base", "branch", "Default base branch (default: follow the remote HEAD)"),
+      valued("--tag", "tag", "Tag (repeatable)", true),
+      DRY_RUN,
+    ],
+    mutation: true,
+    dryRun: true,
+    sideEffects: ["registry"],
+  },
+  {
+    ...base,
+    path: ["repo", "list"],
+    description: "List registered repositories",
+    options: [valued("--tag", "tag", "Only repositories carrying every tag (repeatable)", true)],
+  },
+  {
+    ...base,
+    path: ["repo", "set"],
+    description: "Change a repository's default base or tags for future workspaces",
+    arguments: [argument("id", "Repository id")],
+    options: [
+      valued("--base", "branch", "Default base branch"),
+      option("--clear-base", "Follow the remote HEAD again"),
+      valued("--add-tag", "tag", "Tag to add (repeatable)", true),
+      valued("--remove-tag", "tag", "Tag to remove (repeatable)", true),
+    ],
+    mutation: true,
+    sideEffects: ["registry"],
+  },
+  {
+    ...base,
+    path: ["repo", "remove"],
+    description: "Unregister an unused repository; its store, branches and objects are kept",
+    arguments: [argument("id", "Repository id")],
+    options: [DRY_RUN],
+    mutation: true,
+    dryRun: true,
+    sideEffects: ["registry"],
+  },
+  {
+    ...base,
+    path: ["config", "show"],
+    description: "Show configuration and state file paths",
+  },
+  {
+    ...base,
+    path: ["config", "set"],
+    description: "Set worktreesRoot for future workspaces; existing workspaces stay where they are",
+    arguments: [argument("key", "worktreesRoot"), argument("value", "Absolute directory path")],
+    mutation: true,
+    sideEffects: ["configuration"],
+  },
+  {
+    ...base,
+    path: ["guidance", "preview"],
+    description: "Render the workspace AGENTS.md a create would write, without writing",
+    arguments: [argument("ticket", "Ticket identifier")],
+    options: [...SELECTION, ...BRANCH],
+  },
+  {
+    ...base,
+    path: ["guidance", "set"],
+    description: "Read extra AGENTS.md instructions for future workspaces from a UTF-8 file",
+    arguments: [argument("file", "UTF-8 file, at most 65536 bytes")],
+    mutation: true,
+    sideEffects: ["configuration"],
+  },
+  {
+    ...base,
     path: ["guidance", "clear"],
     description: "Clear extra instructions for future workspaces",
     mutation: true,
-    interactive: false,
-    json: true,
-    dryRun: false,
+    sideEffects: ["configuration"],
   },
   {
-    path: ["repo", "tag"],
-    description:
-      "Add or remove flat repository tags without changing existing workspace membership",
-    arguments: [{ name: "id", description: "Repository identifier", required: true }],
-    options: [
-      {
-        name: "--add",
-        valueName: "tag",
-        description: "Tag to add",
-        required: false,
-        repeatable: true,
-      },
-      {
-        name: "--remove",
-        valueName: "tag",
-        description: "Tag to remove",
-        required: false,
-        repeatable: true,
-      },
-    ],
-    mutation: true,
-    interactive: false,
-    json: true,
-    dryRun: false,
-  },
-  {
+    ...base,
     path: ["doctor"],
-    description: "Report local CLI environment status",
-    mutation: false,
-    interactive: false,
-    json: true,
-    dryRun: false,
+    description: "Report Git, state, repository store and workspace record health",
   },
   {
-    path: ["init"],
-    description: "Initialize Outpost home and worktrees roots",
+    ...base,
+    path: ["docs"],
+    description: "Read bundled offline guidance",
+    arguments: [argument("topic", "overview, commands, recovery or schemas", false)],
+  },
+  { ...base, path: ["skill", "show"], description: "Read the bundled Outpost agent skill" },
+  {
+    ...base,
+    path: ["skill", "path"],
+    description: "Locate installed skill, reference, man and schema assets",
+  },
+  {
+    ...base,
+    path: ["skill", "export"],
+    description: "Copy the skill to a new outpost folder in a directory, without overwriting",
+    arguments: [argument("directory", "Parent directory for a new outpost skill folder")],
     mutation: true,
-    interactive: false,
-    json: true,
-    dryRun: false,
+    sideEffects: ["exported-guidance"],
   },
   {
-    path: ["repo", "register"],
-    description:
-      "Register borrowed local clone storage offline without changing Git or source files",
-    arguments: [{ name: "path", description: "Existing checkout", required: true }],
-    options: [
-      { name: "--name", valueName: "name", description: "Portable member name", required: true },
-      { name: "--dry-run", description: "Inspect without writing metadata", required: false },
-    ],
-    mutation: true,
-    interactive: false,
-    json: true,
-    dryRun: true,
+    ...base,
+    path: ["describe"],
+    description: "Show machine-readable command specifications",
+    arguments: [{ ...argument("command", "Command path to describe", false), repeatable: true }],
   },
   {
-    path: ["repo", "add"],
-    description: "Validate a local repository for Outpost registration",
+    ...base,
+    path: ["help"],
+    description: "Show this help output",
     arguments: [
-      {
-        name: "path",
-        description: "Local repository path",
-        required: true,
-      },
+      { ...argument("command", "Command path to show help for", false), repeatable: true },
     ],
+    json: false,
+  },
+  {
+    ...base,
+    path: ["manage"],
+    description: "Run the foreground loopback manager UI for humans; opening a browser is explicit",
     options: [
-      {
-        name: "--remote",
-        valueName: "name",
-        description: "Remote name (defaults to origin)",
-        required: false,
-      },
+      valued("--port", "port", "Loopback port (0 chooses an available port)"),
+      option("--open", "Open the pairing link in your browser"),
     ],
-    mutation: true,
-    interactive: false,
-    json: true,
-    dryRun: false,
-  },
-  {
-    path: ["repo", "fetch"],
-    description: "Fetch all managed mirror repositories",
-    options: [
-      {
-        name: "--all",
-        description: "Fetch all managed mirrors",
-        required: true,
-      },
-    ],
-    mutation: true,
-    interactive: false,
-    json: true,
-    dryRun: false,
-  },
-  {
-    path: ["repo", "list"],
-    description: "List active repositories or explicitly retained registrations",
-    options: [
-      {
-        name: "--retained",
-        description: "List retained storage instead of active registrations",
-        required: false,
-      },
-      {
-        name: "--tag",
-        valueName: "tag",
-        description: "Require every selected tag (repeatable)",
-        required: false,
-        repeatable: true,
-      },
-    ],
-    mutation: false,
-    interactive: false,
-    json: true,
-    dryRun: false,
-  },
-  {
-    path: ["repo", "remove"],
-    description: "Unregister a repository while retaining its owned storage and all commits",
-    arguments: [
-      {
-        name: "id",
-        description: "Repository identifier",
-        required: true,
-      },
-    ],
-    mutation: true,
-    interactive: false,
-    json: true,
-    dryRun: true,
-    options: [
-      {
-        name: "--dry-run",
-        description: "Preview removal without locks or writes",
-        required: false,
-      },
-    ],
-  },
-  {
-    path: ["repo", "show"],
-    description: "Show an active repository, or inspect retained storage and local refs",
-    options: [
-      {
-        name: "--retained",
-        description: "Inspect a retained registration instead of an active repository",
-        required: false,
-      },
-    ],
-    arguments: [
-      {
-        name: "id",
-        description: "Repository identifier",
-        required: true,
-      },
-    ],
-    mutation: false,
-    interactive: false,
-    json: true,
-    dryRun: false,
-  },
-  {
-    path: ["repo", "restore"],
-    description: "Restore a retained registration after validating owned storage, without fetching",
-    arguments: [{ name: "id", description: "Retained repository identifier", required: true }],
-    options: [
-      {
-        name: "--dry-run",
-        description: "Validate recovery without locks or writes",
-        required: false,
-      },
-    ],
-    mutation: true,
-    interactive: false,
-    json: true,
-    dryRun: true,
-  },
-  {
-    path: ["workspace", "list"],
-    description: "List created ticket workspaces",
-    mutation: false,
-    interactive: false,
-    json: true,
-    dryRun: false,
-  },
-  {
-    path: ["workspace", "remove"],
-    description: "Remove a ticket workspace and all its worktrees",
-    arguments: [
-      {
-        name: "ticket",
-        description: "Ticket workspace identifier",
-        required: true,
-      },
-    ],
-    mutation: true,
-    interactive: true,
-    json: true,
-    dryRun: true,
-    options: [
-      {
-        name: "--dry-run",
-        description: "Preview removal without locks, writes or approval prompts",
-        required: false,
-      },
-    ],
-  },
-  {
-    path: ["workspace", "resume"],
-    description:
-      "Verify one workspace; borrowed status trusts configured Git conversions, which may have side effects/network",
-    arguments: [
-      { name: "ticket", description: "Existing ticket workspace identifier", required: true },
-    ],
-    mutation: false,
-    interactive: false,
-    json: true,
-    dryRun: false,
-  },
-  {
-    path: ["workspace", "show"],
-    description: "Show one created ticket workspace",
-    arguments: [
-      {
-        name: "ticket",
-        description: "Ticket workspace identifier",
-        required: true,
-      },
-    ],
-    mutation: false,
-    interactive: false,
-    json: true,
-    dryRun: false,
+    json: false,
+    sideEffects: ["foreground-loopback-manager"],
   },
 ];
 
@@ -530,52 +274,24 @@ export function findCommand(path: readonly string[]): CommandSpec | undefined {
 
 export function findCommandPrefix(path: readonly string[]): CommandSpec | undefined {
   let match: CommandSpec | undefined;
-
   for (const spec of ALL_COMMANDS) {
     const matches =
       spec.path.length <= path.length &&
       spec.path.every((segment, index) => segment === path[index]);
-
-    if (matches && (!match || spec.path.length > match.path.length)) {
-      match = spec;
-    }
+    if (matches && (!match || spec.path.length > match.path.length)) match = spec;
   }
-
   return match;
 }
 
 function formatArgumentUsage(argument: CommandArgument): string {
-  if (argument.required && argument.repeatable) {
-    return `<${argument.name}> [<${argument.name}> ...]`;
-  }
-
-  if (argument.required) {
-    return `<${argument.name}>`;
-  }
-
-  if (argument.repeatable) {
-    return `[<${argument.name}> ...]`;
-  }
-
-  return `[<${argument.name}>]`;
+  if (argument.repeatable) return `[<${argument.name}> ...]`;
+  return argument.required ? `<${argument.name}>` : `[<${argument.name}>]`;
 }
 
 function formatOptionUsage(option: CommandOption): string {
   const value = option.valueName ? ` <${option.valueName}>` : "";
-
-  if (option.required && option.repeatable) {
-    return `${option.name}${value} [${option.name}${value} ...]`;
-  }
-
-  if (option.required) {
-    return `${option.name}${value}`;
-  }
-
-  if (option.repeatable) {
-    return `[${option.name}${value} ...]`;
-  }
-
-  return `[${option.name}${value}]`;
+  if (option.repeatable) return `[${option.name}${value} ...]`;
+  return option.required ? `${option.name}${value}` : `[${option.name}${value}]`;
 }
 
 function formatUsageParts(spec: CommandSpec): string[] {
@@ -587,24 +303,18 @@ function formatUsageParts(spec: CommandSpec): string[] {
 }
 
 export function formatCommandSummary(spec: CommandSpec): string {
-  const cmdPath = joinPath(spec.path);
-  const usageParts = formatUsageParts(spec);
-  const usage = `  ${cmdPath}${usageParts.length ? ` ${usageParts.join(" ")}` : ""}`;
-
-  const padding = 24;
-  const paddedUsage = usage.padEnd(padding);
-  return `${paddedUsage} ${spec.description}`;
+  return `  ${spec.path.join(" ").padEnd(18)} ${spec.description}`;
 }
 
 export function formatHelpText(version: string): string {
-  const commands = ["Commands:", ...ALL_COMMANDS.map(formatCommandSummary)].join("\n");
-
   return `outpost ${version}
 
 Usage:
   outpost <command> [options]
 
-${commands}
+Commands:
+${ALL_COMMANDS.map(formatCommandSummary).join("\n")}
+
 Global options:
   --help               Show help output
   --version            Show CLI version
@@ -612,23 +322,16 @@ Global options:
 }
 
 /** Format the single-line Usage prefix from the command registry. */
-export function formatCommandUsageLine(spec: CommandSpec, includeJson = true): string {
-  const cmdPath = joinPath(spec.path);
-  const usageParts = formatUsageParts(spec).filter((part) => includeJson || part !== "[--json]");
-  return `Usage: outpost ${cmdPath}${usageParts.length ? ` ${usageParts.join(" ")}` : ""}`;
+export function formatCommandUsageLine(spec: CommandSpec): string {
+  const parts = formatUsageParts(spec);
+  return `Usage: outpost ${spec.path.join(" ")}${parts.length ? ` ${parts.join(" ")}` : ""}`;
 }
 
 export function formatCommandDetail(spec: CommandSpec): string {
-  const cmdPath = joinPath(spec.path);
-  const usageParts = formatUsageParts(spec);
-  const usage = `Usage:\n  outpost ${cmdPath}${usageParts.length ? ` ${usageParts.join(" ")}` : ""}`;
-
-  const attrs = [`  mutation: ${spec.mutation}`];
-  if (spec.interactive) attrs.push("  interactive: yes");
+  const attrs = [`  mutation: ${spec.mutation}`, `  network: ${spec.network}`];
   if (spec.json) attrs.push("  json output: yes");
   if (spec.dryRun) attrs.push("  dry-run: yes");
-
-  const commandArguments = spec.arguments
+  const args = spec.arguments
     ? [
         "",
         "Arguments:",
@@ -638,53 +341,46 @@ export function formatCommandDetail(spec: CommandSpec): string {
         ),
       ]
     : [];
-
-  const supportedOptions = [
+  const options = [
     ...(spec.options ?? []),
-    ...(spec.json
-      ? [
-          {
-            name: "--json",
-            description: "Output as JSON",
-            required: false,
-          } satisfies CommandOption,
-        ]
-      : []),
+    ...(spec.json ? [option("--json", "Output as JSON")] : []),
   ];
-
-  const options =
-    supportedOptions.length > 0
+  const optionLines =
+    options.length > 0
       ? [
           "",
           "Options:",
-          ...supportedOptions.map(
+          ...options.map(
             (opt) =>
-              `  ${opt.name}${opt.valueName ? ` <${opt.valueName}>` : ""}  ${opt.description}${opt.required ? " (required)" : ""}${opt.repeatable ? " (repeatable)" : ""}`
+              `  ${opt.name}${opt.valueName ? ` <${opt.valueName}>` : ""}  ${opt.description}${opt.repeatable ? " (repeatable)" : ""}`
           ),
         ]
       : [];
-
-  return [usage, "", spec.description, "", ...attrs, ...commandArguments, ...options].join("\n");
+  return [
+    `Usage:\n  ${formatCommandUsageLine(spec).slice("Usage: ".length)}`,
+    "",
+    spec.description,
+    "",
+    ...attrs,
+    ...args,
+    ...optionLines,
+  ].join("\n");
 }
-
-/** Version of the machine contract, independent of the npm package version. */
-export const CONTRACT_VERSION = "4.5.0";
 
 export type ParsedCommandInput = {
   arguments: Readonly<Record<string, readonly string[]>>;
   options: Readonly<Record<string, readonly string[] | boolean>>;
 };
 
-/** Registry definitions are the single source for argument shape. Semantic checks stay in handlers. */
+/** The registry is the single source for argument shape. Semantic checks stay in handlers. */
 export function parseCommandInput(
   spec: CommandSpec,
-  tokens: readonly string[],
-  interactive = false
+  tokens: readonly string[]
 ): ParsedCommandInput {
   const options: Record<string, string[] | boolean> = {};
   const positional: string[] = [];
   for (let index = 0; index < tokens.length; index++) {
-    const token = tokens[index];
+    const token = tokens[index] as string;
     if (!token.startsWith("--")) {
       positional.push(token);
       continue;
@@ -695,7 +391,8 @@ export function parseCommandInput(
       throw new Error(`${token} may only be provided once.`);
     if (option.valueName) {
       const value = tokens[++index];
-      if (!value || value.startsWith("--")) throw new Error(`${token} requires a value.`);
+      if (value === undefined || value === "" || value.startsWith("--"))
+        throw new Error(`${token} requires a value.`);
       const previous = options[token];
       options[token] = [...(Array.isArray(previous) ? previous : []), value];
     } else {
@@ -708,50 +405,26 @@ export function parseCommandInput(
     const values = argument.repeatable
       ? positional.slice(offset)
       : positional.slice(offset, offset + 1);
-    if (argument.required && values.length === 0)
+    if (argument.required && (values.length === 0 || values.includes("")))
       throw new Error(`<${argument.name}> is required.`);
     commandArguments[argument.name] = values;
     offset += values.length;
   }
   if (offset < positional.length) throw new Error("Unexpected positional argument.");
-  if ("--reuse-branch" in options && ("--base" in options || "--base-source" in options))
-    throw new Error("--reuse-branch cannot be combined with --base or --base-source.");
-  const missing = (spec.options ?? []).filter(
-    (option) =>
-      option.required &&
-      !(interactive && spec.path.join(" ") === "create") &&
-      !(option.name in options)
-  );
-  const commandName = spec.path.join(" ");
-  const selectionMissing =
-    !interactive &&
-    ((["create", "guidance preview"].includes(commandName) &&
-      !("--repo" in options) &&
-      !("--tag" in options)) ||
-      (commandName === "new" && !("--repo" in options)));
-  if (missing.length || selectionMissing)
-    throw new Error(
-      [
-        ...missing.map((option) =>
-          option.repeatable
-            ? `At least one ${option.name} is required.`
-            : `${option.name} is required.`
-        ),
-        ...(selectionMissing
-          ? [
-              commandName === "new"
-                ? "At least one --repo is required in non-interactive mode. Pass --repo <id> or run interactively to select repositories."
-                : "At least one --repo or --tag is required.",
-            ]
-          : []),
-      ].join("\n")
-    );
+  const name = spec.path.join(" ");
+  if (
+    (name === "create" || name === "guidance preview") &&
+    !("--repo" in options) &&
+    !("--tag" in options)
+  )
+    throw new Error("At least one --repo or --tag is required.");
   return { arguments: commandArguments, options };
 }
 
-/** JSON Schema describes the normalized arguments/options accepted by parseCommandInput. */
+/** JSON Schema of the normalized arguments/options accepted by parseCommandInput. */
 export function commandInputSchema(spec: CommandSpec) {
-  const stringArray = { type: "array", items: { type: "string" }, minItems: 1 };
+  const stringArray = { type: "array", items: { type: "string", minLength: 1 }, minItems: 1 };
+  const name = spec.path.join(" ");
   return {
     type: "object",
     additionalProperties: false,
@@ -770,9 +443,7 @@ export function commandInputSchema(spec: CommandSpec) {
             },
           ])
         ),
-        required: (spec.arguments ?? [])
-          .filter((argument) => argument.required)
-          .map((argument) => argument.name),
+        required: (spec.arguments ?? []).filter((a) => a.required).map((a) => a.name),
       },
       options: {
         type: "object",
@@ -785,90 +456,16 @@ export function commandInputSchema(spec: CommandSpec) {
               : { const: true },
           ])
         ),
-        required: (spec.options ?? [])
-          .filter((option) => option.required)
-          .map((option) => option.name),
-        ...(spec.path.join(" ") === "create"
-          ? {
-              allOf: [
-                {
-                  not: {
-                    properties: { "--reuse-branch": {} },
-                    required: ["--reuse-branch"],
-                    anyOf: [
-                      { properties: { "--base": {} }, required: ["--base"] },
-                      { properties: { "--base-source": {} }, required: ["--base-source"] },
-                    ],
-                  },
-                },
-              ],
-            }
-          : {}),
-        ...(["create", "guidance preview"].includes(spec.path.join(" "))
+        ...(name === "create" || name === "guidance preview"
           ? {
               anyOf: [
                 { properties: { "--repo": {} }, required: ["--repo"] },
                 { properties: { "--tag": {} }, required: ["--tag"] },
               ],
             }
-          : spec.path.join(" ") === "new"
-            ? {
-                required: ["--repo"],
-              }
-            : {}),
+          : {}),
       },
     },
-  };
-}
-
-export function commandPolicy(spec: CommandSpec) {
-  const name = spec.path.join(" ");
-  return {
-    network: ["repo add", "repo fetch", "create", "workspace resume", "workspace remove"].includes(
-      name
-    )
-      ? ("explicit" as const)
-      : ("none" as const),
-    retry:
-      spec.mutation || name === "workspace resume" || name === "manage"
-        ? ("inspect-before-retry" as const)
-        : ("safe" as const),
-    sideEffects:
-      name === "manage"
-        ? [
-            "foreground-loopback-manager",
-            "explicit-browser-opening",
-            "explicit-application-actions",
-          ]
-        : !spec.mutation
-          ? name === "workspace resume"
-            ? ["trusted-borrowed-git-programs"]
-            : []
-          : name === "new"
-            ? ["local-branches", "worktrees", "workspace-metadata"]
-            : name === "create"
-              ? [
-                  "explicit-fresh-remote-fetch",
-                  "remote-tracking-refs",
-                  "local-branches",
-                  "worktrees",
-                  "workspace-metadata",
-                  "trusted-borrowed-git-programs",
-                ]
-              : name === "workspace remove"
-                ? ["worktrees", "workspace-metadata", "trusted-borrowed-git-programs"]
-                : name === "skill export"
-                  ? ["exported-guidance"]
-                  : name === "init"
-                    ? ["configuration", "directories"]
-                    : name === "config set" || name === "guidance set" || name === "guidance clear"
-                      ? ["configuration"]
-                      : name === "repo tag" || name === "repo remove" || name === "repo register"
-                        ? ["configuration", "registry"]
-                        : name === "repo restore"
-                          ? ["registry"]
-                          : ["managed-repositories", "registry"],
-    dryRun: spec.dryRun ? { mutations: false, locks: false, advisory: true } : null,
   };
 }
 
@@ -879,7 +476,6 @@ export function requireCommand(path: readonly string[]): CommandSpec {
 }
 
 export function describeCommandMetadata(spec: CommandSpec) {
-  const policy = commandPolicy(spec);
   return {
     path: spec.path,
     usage: spec.path.join(" "),
@@ -887,13 +483,10 @@ export function describeCommandMetadata(spec: CommandSpec) {
     arguments: spec.arguments ?? [],
     options: spec.options ?? [],
     mutation: spec.mutation,
-    interactive: spec.interactive,
     json: spec.json,
     dryRun: spec.dryRun,
-    network: policy.network,
-    retry: policy.retry,
-    sideEffects: policy.sideEffects,
-    dryRunPolicy: policy.dryRun,
+    network: spec.network,
+    sideEffects: spec.sideEffects,
     inputSchema: commandInputSchema(spec),
   };
 }

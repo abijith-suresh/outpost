@@ -15,42 +15,23 @@
         "data": {
           "type": "object",
           "properties": {
-            "cwd": {
+            "status": {
+              "type": "string",
+              "enum": ["ok", "degraded", "unsupported", "error"]
+            },
+            "home": {
+              "type": "string"
+            },
+            "configFile": {
+              "type": "string"
+            },
+            "registryFile": {
               "type": "string"
             },
             "initialized": {
               "type": "boolean"
             },
-            "missingRepoCount": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "missingRepos": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            "node": {
-              "type": "string"
-            },
-            "outpostHome": {
-              "type": "string"
-            },
-            "platform": {
-              "type": "string"
-            },
-            "diagnostics": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            "status": {
-              "type": "string"
-            },
-            "configFilePath": {
+            "git": {
               "anyOf": [
                 {
                   "type": "string"
@@ -60,20 +41,20 @@
                 }
               ]
             },
-            "repoRegistryFilePath": {
+            "lock": {
               "anyOf": [
                 {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "reposRoot": {
-              "anyOf": [
-                {
-                  "type": "string"
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string"
+                    },
+                    "owner": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["path", "owner"],
+                  "additionalProperties": true
                 },
                 {
                   "type": "null"
@@ -90,143 +71,83 @@
                 }
               ]
             },
-            "repoCount": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "unhealthyWorkspaceCount": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "workspaceHealth": {
-              "anyOf": [
-                {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "ticket": {
-                        "type": "string"
-                      },
-                      "status": {
-                        "type": "string",
-                        "enum": ["ready", "missing", "invalid", "unmanaged"]
-                      }
-                    },
-                    "required": ["ticket", "status"],
-                    "additionalProperties": true
+            "problems": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
                   }
                 },
-                {
-                  "type": "null"
-                }
-              ]
+                "required": ["reason", "message"],
+                "additionalProperties": true
+              }
             },
-            "operationRecords": {
-              "anyOf": [
-                {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "kind": {
+            "repositories": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "store": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": ["ready", "absent", "invalid"]
+                  },
+                  "message": {
+                    "anyOf": [
+                      {
                         "type": "string"
                       },
-                      "path": {
-                        "anyOf": [
-                          {
-                            "type": "string"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "metadata": {
-                        "anyOf": [
-                          {},
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "receiptObservations": {
-                        "anyOf": [
-                          {
-                            "type": "array",
-                            "items": {
-                              "type": "object",
-                              "properties": {
-                                "ref": {
-                                  "type": "string"
-                                },
-                                "status": {
-                                  "type": "string",
-                                  "enum": [
-                                    "matching",
-                                    "missing",
-                                    "moved",
-                                    "symbolic",
-                                    "unavailable"
-                                  ]
-                                }
-                              },
-                              "required": ["ref", "status"],
-                              "additionalProperties": true
-                            }
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "error": {
-                        "anyOf": [
-                          {
-                            "type": "string"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
+                      {
+                        "type": "null"
                       }
-                    },
-                    "required": ["kind"],
-                    "additionalProperties": true
+                    ]
                   }
                 },
-                {
-                  "type": "null"
-                }
-              ]
+                "required": ["id", "store", "state"],
+                "additionalProperties": true
+              }
+            },
+            "workspaces": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "ticket": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "required": ["ticket", "reason", "message"],
+                "additionalProperties": true
+              }
             }
           },
           "required": [
-            "cwd",
+            "status",
+            "home",
+            "configFile",
+            "registryFile",
             "initialized",
-            "missingRepoCount",
-            "missingRepos",
-            "node",
-            "outpostHome",
-            "platform",
-            "diagnostics",
-            "status"
+            "git",
+            "lock",
+            "problems",
+            "repositories",
+            "workspaces"
           ],
           "additionalProperties": true
         },
@@ -252,42 +173,23 @@
         "data": {
           "type": "object",
           "properties": {
-            "cwd": {
+            "status": {
+              "type": "string",
+              "enum": ["ok", "degraded", "unsupported", "error"]
+            },
+            "home": {
+              "type": "string"
+            },
+            "configFile": {
+              "type": "string"
+            },
+            "registryFile": {
               "type": "string"
             },
             "initialized": {
               "type": "boolean"
             },
-            "missingRepoCount": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "missingRepos": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            "node": {
-              "type": "string"
-            },
-            "outpostHome": {
-              "type": "string"
-            },
-            "platform": {
-              "type": "string"
-            },
-            "diagnostics": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            "status": {
-              "type": "string"
-            },
-            "configFilePath": {
+            "git": {
               "anyOf": [
                 {
                   "type": "string"
@@ -297,20 +199,20 @@
                 }
               ]
             },
-            "repoRegistryFilePath": {
+            "lock": {
               "anyOf": [
                 {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "reposRoot": {
-              "anyOf": [
-                {
-                  "type": "string"
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string"
+                    },
+                    "owner": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["path", "owner"],
+                  "additionalProperties": true
                 },
                 {
                   "type": "null"
@@ -327,143 +229,83 @@
                 }
               ]
             },
-            "repoCount": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "unhealthyWorkspaceCount": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "workspaceHealth": {
-              "anyOf": [
-                {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "ticket": {
-                        "type": "string"
-                      },
-                      "status": {
-                        "type": "string",
-                        "enum": ["ready", "missing", "invalid", "unmanaged"]
-                      }
-                    },
-                    "required": ["ticket", "status"],
-                    "additionalProperties": true
+            "problems": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
                   }
                 },
-                {
-                  "type": "null"
-                }
-              ]
+                "required": ["reason", "message"],
+                "additionalProperties": true
+              }
             },
-            "operationRecords": {
-              "anyOf": [
-                {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "kind": {
+            "repositories": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "store": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": ["ready", "absent", "invalid"]
+                  },
+                  "message": {
+                    "anyOf": [
+                      {
                         "type": "string"
                       },
-                      "path": {
-                        "anyOf": [
-                          {
-                            "type": "string"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "metadata": {
-                        "anyOf": [
-                          {},
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "receiptObservations": {
-                        "anyOf": [
-                          {
-                            "type": "array",
-                            "items": {
-                              "type": "object",
-                              "properties": {
-                                "ref": {
-                                  "type": "string"
-                                },
-                                "status": {
-                                  "type": "string",
-                                  "enum": [
-                                    "matching",
-                                    "missing",
-                                    "moved",
-                                    "symbolic",
-                                    "unavailable"
-                                  ]
-                                }
-                              },
-                              "required": ["ref", "status"],
-                              "additionalProperties": true
-                            }
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "error": {
-                        "anyOf": [
-                          {
-                            "type": "string"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
+                      {
+                        "type": "null"
                       }
-                    },
-                    "required": ["kind"],
-                    "additionalProperties": true
+                    ]
                   }
                 },
-                {
-                  "type": "null"
-                }
-              ]
+                "required": ["id", "store", "state"],
+                "additionalProperties": true
+              }
+            },
+            "workspaces": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "ticket": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "required": ["ticket", "reason", "message"],
+                "additionalProperties": true
+              }
             }
           },
           "required": [
-            "cwd",
+            "status",
+            "home",
+            "configFile",
+            "registryFile",
             "initialized",
-            "missingRepoCount",
-            "missingRepos",
-            "node",
-            "outpostHome",
-            "platform",
-            "diagnostics",
-            "status"
+            "git",
+            "lock",
+            "problems",
+            "repositories",
+            "workspaces"
           ],
           "additionalProperties": true
         },
@@ -498,26 +340,19 @@
             "code": {
               "type": "string",
               "enum": [
-                "CONFIG_FAILED",
-                "REPO_TAG_FAILED",
-                "GUIDANCE_FAILED",
                 "INVALID_ARGUMENT",
                 "UNKNOWN_COMMAND",
                 "CREATE_FAILED",
-                "NEW_FAILED",
-                "DOCTOR_FAILED",
-                "INIT_FAILED",
+                "STATUS_FAILED",
+                "LIST_FAILED",
+                "REMOVE_FAILED",
                 "REPO_ADD_FAILED",
-                "REPO_REGISTER_FAILED",
-                "REPO_FETCH_FAILED",
                 "REPO_LIST_FAILED",
+                "REPO_SET_FAILED",
                 "REPO_REMOVE_FAILED",
-                "REPO_RESTORE_FAILED",
-                "REPO_SHOW_FAILED",
-                "WORKSPACE_LIST_FAILED",
-                "WORKSPACE_REMOVE_FAILED",
-                "WORKSPACE_SHOW_FAILED",
-                "WORKSPACE_RESUME_FAILED"
+                "CONFIG_FAILED",
+                "GUIDANCE_FAILED",
+                "DOCTOR_FAILED"
               ]
             },
             "message": {
@@ -528,12 +363,18 @@
               "enum": [
                 "lock-held",
                 "dirty-worktree",
-                "repo-in-use",
                 "repo-missing",
+                "repo-exists",
+                "repo-in-use",
+                "ambiguous-remote",
                 "workspace-missing",
+                "workspace-exists",
+                "branch-exists",
+                "fetch-failed",
+                "base-missing",
+                "unsupported-state",
                 "invalid-arguments",
                 "invalid-state",
-                "approval-needed",
                 "operation-failed"
               ]
             },
@@ -542,71 +383,6 @@
             },
             "action": {
               "type": "string"
-            },
-            "diagnostics": {
-              "anyOf": [
-                {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "stream": {
-                        "type": "string",
-                        "enum": ["stdout", "stderr"]
-                      },
-                      "line": {
-                        "type": "string"
-                      }
-                    },
-                    "required": ["stream", "line"],
-                    "additionalProperties": true
-                  }
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "diagnosticTruncation": {
-              "anyOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "truncated": {
-                      "type": "boolean"
-                    },
-                    "omittedLineCount": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "capturedOutputTruncated": {
-                      "type": "boolean"
-                    },
-                    "maxLines": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "maxCharacters": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    }
-                  },
-                  "required": [
-                    "truncated",
-                    "omittedLineCount",
-                    "capturedOutputTruncated",
-                    "maxLines",
-                    "maxCharacters"
-                  ],
-                  "additionalProperties": true
-                },
-                {
-                  "type": "null"
-                }
-              ]
             }
           },
           "required": ["code", "message", "reason", "retryable", "action"],
