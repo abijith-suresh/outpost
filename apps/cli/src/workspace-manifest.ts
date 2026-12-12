@@ -55,7 +55,7 @@ export const RepositoryEntrySchema = Schema.Struct({
   branchDisposition: Schema.Literals(["created", "existing"]),
   baseSource: BaseSourceSchema,
   requestedBase: Schema.NullOr(Schema.String),
-  baseRef: Schema.String,
+  baseRef: Schema.String.check(Schema.isPattern(/\S/)),
   baseCommit: CommitSchema,
   baseRemote: Schema.optional(Schema.String),
   remoteRef: Schema.optional(Schema.String),
@@ -175,7 +175,7 @@ export const ManifestSchema = Schema.Struct({
   branch: semanticIdentifierSchema("branch"),
   createdAt: Schema.String,
   workspacePath: Schema.String,
-  repositories: Schema.Array(RepositoryEntrySchema),
+  repositories: Schema.Array(RepositoryEntrySchema).check(Schema.isMinLength(1)),
 }).check(Schema.makeFilter(manifestInvariant));
 
 export type Manifest = Schema.Schema.Type<typeof ManifestSchema>;

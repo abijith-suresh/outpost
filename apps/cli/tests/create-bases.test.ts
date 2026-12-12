@@ -8,14 +8,15 @@ import * as Store from "../src/store.ts";
 import { baseArgs, baseFixture, checkSource, git, refs } from "./base-fixture.ts";
 import {
   createManagedRepoFixture,
-  createTempDir,
   existsSync,
   fail,
   ok,
   path,
+  preserved,
   readFileSync,
   readRegistry,
   setupAfterEach,
+  snapshot,
   writeFileSync,
 } from "./helpers.ts";
 
@@ -236,16 +237,6 @@ describe("explicit workspace base selection", () => {
     expect(existsSync(path.join(f.home, "workspaces", "ROLLBACKSYM.json"))).toBe(false);
     checkSource(f);
   });
-  it("refuses a manifest with incomplete provenance without removing it", async () => {
-    const f = await baseFixture();
-    await ok("create", ...baseArgs(f, "SCHEMA"));
-    const nextPath = path.join(f.home, "workspaces", "SCHEMA.json");
-    const next = JSON.parse(readFileSync(nextPath, "utf8"));
-    delete next.repositories[0].baseCommit;
-    writeFileSync(nextPath, JSON.stringify(next));
-    expect((await ok("workspace", "show", "SCHEMA")).status).toBe("invalid");
-    await fail("workspace", "remove", "SCHEMA");
-  });
   it("preserves earlier confirmed fresh receipts when a later repository fails", async () => {
     const f = await baseFixture();
     const second = await createManagedRepoFixture({ defaultBranch: "other" });
@@ -414,23 +405,25 @@ describe("explicit workspace base selection", () => {
   it("writes the current manifest format and preserves invalid manifests on removal", async () => {
     const f = await baseFixture();
     await ok("create", ...baseArgs(f, "VERSION"));
-    const state = JSON.parse(readFileSync(path.join(f.home, "workspaces", "VERSION.json"), "utf8"));
-    expect(state).toMatchObject({ version: 8, repositories: [{ storage: { kind: "managed" } }] });
     const file = path.join(f.home, "workspaces", "VERSION.json");
+    const state = JSON.parse(readFileSync(file, "utf8"));
+    expect(state).toMatchObject({ version: 8, repositories: [{ storage: { kind: "managed" } }] });
+    const [repo] = state.repositories;
+    const worktree = snapshot(path.join(f.home, "worktrees", "VERSION"));
     for (const change of [
-      { ...state, version: 4 },
-      {
-        ...state,
-        repositories: state.repositories.map((repo: Record<string, unknown>) => ({
-          ...repo,
-          baseCommit: "not-an-oid",
-        })),
-      },
+      { version: 4 },
+      { repositories: [] },
+      { repositories: [{ ...repo, baseRef: "" }] },
+      { repositories: [{ ...repo, baseRef: "  " }] },
+      { repositories: [{ ...repo, baseCommit: undefined }] },
+      { repositories: [{ ...repo, baseCommit: "not-an-oid" }] },
     ]) {
-      const bytes = JSON.stringify(change);
+      const bytes = JSON.stringify({ ...state, ...change });
       writeFileSync(file, bytes);
+      expect((await ok("workspace", "show", "VERSION")).status, bytes).toBe("invalid");
       await fail("workspace", "remove", "VERSION");
       expect(readFileSync(file, "utf8")).toBe(bytes);
+      preserved(worktree);
     }
   });
 
