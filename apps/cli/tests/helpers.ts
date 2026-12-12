@@ -81,24 +81,20 @@ export function makeRepoRecord(repo: {
 }
 
 export async function initGitRepo(repoPath: string) {
-  const { execFileSync } = await import("node:child_process");
   execFileSync("git", ["init"], { cwd: repoPath });
 }
 
 export async function initBareGitRepo(repoPath: string) {
-  const { execFileSync } = await import("node:child_process");
   execFileSync("git", ["init", "--bare", repoPath]);
 }
 
 export async function addGitRemote(repoPath: string, remoteName: string, remotePath: string) {
-  const { execFileSync } = await import("node:child_process");
   execFileSync("git", ["remote", "add", remoteName, remotePath], {
     cwd: repoPath,
   });
 }
 
 export async function configureGitIdentity(repoPath: string) {
-  const { execFileSync } = await import("node:child_process");
   execFileSync("git", ["config", "user.name", "Outpost Test"], {
     cwd: repoPath,
   });
@@ -113,7 +109,6 @@ export async function commitFile(
   contents: string,
   message: string
 ) {
-  const { execFileSync } = await import("node:child_process");
   writeFileSync(path.join(repoPath, fileName), contents);
   execFileSync("git", ["add", fileName], { cwd: repoPath });
   execFileSync("git", ["commit", "-m", message], { cwd: repoPath });
@@ -125,14 +120,12 @@ export async function pushBranch(
   branchName: string,
   extraArgs: ReadonlyArray<string> = []
 ) {
-  const { execFileSync } = await import("node:child_process");
   execFileSync("git", ["push", ...extraArgs, remoteName, `HEAD:refs/heads/${branchName}`], {
     cwd: repoPath,
   });
 }
 
 export async function setBareRepoHead(repoPath: string, branchName: string) {
-  const { execFileSync } = await import("node:child_process");
   execFileSync("git", ["symbolic-ref", "HEAD", `refs/heads/${branchName}`], {
     cwd: repoPath,
   });
@@ -156,7 +149,6 @@ export async function createManagedRepoFixture(options?: {
   await commitFile(tempRepo, "README.md", `# ${path.basename(tempRepoRoot)}\n`, "initial");
 
   if (defaultBranch !== "master") {
-    const { execFileSync } = await import("node:child_process");
     execFileSync("git", ["branch", "-M", defaultBranch], { cwd: tempRepo });
   }
 
@@ -171,7 +163,6 @@ export async function createManagedRepoFixture(options?: {
 }
 
 export async function currentBranch(repoPath: string) {
-  const { execFileSync } = await import("node:child_process");
   return execFileSync("git", ["branch", "--show-current"], {
     cwd: repoPath,
     encoding: "utf8",
@@ -179,7 +170,6 @@ export async function currentBranch(repoPath: string) {
 }
 
 export async function currentCommit(repoPath: string) {
-  const { execFileSync } = await import("node:child_process");
   return execFileSync("git", ["rev-parse", "HEAD"], {
     cwd: repoPath,
     encoding: "utf8",
