@@ -1100,18 +1100,6 @@ export function releaseTicketLock(
   });
 }
 
-export function ticketIsLocked(
-  outpostHome: string,
-  ticket: string
-): Effect.Effect<boolean, LockError | PlatformError, FileSystem.FileSystem | Path.Path> {
-  return Effect.gen(function* () {
-    yield* validateLockTicket(ticket);
-    const fs = yield* FileSystem.FileSystem;
-    const lockFilePath = yield* getLockFilePath(outpostHome, ticket);
-    return yield* fs.exists(lockFilePath);
-  });
-}
-
 /** Roots come from trusted configuration; an arbitrary manifest cannot grant deletion authority. */
 export function getManifestWorktreesRoot(
   config: OutpostConfig,

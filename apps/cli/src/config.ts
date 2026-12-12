@@ -71,7 +71,6 @@ export const RetainedRepoRecordSchema = Schema.Struct({
   ...RepoRecordSchema.fields,
   retainedAt: Schema.String,
 });
-export type RetainedRepoRecord = Schema.Schema.Type<typeof RetainedRepoRecordSchema>;
 
 export type RepoHealthStatus = "ok" | "missing";
 
