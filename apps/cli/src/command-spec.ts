@@ -611,6 +611,13 @@ Global options:
   --json               Use JSON output for supported commands`;
 }
 
+/** Format the single-line Usage prefix from the command registry. */
+export function formatCommandUsageLine(spec: CommandSpec, includeJson = true): string {
+  const cmdPath = joinPath(spec.path);
+  const usageParts = formatUsageParts(spec).filter((part) => includeJson || part !== "[--json]");
+  return `Usage: outpost ${cmdPath}${usageParts.length ? ` ${usageParts.join(" ")}` : ""}`;
+}
+
 export function formatCommandDetail(spec: CommandSpec): string {
   const cmdPath = joinPath(spec.path);
   const usageParts = formatUsageParts(spec);

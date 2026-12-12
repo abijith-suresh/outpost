@@ -9,7 +9,7 @@ import {
   validateBranchName,
   validateCreateArgs,
 } from "../application/workspace-create.js";
-import { formatCommandDetail, parseCommandInput, requireCommand } from "../command-spec.js";
+import { formatCommandUsageLine, parseCommandInput, requireCommand } from "../command-spec.js";
 import { loadRepoRegistry, resolveOutpostHome } from "../config.js";
 import { domainDetails, reasonDetails } from "../error-details.js";
 import type { CommandOutput } from "../types.js";
@@ -18,10 +18,7 @@ import * as NewSelector from "./new-selector.js";
 const DEFAULT_BRANCH_TYPE = "feat";
 
 function newUsage(): string {
-  return formatCommandDetail(requireCommand(["new"]))
-    .split("\n\n")[0]
-    .replace("Usage:\n  ", "Usage: ")
-    .replace(" [--json]", "");
+  return formatCommandUsageLine(requireCommand(["new"]), false);
 }
 
 function newUsageError(details?: string): CreateError {

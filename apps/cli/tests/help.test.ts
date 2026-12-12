@@ -7,6 +7,7 @@ import {
   existsSync,
   makeRepoRecord,
   path,
+  readFileSync,
   readRegistry,
   runCli,
   setupAfterEach,
@@ -588,5 +589,27 @@ describe("run", () => {
     expect(infoSpy.mock.calls[0]?.[0]).toContain("Usage:");
     expect(infoSpy.mock.calls[0]?.[0]).toContain("Global options:");
     expect(infoSpy.mock.calls[0]?.[0]).not.toBe(version);
+  });
+
+  it("keeps CLI README requirements and command list aligned with package engines and registry", () => {
+    const cliRoot = path.resolve(import.meta.dirname, "..");
+    const pkg = JSON.parse(readFileSync(path.join(cliRoot, "package.json"), "utf8")) as {
+      engines: { node: string };
+    };
+    const readme = readFileSync(path.join(cliRoot, "README.md"), "utf8");
+
+    expect(pkg.engines).toEqual({ node: ">=24.19.0" });
+    expect(readme).toContain("Node.js >= 24.19.0");
+    expect(readme).not.toContain("<25");
+    expect(readme).not.toContain("Node.js 24 only");
+
+    const commandsSection = readme.split("## Commands")[1]?.split("Global options:")[0] ?? "";
+    for (const command of ALL_COMMANDS) {
+      const commandPath = command.path.join(" ");
+      const escapedCommandPath = commandPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      expect(commandsSection, commandPath).toMatch(
+        new RegExp(`^  ${escapedCommandPath}(?: |$)`, "m")
+      );
+    }
   });
 });

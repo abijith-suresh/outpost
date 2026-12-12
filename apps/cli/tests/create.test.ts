@@ -165,6 +165,28 @@ describe("run", () => {
     );
   });
 
+  it("includes --remote in semantic create usage errors", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const exitCode = await runCli([
+      "create",
+      "--ticket",
+      "TICKET-100",
+      "--type",
+      "feat",
+      "--repo",
+      "alpha",
+      "--base-source",
+      "invalid",
+    ]);
+
+    expect(exitCode).toBe(1);
+    expect(errorSpy).toHaveBeenNthCalledWith(
+      1,
+      "Usage: outpost create [--remote <name>] --ticket <id> --type <branch-type> [--repo <id> ...] [--tag <tag> ...] [--base-source <source>] [--base <ref>] [--reuse-branch <name>] [--dry-run]\n--base-source must be local, cached-remote or fresh-remote."
+    );
+  });
+
   it("rejects create ticket values with path separators", async () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
 

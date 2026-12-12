@@ -8,13 +8,14 @@ CLI for managing local Git repository workspaces. Bootstrap multiple repos into 
 npm install -g @abijith-suresh/outpost
 ```
 
-**Requirements:** Node.js >= 24.19.0 <25 (Node.js 24 only), npm >= 11.5.1, and Git available on PATH.
+**Requirements:** Node.js >= 24.19.0, npm, and Git available on PATH. On Windows PowerShell, use `npm.cmd` and `outpost.cmd` if execution policy blocks `.ps1` shims.
 
 ## Quick start
 
 ```bash
 outpost init                          # create ~/.outpost
 outpost repo add ./my-project         # import a repo
+outpost repo list                     # inspect repository IDs
 outpost new PROJ-123                  # interactive repo selection, branch feat/PROJ-123
 outpost new PROJ-123 --repo <id>      # non-interactive daily workspace creation
 outpost workspace list                # see your workspaces
@@ -28,6 +29,8 @@ outpost workspace remove PROJ-123     # clean up when done
 outpost <command> [options]
 
 Commands:
+  manage [--port <port>] [--open]
+                       Run the foreground human manager with bundled assets; browser opening is explicit
   help [<command> ...] Show this help output
   describe [<command> ...] [--json] Show command specifications
   docs [<topic>] [--json] Read bundled offline guidance
@@ -39,21 +42,21 @@ Commands:
                        Set the root for future workspaces
   guidance set <file> [--json] Set extra instructions from a UTF-8 text file
   guidance clear [--json] Clear extra instructions for future workspaces
-  guidance preview --ticket <id> --type <branch-type> [--repo <id> ...] [--tag <tag> ...] [--base-source <source>] [--base <ref>] [--json]
+  guidance preview [--remote <name>] --ticket <id> --type <branch-type> [--repo <id> ...] [--tag <tag> ...] [--base-source <source>] [--base <ref>] [--json]
                        Preview factual workspace AGENTS.md without writing
   new <ticket> [--type <branch-type>] [--repo <id> ...] [--base <ref>] [--dry-run] [--json]
                          Create a ticket workspace for managed repositories using feat/<ticket> by default; use outpost create with --base-source for registered local clones
-  create --ticket <id> --type <branch-type> [--repo <id> ...] [--tag <tag> ...] [--base-source <source>] [--base <ref>] [--reuse-branch <name>] [--dry-run] [--json]
+  create [--remote <name>] --ticket <id> --type <branch-type> [--repo <id> ...] [--tag <tag> ...] [--base-source <source>] [--base <ref>] [--reuse-branch <name>] [--dry-run] [--json]
                          Create worktrees for imported repositories
   doctor [--json]      Report local CLI environment status
   init [--json]        Initialize Outpost home and worktrees roots
-  repo register <checkout> --name NAME [--dry-run] [--json]
+  repo register <path> --name <name> [--dry-run] [--json]
                        Register borrowed clone storage offline, source unchanged
   repo add <path> [--remote <name>] [--json]
                        Validate a local repository for Outpost registration
   repo fetch --all [--json]
                         Fetch all managed mirror repositories
-  repo list [--tag <tag> ...] [--retained] [--json]
+  repo list [--retained] [--tag <tag> ...] [--json]
                        List active or explicitly retained repositories
   repo tag <id> [--add <tag> ...] [--remove <tag> ...] [--json]
                        Edit optional flat repository tags
@@ -100,7 +103,7 @@ Low-friction daily workspace creation built on the same validated creation core,
 
 ### Create
 
-`outpost create --ticket <id> --type <branch-type> [--repo <id> ...] [--tag <tag> ...] [--base-source <source>] [--base <ref>] [--reuse-branch <name>] [--dry-run]`
+`outpost create [--remote <name>] --ticket <id> --type <branch-type> [--repo <id> ...] [--tag <tag> ...] [--base-source <source>] [--base <ref>] [--reuse-branch <name>] [--dry-run]`
 
 By default, creates a branch `<type>/<ticket>` (e.g., `feat/PROJ-123`) on each specified managed repo, then creates a worktree at `<worktrees>/<ticket>/<repo-name>`. Choose `--base-source local`, `cached-remote` or `fresh-remote`. The default is
 `cached-remote`. Use `--base <ref>` to select the ref; without it, each repository

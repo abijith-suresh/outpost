@@ -7,17 +7,20 @@ the same workspace by ticket.
 
 ## Install
 
-Use Node.js 24.19.0 and system Git on your PATH.
+Use Node.js 24.19.0 or newer and system Git on your PATH.
 
 ```sh
 npm i -g @abijith-suresh/outpost
 ```
 
-Once dev publishing is enabled, install a build from `main` with
+Install the latest dev build from `main` with
 
 ```sh
 npm i -g @abijith-suresh/outpost@dev
 ```
+
+On Windows PowerShell, use `npm.cmd` and `outpost.cmd` if execution policy
+blocks `.ps1` shims.
 
 ## Quick start
 
@@ -29,7 +32,7 @@ outpost init
 outpost repo add ./api
 outpost repo add ./web
 outpost repo list
-outpost create --ticket PROJ-123 --type feat --repo api-id --repo web-id
+outpost new PROJ-123 --repo api-id --repo web-id
 outpost workspace resume PROJ-123
 ```
 
