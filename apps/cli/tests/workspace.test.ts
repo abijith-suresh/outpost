@@ -219,13 +219,16 @@ exec "${realGit}" "$@"
 }
 
 describe("workspace show and list", () => {
-  it("prints workspace show output", async () => {
+  it("renders workspace show and list as text and JSON", async () => {
     const f = await workspaceFixture("SHOW-123");
+    const home = f.tempHome;
+    const [beta] = await addRepos(home, undefined);
+    await create("SHOW-456", beta.id);
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const calls = () => log.mock.calls.map((call) => call[0]);
 
     expect(await runCli(["workspace", "show", "SHOW-123"])).toBe(0);
-    const calls = log.mock.calls.map((call) => call[0]);
-    expect(calls.slice(0, 5)).toEqual([
+    expect(calls().slice(0, 5)).toEqual([
       "outpost workspace show",
       "ticket: SHOW-123",
       `workspace directory: ${f.ticketDirectory}`,
@@ -233,60 +236,49 @@ describe("workspace show and list", () => {
       "branch: feat/SHOW-123",
     ]);
     // calls[5] is "created at: ..." (timestamp varies)
-    expect(calls.slice(6, 8)).toEqual(["workspace path: SHOW-123", "status: ready"]);
+    expect(calls().slice(6, 8)).toEqual(["workspace path: SHOW-123", "status: ready"]);
     // calls[8] is "manifest: ..."
-    expect(calls.slice(9, 13)).toEqual([
+    expect(calls().slice(9, 13)).toEqual([
       "worktrees: 1",
       `- ${f.repo.name} (id: ${f.repo.id})`,
       `  path: ${f.worktreePath}`,
       "  base: main",
     ]);
-  });
 
-  it("prints workspace show output as json", async () => {
-    const f = await workspaceFixture("SHOW-JSON-456");
-    const output = captureLog();
-
-    expect(await runCli(["workspace", "show", "SHOW-JSON-456", "--json"])).toBe(0);
-    expect(JSON.parse(output())).toMatchObject({
+    log.mockClear();
+    expect(await runCli(["workspace", "show", "SHOW-123", "--json"])).toBe(0);
+    expect(JSON.parse(calls().join("\n"))).toMatchObject({
       ok: true,
       exitCode: 0,
       command: "workspace show",
-      data: { ticket: "SHOW-JSON-456", status: "ready", worktrees: [{ name: f.repo.name }] },
+      data: { ticket: "SHOW-123", status: "ready", worktrees: [{ name: f.repo.name }] },
     });
-  });
 
-  it("prints workspace list output", async () => {
-    const home = await initializedHome();
-    const [alpha, beta] = await addRepos(home, undefined, undefined);
-    await create("LIST-123", alpha.id);
-    await create("LIST-456", beta.id);
-    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
-
+    log.mockClear();
     expect(await runCli(["workspace", "list"])).toBe(0);
-    const calls = log.mock.calls.map((call) => call[0]);
-    expect(calls.slice(0, 2)).toEqual(["outpost workspace list", "workspaces: 2"]);
-    expect(calls[2]).toContain("- LIST-123 [ready]");
-    expect(calls.slice(3, 6)).toEqual([
-      `  workspace directory: ${path.join(home, "worktrees", "LIST-123")}`,
+    expect(calls().slice(0, 2)).toEqual(["outpost workspace list", "workspaces: 2"]);
+    expect(calls()[2]).toContain("- SHOW-123 [ready]");
+    expect(calls().slice(3, 6)).toEqual([
+      `  workspace directory: ${f.ticketDirectory}`,
       "  type: feat",
-      "  branch: feat/LIST-123",
+      "  branch: feat/SHOW-123",
     ]);
     // calls[6] is "  created at: ..." (timestamp varies)
-    expect(calls[7]).toBe("  worktrees: 1");
-    expect(calls[8]).toContain("- LIST-456");
-  });
+    expect(calls()[7]).toBe("  worktrees: 1");
+    expect(calls()[8]).toContain("- SHOW-456");
 
-  it("prints workspace list output as json", async () => {
-    await workspaceFixture("LIST-JSON-789");
-    const output = captureLog();
-
+    log.mockClear();
     expect(await runCli(["workspace", "list", "--json"])).toBe(0);
-    expect(JSON.parse(output())).toMatchObject({
+    expect(JSON.parse(calls().join("\n"))).toMatchObject({
       ok: true,
       exitCode: 0,
       command: "workspace list",
-      data: { workspaces: [{ ticket: "LIST-JSON-789", status: "ready", worktreeCount: 1 }] },
+      data: {
+        workspaces: [
+          { ticket: "SHOW-123", status: "ready", worktreeCount: 1 },
+          { ticket: "SHOW-456", status: "ready", worktreeCount: 1 },
+        ],
+      },
     });
   });
 

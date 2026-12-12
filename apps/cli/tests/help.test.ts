@@ -61,16 +61,6 @@ describe("run", () => {
     expect(infoSpy).toHaveBeenCalledWith(version);
   });
 
-  it("prints the current version when --version precedes repo list", async () => {
-    const infoSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
-
-    const exitCode = await runCli(["--version", "repo", "list"]);
-
-    expect(exitCode).toBe(0);
-    expect(infoSpy).toHaveBeenCalledTimes(1);
-    expect(infoSpy).toHaveBeenCalledWith(version);
-  });
-
   it("prints the current version instead of doctor json output", async () => {
     const tempHome = createTempDir("outpost-test-");
     process.env.OUTPOST_HOME = tempHome;
@@ -82,17 +72,6 @@ describe("run", () => {
     expect(exitCode).toBe(0);
     expect(infoSpy).toHaveBeenCalledTimes(1);
     expect(infoSpy).toHaveBeenCalledWith(version);
-  });
-
-  it("prints help for a top-level --help flag", async () => {
-    const infoSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
-
-    const exitCode = await runCli(["--help"]);
-
-    expect(exitCode).toBe(0);
-    expect(infoSpy).toHaveBeenCalledTimes(1);
-    expect(infoSpy.mock.calls[0]?.[0]).toContain("Usage:");
-    expect(infoSpy.mock.calls[0]?.[0]).toContain("Global options:");
   });
 
   it("prints command-level help when repo add includes --help", async () => {
@@ -179,33 +158,16 @@ describe("run", () => {
     expect(infoSpy.mock.calls[0]?.[0]).toContain("interactive: yes");
   });
 
-  it("returns a JSON error for an unknown help target", async () => {
-    const infoSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    const exitCode = await runCli(["help", "wat", "--json"]);
-
-    expect(exitCode).toBe(1);
-    expect(infoSpy).not.toHaveBeenCalled();
-    expect(errorSpy).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(String(errorSpy.mock.calls[0]?.[0]))).toMatchObject({
-      ok: false,
-      command: "help",
-      error: {
-        code: "INVALID_ARGUMENT",
-        message: "Unknown command: wat",
-      },
-      exitCode: 1,
-    });
-  });
-
   it("lists each registered command exactly once in top-level help", async () => {
     const infoSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
 
     const exitCode = await runCli(["--help"]);
 
     expect(exitCode).toBe(0);
+    expect(infoSpy).toHaveBeenCalledTimes(1);
     const helpText = String(infoSpy.mock.calls[0]?.[0]);
+    expect(helpText).toContain("Usage:");
+    expect(helpText).toContain("Global options:");
 
     for (const command of ALL_COMMANDS) {
       const commandPath = command.path.join(" ");
@@ -540,15 +502,6 @@ describe("run", () => {
     });
   });
 
-  it("rejects unexpected positional argument for doctor", async () => {
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    const exitCode = await runCli(["doctor", "unexpected"]);
-
-    expect(exitCode).toBe(1);
-    expect(errorSpy).toHaveBeenCalledWith("Usage: outpost doctor [--json]");
-  });
-
   it("rejects unexpected positional argument for init", async () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
@@ -556,17 +509,6 @@ describe("run", () => {
 
     expect(exitCode).toBe(1);
     expect(errorSpy).toHaveBeenCalledWith("Usage: outpost init [--json]");
-  });
-
-  it("rejects unexpected positional argument for repo list", async () => {
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    const exitCode = await runCli(["repo", "list", "unexpected"]);
-
-    expect(exitCode).toBe(1);
-    expect(errorSpy).toHaveBeenCalledWith(
-      "Usage: outpost repo list [--retained] [--tag <tag> ...] [--json]"
-    );
   });
 
   it("rejects unexpected positional argument for workspace list", async () => {

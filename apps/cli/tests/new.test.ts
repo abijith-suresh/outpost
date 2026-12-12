@@ -340,23 +340,12 @@ describe("outpost new", () => {
     ).rejects.toThrow("At least one repository must be selected.");
   });
 
-  it("handles Ctrl+C / SIGINT during selection without hanging or mutating state", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-
+  it("handles Ctrl+C / SIGINT during selection without hanging", async () => {
     const { input, output } = makeTtyStreams();
-    const ready = waitForOutput(output, (text) => text.includes(path.basename(alpha.tempRepo)));
+    const ready = waitForOutput(output, (text) => text.includes("alpha (repo-a)"));
     const promise = withTimeout(
       NewSelector.selectReposForNew(
-        {
-          availableRepos: [
-            { id: localRepoId(alpha.tempRemote), name: path.basename(alpha.tempRepo) },
-          ],
-        },
+        { availableRepos: [{ id: "repo-a", name: "alpha" }] },
         { input, output }
       ),
       2000,

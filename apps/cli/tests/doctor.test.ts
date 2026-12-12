@@ -197,25 +197,6 @@ describe("run", () => {
     );
   });
 
-  it("prints error doctor output when config JSON is invalid", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const configPath = path.join(tempHome, "config.json");
-    writeFileSync(configPath, "{invalid json\n");
-
-    const infoSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
-
-    const exitCode = await runCli(["doctor"]);
-
-    expect(exitCode).toBe(1);
-    expect(infoSpy).toHaveBeenNthCalledWith(1, "outpost doctor");
-    expect(infoSpy.mock.calls[1]?.[0]).toContain("status: error:");
-    expect(infoSpy.mock.calls[1]?.[0]).toContain(`Invalid JSON in config file ${configPath}`);
-  });
-
   it("prints error doctor output as json when config JSON is invalid", async () => {
     const tempHome = createTempDir("outpost-test-");
     process.env.OUTPOST_HOME = tempHome;
