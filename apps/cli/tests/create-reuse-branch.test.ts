@@ -9,130 +9,31 @@ import * as BranchAdapter from "../src/child-process.ts";
 import { runCreate } from "../src/commands/create.ts";
 import * as Store from "../src/store.ts";
 import { ManifestSchema } from "../src/workspace-manifest.ts";
+import { type BaseFixture, baseArgs, baseFixture, checkSource, git, refs } from "./base-fixture.ts";
 import {
+  cli,
   createManagedRepoFixture,
   createTempDir,
   existsSync,
+  fail,
   localManagedRepoPath,
+  ok,
   path,
   readFileSync,
   readRegistry,
-  runCli,
   setupAfterEach,
   writeFileSync,
 } from "./helpers.ts";
 
 setupAfterEach();
-function git(args: string[], input?: string) {
-  return execFileSync(
-    "git",
-    [
-      ...(process.platform === "win32" ? ["-c", "core.longpaths=true"] : []),
-      "-c",
-      "user.name=Outpost Base Test",
-      "-c",
-      "user.email=base@example.invalid",
-      ...args,
-    ],
-    { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], input }
-  ).trim();
-}
-async function cli(...args: string[]) {
-  const out = vi.spyOn(console, "log").mockImplementation(() => undefined);
-  const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
-  out.mockClear();
-  err.mockClear();
-  const code = await runCli([...args, "--json"]);
-  const stdout = out.mock.calls.map((c) => String(c[0])).join("\n");
-  const stderr = err.mock.calls.map((c) => String(c[0])).join("\n");
-  const diagnostic = JSON.stringify({ args, code, stdout, stderr }, null, 2);
-  let envelope: ReturnType<typeof JSON.parse>;
-  try {
-    envelope = JSON.parse(stderr || stdout);
-  } catch {
-    throw new Error(diagnostic);
-  }
-  return { code, envelope, diagnostic };
-}
-async function ok(...args: string[]) {
-  const r = await cli(...args);
-  expect(r.code, r.diagnostic).toBe(0);
-  return r.envelope.data;
-}
-async function fail(...args: string[]) {
-  const r = await cli(...args);
-  expect(r.code, r.diagnostic).toBe(1);
-  return r.envelope.error;
-}
-function refs(managed: string) {
-  return git(["--git-dir", managed, "for-each-ref", "--format=%(refname)%09%(objectname)"]);
-}
-async function fixture(defaultBranch = "main") {
-  const home = createTempDir("op-b-");
-  process.env.OUTPOST_HOME = home;
-  await ok("init");
-  const f = await createManagedRepoFixture({ defaultBranch });
-  await ok("repo", "add", f.tempRepo);
-  const repo = readRegistry(home).repos[0];
-  const cached = git([
-    "--git-dir",
-    repo.managedRepoPath,
-    "rev-parse",
-    `refs/remotes/origin/${defaultBranch}`,
-  ]);
-  const tree = git(["--git-dir", repo.managedRepoPath, "rev-parse", `${cached}^{tree}`]);
-  const local = git(
-    ["--git-dir", repo.managedRepoPath, "commit-tree", tree, "-p", cached],
-    "managed only\n"
-  );
-  git(["--git-dir", repo.managedRepoPath, "update-ref", `refs/heads/${defaultBranch}`, local]);
-  writeFileSync(path.join(f.tempRepo, "remote-next.txt"), "fresh remote commit\n");
-  git(["-C", f.tempRepo, "add", "."]);
-  git(["-C", f.tempRepo, "commit", "-m", "remote next"]);
-  git(["-C", f.tempRepo, "push", "origin", defaultBranch]);
-  const fresh = git(["-C", f.tempRepo, "rev-parse", "HEAD"]);
-  writeFileSync(path.join(f.tempRepo, "source-only.txt"), "source only\n");
-  git(["-C", f.tempRepo, "add", "."]);
-  git(["-C", f.tempRepo, "commit", "-m", "source only"]);
-  const sourceOnly = git(["-C", f.tempRepo, "rev-parse", "HEAD"]);
-  writeFileSync(path.join(f.tempRepo, "dirty.txt"), "leave this source edit\n");
-  return { home, f, repo, cached, local, fresh, sourceOnly, defaultBranch };
-}
-function baseArgs(
-  f: Awaited<ReturnType<typeof fixture>>,
-  ticket: string,
-  source?: string,
-  base?: string
-) {
-  return [
-    "--ticket",
-    ticket,
-    "--type",
-    "feat",
-    "--repo",
-    f.repo.id,
-    ...(source ? ["--base-source", source] : []),
-    ...(base ? ["--base", base] : []),
-  ];
-}
-function checkSource(f: Awaited<ReturnType<typeof fixture>>) {
-  expect(git(["-C", f.f.tempRepo, "rev-parse", "HEAD"])).toBe(f.sourceOnly);
-  expect(readFileSync(path.join(f.f.tempRepo, "dirty.txt"), "utf8")).toBe(
-    "leave this source edit\n"
-  );
-  expect(
-    git(["--git-dir", f.repo.managedRepoPath, "rev-parse", `refs/heads/${f.defaultBranch}`])
-  ).toBe(f.local);
-}
-
-function args(f: Awaited<ReturnType<typeof fixture>>, ticket: string) {
+function args(f: BaseFixture, ticket: string) {
   return [...baseArgs(f, ticket), "--reuse-branch", "borrowed/work"];
 }
-function borrow(f: Awaited<ReturnType<typeof fixture>>) {
+function borrow(f: BaseFixture) {
   git(["--git-dir", f.repo.managedRepoPath, "update-ref", "refs/heads/borrowed/work", f.local]);
   return f.local;
 }
-function branch(f: Awaited<ReturnType<typeof fixture>>) {
+function branch(f: BaseFixture) {
   return git(["--git-dir", f.repo.managedRepoPath, "rev-parse", "refs/heads/borrowed/work"]);
 }
 function journal(home: string) {
@@ -163,7 +64,7 @@ describe("explicit existing managed branch reuse", () => {
   it.each([true, false])(
     "refuses a selected ref namespace aliased to an unregistered directory dry-run=%s",
     async (dryRun) => {
-      const f = await fixture();
+      const f = await baseFixture();
       borrow(f);
       const refParent = path.join(f.repo.managedRepoPath, "refs", "heads", "borrowed");
       const external = createTempDir("op-external-ref-");
@@ -185,7 +86,7 @@ describe("explicit existing managed branch reuse", () => {
     }
   );
   it("refuses a lock-bypassing ref namespace alias introduced after attachment without changing its target", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     borrow(f);
     const external = createTempDir("op-raced-ref-");
     writeFileSync(path.join(external, "work"), `${f.local}\n`);
@@ -210,7 +111,7 @@ describe("explicit existing managed branch reuse", () => {
   it.each([true, false])(
     "refuses source-only objects reached through an alternate pool dry-run=%s",
     async (dryRun) => {
-      const f = await fixture();
+      const f = await baseFixture();
       borrow(f);
       expect(() =>
         git(["--git-dir", f.repo.managedRepoPath, "cat-file", "-e", f.sourceOnly])
@@ -243,7 +144,7 @@ describe("explicit existing managed branch reuse", () => {
     }
   );
   it("refuses HTTP alternate metadata without changing it or consulting a remote", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     borrow(f);
     const alternate = path.join(f.repo.managedRepoPath, "objects", "info", "http-alternates");
     writeFileSync(alternate, "http://127.0.0.1:1/unavailable\n");
@@ -257,7 +158,7 @@ describe("explicit existing managed branch reuse", () => {
   it.each([true, false])(
     "refuses an object-directory alias to unregistered source storage dry-run=%s",
     async (dryRun) => {
-      const f = await fixture();
+      const f = await baseFixture();
       borrow(f);
       const objects = path.join(f.repo.managedRepoPath, "objects");
       renameSync(objects, `${objects}-owned`);
@@ -292,7 +193,7 @@ describe("explicit existing managed branch reuse", () => {
     }
   );
   it("attaches exact branch-only work offline, records admission separately, resumes advanced work and preserves refs on removal", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     const initial = borrow(f);
     const originalSource = readFileSync(path.join(f.f.tempRepo, "README.md"));
     // Synthetic repo contract: a Git-created checkout must use LF regardless
@@ -347,7 +248,7 @@ describe("explicit existing managed branch reuse", () => {
     checkSource(f);
   });
   it("dry runs inspect exactly the existing ref without any mutation or fetch", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     borrow(f);
     renameSync(f.f.tempRemote, `${f.f.tempRemote}.offline`);
     const before = refs(f.repo.managedRepoPath);
@@ -364,7 +265,7 @@ describe("explicit existing managed branch reuse", () => {
     ["--base-source", "local"],
     ["--base-source", "fresh-remote"],
   ])("rejects incompatible new-base options %s before mutation", async (...extra) => {
-    const f = await fixture();
+    const f = await baseFixture();
     borrow(f);
     const before = refs(f.repo.managedRepoPath);
     expect((await fail("create", ...args(f, "INVALID"), ...extra)).message).toContain(
@@ -374,7 +275,7 @@ describe("explicit existing managed branch reuse", () => {
     expect(existsSync(path.join(f.home, ".mutation.lock"))).toBe(false);
   });
   it("preflights every member before creating any worktree or migrating configuration", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     borrow(f);
     const other = await createManagedRepoFixture();
     await ok("repo", "add", other.tempRepo);
@@ -390,7 +291,7 @@ describe("explicit existing managed branch reuse", () => {
     ).toBe(false);
   }, 20000);
   it("refuses already checked-out branches and directs an existing ticket to explicit resume", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     borrow(f);
     const r = await ok("create", ...args(f, "OWNED"));
     expect((await fail("create", ...args(f, "OTHER"))).message).toContain("already checked out");
@@ -401,7 +302,7 @@ describe("explicit existing managed branch reuse", () => {
     expect(existsSync(path.join(f.home, "worktrees", "OTHER"))).toBe(false);
   });
   it("refuses symbolic local branches even when the target has the same commit", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     git([
       "--git-dir",
       f.repo.managedRepoPath,
@@ -415,7 +316,7 @@ describe("explicit existing managed branch reuse", () => {
     ).toBe("refs/heads/main");
   });
   it("rejects a same-SHA symbolic ref installed between resolution and prepared admission", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     borrow(f);
     const original = BranchAdapter.acquireBranchVerification;
     vi.spyOn(BranchAdapter, "acquireBranchVerification").mockImplementation((...input) =>
@@ -437,7 +338,7 @@ describe("explicit existing managed branch reuse", () => {
     ).toBe("refs/heads/main");
   });
   it("rejects a changed commit before lock acquisition without changing either ref", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     borrow(f);
     const original = BranchAdapter.acquireBranchVerification;
     vi.spyOn(BranchAdapter, "acquireBranchVerification").mockImplementation((...input) =>
@@ -457,7 +358,7 @@ describe("explicit existing managed branch reuse", () => {
     expect(existsSync(path.join(f.home, "worktrees", "RACE"))).toBe(false);
   });
   it("holds a real Git branch lock during attachment and releases it without writing the branch", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     borrow(f);
     const checked = hook("borrow-existing-branch", () => {
       expect(() =>
@@ -479,7 +380,7 @@ describe("explicit existing managed branch reuse", () => {
     expect(branch(f)).toBe(f.local);
   });
   it("fails closed on a pre-existing branch lock without deleting or rewriting it", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     borrow(f);
     const lock = path.join(f.repo.managedRepoPath, "refs", "heads", "borrowed", "work.lock");
     writeFileSync(lock, "foreign lock sentinel\n");
@@ -489,7 +390,7 @@ describe("explicit existing managed branch reuse", () => {
     expect(existsSync(path.join(f.home, "worktrees", "HELD"))).toBe(false);
   });
   it("rolls back only its newly created worktree after a later failure and never deletes the borrowed ref", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     borrow(f);
     const checked = hook("generate-guidance", () =>
       Effect.fail(new Store.StoreError({ message: "injected later failure" }))
@@ -508,7 +409,7 @@ describe("explicit existing managed branch reuse", () => {
     expect(branch(f)).toBe(f.local);
   });
   it("preserves a raced user file instead of overwriting it while populating a new checkout", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     borrow(f);
     const checked = hook(
       "create-worktree",
@@ -526,7 +427,7 @@ describe("explicit existing managed branch reuse", () => {
     expect(existsSync(path.join(f.home, "workspaces", "CONTENTS.json"))).toBe(false);
   });
   it("preserves advanced branch and dirty work on failed provenance verification", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     borrow(f);
     let advanced = "";
     const checked = hook("generate-guidance", (step) => {
@@ -554,7 +455,7 @@ describe("explicit existing managed branch reuse", () => {
     expect(existsSync(path.join(f.home, "workspaces", "ADVANCED.json"))).toBe(false);
   });
   it("preserves borrowed branches and journals on fiber interruption", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     borrow(f);
     const original = Store.writeJsonFileAtomic;
     let reached!: () => void;
@@ -598,7 +499,7 @@ describe("explicit existing managed branch reuse", () => {
     expect(existsSync(path.join(f.home, "workspaces", "INTERRUPT.json"))).toBe(false);
   }, 20000);
   it("uses v4 to reject older strict manifest writers and refuses inconsistent provenance", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     borrow(f);
     await ok("create", ...args(f, "VERSION"));
     const file = path.join(f.home, "workspaces", "VERSION.json");
@@ -619,7 +520,7 @@ describe("explicit existing managed branch reuse", () => {
   it.each([true, false])(
     "refuses a missing promised branch commit without fetching dry-run=%s",
     async (dryRun) => {
-      const f = await fixture();
+      const f = await baseFixture();
       const ref = path.join(f.repo.managedRepoPath, "refs", "heads", "borrowed");
       mkdirSync(ref, { recursive: true });
       writeFileSync(path.join(ref, "work"), `${f.fresh}\n`);
@@ -640,7 +541,7 @@ describe("explicit existing managed branch reuse", () => {
     }
   );
   it("refuses missing promised checkout blobs before any checkout or configuration mutation", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     const tree = git(["-C", f.f.tempRepo, "rev-parse", `${f.fresh}^{tree}`]);
     for (const [type, oid] of [
       ["tree", tree],
@@ -684,7 +585,7 @@ describe("explicit existing managed branch reuse", () => {
   it.each(["filter", "submodule"])(
     "refuses unsupported %s trees before creating a checkout or running configured programs",
     async (kind) => {
-      const f = await fixture();
+      const f = await baseFixture();
       const marker = path.join(f.home, "configured-program-ran");
       const readme = git([
         "--git-dir",
@@ -721,7 +622,7 @@ describe("explicit existing managed branch reuse", () => {
     }
   );
   it("refuses inherited index redirection before any mutation", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     borrow(f);
     const alternate = path.join(f.home, "alternate-index");
     writeFileSync(alternate, "user bytes\n");
@@ -733,7 +634,7 @@ describe("explicit existing managed branch reuse", () => {
     expect(existsSync(path.join(f.home, ".mutation.lock"))).toBe(false);
   });
   it("refuses foreign owned-storage identity without touching branch-only work", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     borrow(f);
     git(["--git-dir", f.repo.managedRepoPath, "config", "outpost.repository-id", "foreign"]);
     await fail("create", ...args(f, "FOREIGN"));
@@ -744,7 +645,7 @@ describe("explicit existing managed branch reuse", () => {
     expect(existsSync(path.join(f.home, "worktrees", "FOREIGN"))).toBe(false);
   });
   it("preserves a same-commit symbolic ref installed by a lock-bypassing writer after attachment", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     borrow(f);
     const checked = hook(
       "create-worktree",
@@ -823,7 +724,7 @@ describe("explicit existing managed branch reuse", () => {
   );
 
   it("returns structured failure instead of admitting metadata when branch-lock release is unconfirmed", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     borrow(f);
     const original = BranchAdapter.acquireBranchVerification;
     vi.spyOn(BranchAdapter, "acquireBranchVerification").mockImplementation((...input) =>

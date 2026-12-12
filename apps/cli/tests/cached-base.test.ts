@@ -1,92 +1,24 @@
-import { execFileSync } from "node:child_process";
-import { lstatSync, readdirSync, renameSync, symlinkSync } from "node:fs";
+import { readdirSync, renameSync, symlinkSync } from "node:fs";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vitest";
 import * as Cached from "../src/cached-base.ts";
 import { ManifestSchema } from "../src/workspace-manifest.ts";
+import { git, registeredFixture } from "./borrowed-fixture.ts";
 import {
+  cli,
   createManagedRepoFixture,
   createTempDir,
+  ok,
   path,
+  preserved,
   readFileSync,
-  runCli,
   setupAfterEach,
+  snapshot,
   writeFileSync,
 } from "./helpers.ts";
 
 setupAfterEach();
-function git(cwd: string, ...args: string[]) {
-  return execFileSync(
-    "git",
-    [
-      "-c",
-      "core.longpaths=true",
-      "-c",
-      "user.name=Fixture",
-      "-c",
-      "user.email=fixture@example.invalid",
-      "-C",
-      cwd,
-      ...args,
-    ],
-    { env: { ...process.env, GIT_TRACE: "" }, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }
-  ).trim();
-}
-async function cli(...args: string[]) {
-  const out = vi.spyOn(console, "log").mockImplementation(() => undefined);
-  const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
-  out.mockClear();
-  err.mockClear();
-  const code = await runCli([...args, "--json"]);
-  const stdout = out.mock.calls.map((c) => String(c[0])).join("\n");
-  const stderr = err.mock.calls.map((c) => String(c[0])).join("\n");
-  return {
-    code,
-    diagnostic: JSON.stringify({ args, code, stdout, stderr }),
-    envelope: JSON.parse(stderr || stdout),
-  };
-}
-async function ok(...args: string[]) {
-  const r = await cli(...args);
-  expect(r.code, r.diagnostic).toBe(0);
-  return r.envelope.data;
-}
-function snapshot(root: string) {
-  const result: Record<string, string> = {};
-  const visit = (dir: string) => {
-    for (const name of readdirSync(dir)) {
-      const f = path.join(dir, name);
-      const s = lstatSync(f, { bigint: true });
-      if (s.isDirectory()) visit(f);
-      else if (s.isFile()) result[f] = `${s.mtimeNs}:${readFileSync(f).toString("base64")}`;
-    }
-  };
-  visit(root);
-  return result;
-}
-function preserved(before: Record<string, string>) {
-  for (const [file, value] of Object.entries(before)) {
-    expect(
-      `${lstatSync(file, { bigint: true }).mtimeNs}:${readFileSync(file).toString("base64")}`,
-      file
-    ).toBe(value);
-  }
-}
-async function fixture() {
-  const home = createTempDir("outpost-local-home-");
-  const source = createTempDir("outpost-local-src-");
-  process.env.OUTPOST_HOME = home;
-  await ok("init");
-  git(source, "init", "-b", "main");
-  git(source, "config", "core.autocrlf", "false");
-  writeFileSync(path.join(source, "README"), "source-only commit\n");
-  git(source, "add", ".");
-  git(source, "commit", "-m", "local-only");
-  const sha = git(source, "rev-parse", "HEAD");
-  const repo = (await ok("repo", "register", source, "--name", "app")).repository;
-  return { home, source, sha, repo };
-}
 function cached(id: string, ticket = "CACHE", base = "topic/sub", remote = "team") {
   return [
     "--ticket",
@@ -104,7 +36,7 @@ function cached(id: string, ticket = "CACHE", base = "topic/sub", remote = "team
   ];
 }
 async function cachedFixture() {
-  const f = await fixture();
+  const f = await registeredFixture();
   git(
     f.source,
     "remote",

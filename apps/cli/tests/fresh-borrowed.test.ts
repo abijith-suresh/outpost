@@ -27,6 +27,7 @@ import {
   createTempDir,
   path,
   setupAfterEach,
+  snapshot,
   version,
   writeFileSync,
 } from "./helpers.ts";
@@ -144,20 +145,6 @@ async function ok(...args: string[]) {
   const r = await cli(...args);
   expect(r.code, r.output).toBe(0);
   return r.data;
-}
-function snapshot(root: string) {
-  const result: Record<string, string> = {};
-  function visit(dir: string) {
-    for (const name of readdirSync(dir)) {
-      const file = path.join(dir, name);
-      const stat = lstatSync(file, { bigint: true });
-      if (stat.isDirectory()) visit(file);
-      else if (stat.isFile())
-        result[file] = `${stat.mtimeNs}:${readFileSync(file).toString("base64")}`;
-    }
-  }
-  visit(root);
-  return result;
 }
 function preserved(before: Record<string, string>) {
   for (const [file, bytes] of Object.entries(before))

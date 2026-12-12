@@ -1,7 +1,11 @@
+import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -12,7 +16,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { afterEach, vi } from "vitest";
+import { afterEach, expect, vi } from "vitest";
 import type { RepoRecord } from "../src/config.js";
 import { runCli } from "../src/index.ts";
 import { encodeManagedPathSegment, getFileManagedPathSegments } from "../src/remote-identity.js";
@@ -192,6 +196,94 @@ export function restoreTtyProperty(
   }
 
   Reflect.deleteProperty(stream, "isTTY");
+}
+
+/** Runs one CLI command with `--json` and parses its single envelope. */
+export async function cli(...args: string[]) {
+  const out = vi.spyOn(console, "log").mockImplementation(() => undefined);
+  const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  out.mockClear();
+  err.mockClear();
+  const code = await runCli([...args, "--json"]);
+  const stdout = out.mock.calls.map((call) => String(call[0])).join("\n");
+  const stderr = err.mock.calls.map((call) => String(call[0])).join("\n");
+  const diagnostic = JSON.stringify({ args, code, stdout, stderr }, null, 2);
+  let envelope: ReturnType<typeof JSON.parse>;
+  try {
+    // Partial results use stdout even though the command exits nonzero.
+    envelope = JSON.parse(stderr || stdout);
+  } catch {
+    throw new Error(diagnostic);
+  }
+  return { code, envelope, diagnostic };
+}
+
+export async function ok(...args: string[]) {
+  const result = await cli(...args);
+  expect(result.code, result.diagnostic).toBe(0);
+  return result.envelope.data;
+}
+
+export async function fail(...args: string[]) {
+  const result = await cli(...args);
+  expect(result.code, result.diagnostic).toBe(1);
+  return result.envelope.error;
+}
+
+/** Maps every regular file below `root` to its nanosecond mtime and bytes. */
+export function snapshot(root: string): Record<string, string> {
+  const result: Record<string, string> = {};
+  const visit = (dir: string) => {
+    for (const name of readdirSync(dir)) {
+      const file = path.join(dir, name);
+      const stat = lstatSync(file, { bigint: true });
+      if (stat.isDirectory()) visit(file);
+      else if (stat.isFile())
+        result[file] = `${stat.mtimeNs}:${readFileSync(file).toString("base64")}`;
+    }
+  };
+  visit(root);
+  return result;
+}
+
+/** Asserts every file captured by `snapshot` still has its recorded mtime and bytes. */
+export function preserved(before: Record<string, string>) {
+  for (const [file, value] of Object.entries(before)) {
+    expect(
+      `${lstatSync(file, { bigint: true }).mtimeNs}:${readFileSync(file).toString("base64")}`,
+      file
+    ).toBe(value);
+  }
+}
+
+export const GIT_STDOUT_SENTINEL = "OUTPOST_GIT_STDOUT_SENTINEL";
+export const GIT_STDERR_SENTINEL = "OUTPOST_GIT_STDERR_SENTINEL";
+export const noisyGitLine = (sentinel: string, index: number | "%s") =>
+  `${sentinel}-${index}-${"x".repeat(64)}`;
+
+/** Puts a POSIX `git` shim on PATH whose `subcommand` floods both streams and exits 23. */
+export function installNoisyGitShim(subcommand: string): void {
+  const shimRoot = createTempDir("outpost-git-shim-");
+  const shimPath = path.join(shimRoot, "git");
+  const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  writeFileSync(
+    shimPath,
+    `#!/bin/sh
+if [ "$1" = "${subcommand}" ]; then
+  index=0
+  while [ "$index" -lt 2048 ]; do
+    printf '${noisyGitLine(GIT_STDOUT_SENTINEL, "%s")}\\n' "$index"
+    printf '${noisyGitLine(GIT_STDERR_SENTINEL, "%s")}\\n' "$index" >&2
+    index=$((index + 1))
+  done
+  exit 23
+fi
+exec "$OUTPOST_TEST_REAL_GIT" "$@"
+`
+  );
+  chmodSync(shimPath, 0o755);
+  process.env.OUTPOST_TEST_REAL_GIT = realGit;
+  process.env.PATH = `${shimRoot}:${process.env.PATH ?? ""}`;
 }
 
 export function writeRegistry(tempHome: string, repos: RepoRecord[]): void {

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { lstatSync, readdirSync, realpathSync, renameSync, symlinkSync } from "node:fs";
+import { lstatSync, realpathSync, renameSync, symlinkSync } from "node:fs";
 import { NodeServices } from "@effect/platform-node";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -7,13 +7,15 @@ import { describe, expect, it, vi } from "vitest";
 import { runRepoRegister } from "../src/commands/repo-register.ts";
 import * as Store from "../src/store.ts";
 import {
+  cli,
   createManagedRepoFixture,
   createTempDir,
   mkdirSync,
+  ok,
   path,
   readFileSync,
-  runCli,
   setupAfterEach,
+  snapshot,
   writeFileSync,
 } from "./helpers.ts";
 
@@ -32,35 +34,6 @@ function git(cwd: string, ...args: string[]) {
     ],
     { cwd, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }
   ).trim();
-}
-async function cli(...args: string[]) {
-  const out = vi.spyOn(console, "log").mockImplementation(() => undefined);
-  const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
-  out.mockClear();
-  err.mockClear();
-  const code = await runCli([...args, "--json"]);
-  const text = [...out.mock.calls, ...err.mock.calls].map((c) => String(c[0])).join("\n");
-  return { code, text, data: JSON.parse(text).data };
-}
-async function ok(...args: string[]) {
-  const result = await cli(...args);
-  expect(result.code, result.text).toBe(0);
-  return result.data;
-}
-function snapshot(root: string): Record<string, string> {
-  const result: Record<string, string> = {};
-  function visit(dir: string) {
-    for (const name of readdirSync(dir)) {
-      const file = path.join(dir, name);
-      const stat = lstatSync(file, { bigint: true });
-      if (stat.isDirectory()) visit(file);
-      else if (stat.isFile())
-        result[path.relative(root, file)] =
-          `${stat.mtimeNs}:${readFileSync(file).toString("base64")}`;
-    }
-  }
-  visit(root);
-  return result;
 }
 async function fixture(unborn = false) {
   const home = createTempDir("outpost-reg-home-");
@@ -116,11 +89,11 @@ describe("offline borrowed registration", () => {
         "--base",
         "main"
       );
-      expect(r.code, r.text).toBe(1);
-      expect(r.text).toContain(mode === "local" ? "unsupported" : "--remote");
+      expect(r.code, r.diagnostic).toBe(1);
+      expect(r.diagnostic).toContain(mode === "local" ? "unsupported" : "--remote");
     }
     const fetch = await cli("repo", "fetch", "--all");
-    expect(fetch.code, fetch.text).toBe(1);
+    expect(fetch.code, fetch.diagnostic).toBe(1);
     expect((await ok("repo", "remove", id)).storage).toBe("external-unchanged");
     expect((await ok("repo", "show", id, "--retained")).status).toBe("ok");
     expect((await ok("repo", "restore", id)).storage).toBe("external-unchanged");
@@ -169,7 +142,7 @@ describe("offline borrowed registration", () => {
     expect(view.status).toBe("unavailable");
     expect(view.diagnostics.join(" ")).toContain("replaced");
     const r = await cli("repo", "register", source, "--name", "api");
-    expect(r.code, r.text).toBe(1);
+    expect(r.code, r.diagnostic).toBe(1);
   });
   it.each([1, 2, 3])(
     "repairs forward after migration write %i fails without touching source",
@@ -187,7 +160,7 @@ describe("offline borrowed registration", () => {
         return original(file, value);
       });
       const r = await cli("repo", "register", source, "--name", "api");
-      expect(r.code, r.text).toBe(1);
+      expect(r.code, r.diagnostic).toBe(1);
       mock.mockRestore();
       expect(snapshot(source)).toEqual(before);
       await ok("repo", "register", source, "--name", "api");
@@ -250,7 +223,7 @@ describe("offline borrowed registration", () => {
     );
     const r = await cli("repo", "register", source, "--name", "api");
     mock.mockRestore();
-    expect(r.code, r.text).toBe(1);
+    expect(r.code, r.diagnostic).toBe(1);
     expect((await ok("repo", "list")).repos).toHaveLength(0);
   });
 
@@ -267,9 +240,9 @@ describe("offline borrowed registration", () => {
       const before = snapshot(source);
       const metadata = readFileSync(path.join(home, "config.json"), "utf8");
       const result = await cli("repo", "register", source, "--name", "boundary");
-      expect(result.code, result.text).toBe(bytes === 220 ? 0 : 1);
+      expect(result.code, result.diagnostic).toBe(bytes === 220 ? 0 : 1);
       if (bytes === 221) {
-        expect(result.text).toContain("220");
+        expect(result.diagnostic).toContain("220");
         expect(readFileSync(path.join(home, "config.json"), "utf8")).toBe(metadata);
       }
       expect(snapshot(source)).toEqual(before);
@@ -295,7 +268,7 @@ describe("offline borrowed registration", () => {
       "--base-source",
       "fresh-remote"
     );
-    expect(result.code, result.text).toBe(1);
+    expect(result.code, result.diagnostic).toBe(1);
     expect((await cli("repo", "fetch", "--all")).code).toBe(1);
     expect(snapshot(imported.repoPath)).toEqual(before);
     await ok("repo", "tag", managed.id, "--add", "safe");
@@ -312,8 +285,8 @@ describe("offline borrowed registration", () => {
     await ok("init");
     const before = snapshot(source);
     const result = await cli("repo", "register", source, "--name", "api");
-    expect(result.code, result.text).toBe(1);
-    expect(result.text).toContain("inside borrowed");
+    expect(result.code, result.diagnostic).toBe(1);
+    expect(result.diagnostic).toContain("inside borrowed");
     expect(snapshot(source)).toEqual(before);
   });
 });
