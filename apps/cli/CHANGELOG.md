@@ -1,5 +1,65 @@
 # @abijith-suresh/outpost
 
+## 1.0.0
+
+### Major Changes
+
+- dffd5a8: First stable release.
+
+### Minor Changes
+
+- 98e94aa: Add the `outpost new` command for daily ticket workspace creation with `feat/<ticket>` default branches and interactive repository selection.
+- 59364d7: Add explicit workspace creation to the local manager.
+
+### Patch Changes
+
+- ff773b1: Include `--remote` in semantic `outpost create` usage error messages so they match the command specification.
+- dffd5a8: Show and edit registered-clone tags in the local manager.
+- dffd5a8: Update the paired Effect runtime dependencies and refresh CLI test tooling, with explicit Node.js 24 types matching the supported runtime.
+- dffd5a8: Align effect with the @effect/platform peer range.
+- dffd5a8: Upgrade the effect ecosystem to v4: `effect` 3.22.2 → 4.0.5 and `@effect/platform-node` 0.108.1 → 4.0.5. The separate `@effect/platform` package is removed; its file system, path, platform error, and child process APIs now ship in the `effect` core package (`effect/FileSystem`, `effect/Path`, `effect/PlatformError`, `effect/process/ChildProcess`).
+- dffd5a8: Add explicit workspace readiness checks to the local manager.
+- dffd5a8: Preserve managed Git storage when unregistering repositories. Add explicit retained-repository inspection and offline restoration with identity, ownership, path and conflict validation, backed by a versioned registry that older destructive writers refuse.
+- dffd5a8: Guard shared lifecycle mutations with home and ticket locks, record progress before mutation, clean up interrupted creates conservatively, support initialization retry, and inspect crash artifacts and workspace HEAD health in doctor.
+  
+  Confirm branch and worktree creation only after Git succeeds. Preserve unconfirmed or externally created artifacts and switched worktree branches during rollback, with intent and confirmation phases retained for inspection.
+- dffd5a8: Select explicit borrowed fresh bases through the saved clone context using an advertised immutable SHA and create-only retained receipt. Preserve tracking refs and source work, record strict v7 provenance and completed receipt inventory, and retain uncertain effects without destructive replay.
+- dffd5a8: Select explicit named cached bases from registered borrowed clones without transport/helpers, freeze original remote/ref/SHA in strict manifest v6, and preserve existing workspace lifecycle and source storage. Withhold sensitive Git configuration diagnostics and keep local/managed defaults unchanged.
+- dffd5a8: Add explicit local, cached-remote and fresh-remote workspace bases with immutable commit provenance in results, versioned manifests and generated guidance. Preserve local/source work, legacy workspace roots, and honest read-only previews and failure recovery.
+- dffd5a8: Check Git output status, drain both pipes, bound retained diagnostics, and terminate timed out or cancelled commands.
+  
+  Escalate SIGTERM-resistant subprocess cleanup to SIGKILL after a one-second grace period and append bounded diagnostic lines individually so finite tiny-line Git output cannot bypass JSON error handling.
+- dffd5a8: Preserve local workspace branches and commits during repository fetch and re-import; migrate legacy mirrors to isolated remote tracking refs.
+- 52bc82c: The local manager now uses the same type, colours and layout as the Outpost website.
+- dffd5a8: Add manual dev/alpha artifact preparation with verified staged installation and native lifecycle checks. Publication remains disabled.
+- dffd5a8: Add an explicit foreground human manager with bundled assets, recorded metadata inventory, repository registration/retention and future-workspace settings through shared checked operations.
+- dffd5a8: Expose a versioned agent command contract with typed schemas and structured recovery reasons, including semantic Git arguments and physically missing mirrors. Validate argument shapes from the registry, add mutation-free removal previews, and bound formatted Git diagnostics with explicit truncation metadata. Explain guidance preservation and explicit consent in workspace-removal refusals instead of suggesting deletion to bypass them.
+- dffd5a8: Ship a portable Outpost skill, generated command reference, man page and standalone JSON schemas. Add offline docs and skill discovery/export commands without automatic agent configuration changes, and verify packaged assets and schema drift across supported Effect patches with finite integer counts. Clarify that repository cleanup deletes local branch storage and warn in previews and removal results. Clarify initialization before listing, optional child guidance, and explicit branch selection and commit verification when restoring local bundles before mirror cleanup.
+- dffd5a8: Allow explicit managed repository imports from the local manager.
+- dffd5a8: Register existing local clones offline with checked borrowed-storage identity,
+  non-destructive unregister/restore and strict older-writer barriers. Preserve
+  source Git/files and refuse unsupported borrowed workspace/fetch operations.
+- dffd5a8: Add validated settings, repository tags and guidance previews while preserving existing workspace roots and refusing unsupported metadata.
+  
+  Support Windows internal Git files longer than 260 characters through command-scoped Git configuration. Refuse unsupported canonical repository, checkout and administrative paths before mutation, preserving existing workspaces and state.
+- dffd5a8: Escalate checked subprocess cleanup when SIGTERM is ignored and preserve structured JSON diagnostics for finite Git failures containing many tiny lines.
+  
+  Confirm successful Git creation before making a branch or worktree eligible for rollback. Preserve unconfirmed or ambiguous artifacts after mutation failure or interruption, and retain intent/confirmation phases for recovery inspection.
+- 2879aa4: Simplify internal command routing and error handling. Commands, output, exit codes and error codes are unchanged.
+- dffd5a8: Support optional tags on existing-clone repositories with shared CLI and manager operations, tag selection, retained metadata and frozen workspace membership.
+- dffd5a8: Create explicit local-base ticket workspaces from registered borrowed clones, freeze original storage/provenance, and resume/remove verified owned checkouts. Trust configured Git conversions for explicitly requested borrowed content operations; preserve branch/reflog history and uncertain admission artifacts for manual recovery.
+  
+  Compare equivalent existing checkout/pointer spellings by canonical filesystem identity while refusing foreign or replaced storage and preserving path budgets.
+- dffd5a8: Load the CLI runtime lazily for faster help, version and command discovery. Build a per-invocation manifest identity snapshot and reuse validated manifests during workspace listing, preserving fresh mutation validation under locks. Verify installed discovery assets against generated per-command digests before parsing, rejecting damaged or mismatched schemas without loading the state runtime.
+- dffd5a8: Add explicit offline reuse of existing owned managed branches in new ticket workspaces, with immutable admission provenance and preservation through failure, interruption, recovery and removal.
+  
+  Validate selected loose-object paths and bounded pack metadata before reuse, refusing external object aliases while preserving owned packed objects and hardlinks.
+  
+  Pin the shared Node adapter in the shipped runtime dependency cohort and verify fresh empty-cache global installations against nested dependency drift.
+- dffd5a8: Add explicit read-only workspace resume with verified current work and original base provenance, precise partial outcomes, and offline inspection that preserves user files, Git state and legacy roots.
+- 9253313: Exit 1 from `outpost doctor` when Outpost is uninitialized, degraded or invalid, while keeping the full diagnostics on stdout.
+- dffd5a8: Validate repository containment and ownership before mutation, protect all linked Git worktrees, reserve AGENTS.md during create preflight, and keep removal warnings structured in JSON.
+
 ## 0.0.26
 
 ### Patch Changes
