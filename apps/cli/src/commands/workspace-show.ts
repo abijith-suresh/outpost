@@ -18,6 +18,7 @@ import {
   deriveWorkspaceStatus,
   getManifestFilePath,
   readManifest,
+  recordedBase,
   resolveManifestWorkspacePath,
   resolveRepositoryStoragePath,
   resolveWorktreePath,
@@ -62,54 +63,28 @@ export function runWorkspaceShow(
         Effect.catch(() => Effect.succeed("invalid" as WorkspaceStatus))
       );
 
-      let ticketDirectory: string | undefined;
-      const workspacePathResult = yield* resolveManifestWorkspacePath(config, manifest).pipe(
-        Effect.result
+      const ticketDirectory = yield* resolveManifestWorkspacePath(config, manifest).pipe(
+        Effect.orElseSucceed(() => undefined)
       );
-      if (Result.isSuccess(workspacePathResult)) {
-        ticketDirectory = workspacePathResult.success;
-      }
 
       const worktrees: Array<ResultData["workspace show"]["worktrees"][number]> = [];
       for (const repo of manifest.repositories) {
-        const managedPathResult = yield* resolveRepositoryStoragePath(config.reposRoot, repo).pipe(
-          Effect.result
-        );
-        const resolvedManagedPath = Result.isSuccess(managedPathResult)
-          ? managedPathResult.success
+        const resolvedManagedPath = yield* resolveRepositoryStoragePath(
+          config.reposRoot,
+          repo
+        ).pipe(Effect.orElseSucceed(() => undefined));
+        const resolvedWorktreePath = ticketDirectory
+          ? yield* resolveWorktreePath(ticketDirectory, repo.worktreePath).pipe(
+              Effect.orElseSucceed(() => undefined)
+            )
           : undefined;
-
-        let resolvedWorktreePath: string | undefined;
-        if (ticketDirectory) {
-          const wtResult = yield* resolveWorktreePath(ticketDirectory, repo.worktreePath).pipe(
-            Effect.result
-          );
-          if (Result.isSuccess(wtResult)) {
-            resolvedWorktreePath = wtResult.success;
-          }
-        }
 
         const worktreeEntry: {
           -readonly [K in keyof ResultData["workspace show"]["worktrees"][number]]: ResultData["workspace show"]["worktrees"][number][K];
         } = {
           id: repo.id,
           name: repo.name,
-          base: repo.base,
-          ...(repo.baseSource === undefined
-            ? {}
-            : {
-                baseSource: repo.baseSource,
-                requestedBase: repo.requestedBase,
-                baseRef: repo.baseRef,
-                ...(repo.fetchReceipt ? { fetchReceipt: repo.fetchReceipt } : {}),
-                ...(repo.baseRemote
-                  ? { baseRemote: repo.baseRemote, remoteRef: repo.remoteRef }
-                  : {}),
-                baseCommit: repo.baseCommit,
-                ...(repo.branchDisposition === undefined
-                  ? {}
-                  : { branchDisposition: repo.branchDisposition }),
-              }),
+          ...recordedBase(repo),
           ...(repo.fetchReceipt && repo.storage?.kind === "borrowed"
             ? { receiptObservation: yield* observeReceipt(repo.storage.common, repo.fetchReceipt) }
             : {}),

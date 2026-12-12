@@ -54,6 +54,26 @@ export const RepositoryEntrySchema = Schema.Struct({
 
 export type RepositoryEntry = Schema.Schema.Type<typeof RepositoryEntrySchema>;
 
+/** A member's recorded base with its immutable provenance, in output field order. */
+export function recordedBase(repo: RepositoryEntry) {
+  return {
+    base: repo.base,
+    ...(repo.baseSource === undefined
+      ? {}
+      : {
+          baseSource: repo.baseSource,
+          requestedBase: repo.requestedBase,
+          baseRef: repo.baseRef,
+          ...(repo.fetchReceipt ? { fetchReceipt: repo.fetchReceipt } : {}),
+          ...(repo.baseRemote ? { baseRemote: repo.baseRemote, remoteRef: repo.remoteRef } : {}),
+          baseCommit: repo.baseCommit,
+          ...(repo.branchDisposition === undefined
+            ? {}
+            : { branchDisposition: repo.branchDisposition }),
+        }),
+  };
+}
+
 export const ManifestSchema = Schema.Struct({
   version: Schema.optional(Schema.Literals([2, 3, 4, 5, 6, 7])),
   worktreesRoot: Schema.optional(Schema.String),

@@ -75,13 +75,9 @@ export function runWorkspaceList(): Effect.Effect<
         Effect.catch(() => Effect.succeed("invalid" as WorkspaceStatus))
       );
 
-      let ticketDirectory: string | undefined;
-      const workspacePathResult = yield* resolveManifestWorkspacePath(config, manifest).pipe(
-        Effect.result
+      const ticketDirectory = yield* resolveManifestWorkspacePath(config, manifest).pipe(
+        Effect.orElseSucceed(() => undefined)
       );
-      if (Result.isSuccess(workspacePathResult)) {
-        ticketDirectory = workspacePathResult.success;
-      }
 
       managedResults.push({
         ticket,
