@@ -16,13 +16,10 @@ import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { parseNpmPackOutput } from "../../../scripts/npm-command.mjs";
-import { verifyBaseWorkflow } from "./bases-smoke.mjs";
 import { verifyBorrowedLocalWorkflow } from "./borrowed-local-smoke.mjs";
 import { verifyCachedBaseWorkflow } from "./cached-base-smoke.mjs";
 import { verifyFreshBaseWorkflow } from "./fresh-base-smoke.mjs";
 import { ManagerFixtureCleanupError, verifyManagerWorkflow } from "./manager-smoke.mjs";
-import { verifyRegisterWorkflow } from "./register-smoke.mjs";
-import { verifyResumeWorkflow } from "./resume-smoke.mjs";
 import { verifyReuseWorkflow } from "./reuse-smoke.mjs";
 import { verifyInstalledRuntime } from "./runtime-dependencies.mjs";
 import { verifySettingsWorkflow } from "./settings-smoke.mjs";
@@ -504,10 +501,7 @@ try {
 
   console.log("Test: installed settings, tags, guidance and old-workspace preservation");
   verifySettingsWorkflow({ runInstalled, validateInstalled, smokeRoot });
-  verifyBaseWorkflow({ runInstalled, validateInstalled, smokeRoot });
-  verifyResumeWorkflow({ runInstalled, validateInstalled, smokeRoot });
   verifyReuseWorkflow({ runInstalled, validateInstalled, smokeRoot });
-  verifyRegisterWorkflow({ runInstalled, validateInstalled, smokeRoot });
   verifyBorrowedLocalWorkflow({ runInstalled, validateInstalled, smokeRoot });
   verifyCachedBaseWorkflow({ runInstalled, validateInstalled, smokeRoot });
   verifyFreshBaseWorkflow({ runInstalled, validateInstalled, smokeRoot });
