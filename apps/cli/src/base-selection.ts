@@ -10,7 +10,7 @@ import {
   noLazyFetchGitCommand as gitCommand,
 } from "./child-process.js";
 import type { RepoRecord } from "./config.js";
-import { domainDetails, ErrorDetailFields, reasonDetails } from "./error-details.js";
+import { ErrorDetailFields, reasonDetails, rewrapAs } from "./error-details.js";
 import { resolveCanonicalPath } from "./path-safety.js";
 import { requireOwnedReuseObjects } from "./reuse-object-storage.js";
 
@@ -159,8 +159,7 @@ export class BaseSelectionError extends Schema.TaggedError<BaseSelectionError>()
 ) {}
 const invalid = (message: string) =>
   Effect.fail(new BaseSelectionError({ ...reasonDetails("invalid-arguments"), message }));
-const mapError = (error: { message: string }) =>
-  new BaseSelectionError({ message: error.message, ...domainDetails(error) });
+const mapError = rewrapAs(BaseSelectionError);
 const validOid = (value: string) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
 
 /** Only the selected commit/tree is inspected; no ancestor history or promisor fetch is needed. */

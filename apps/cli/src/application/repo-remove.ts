@@ -11,7 +11,7 @@ import {
   resolveOutpostHome,
   writeRepoRegistry,
 } from "../config.js";
-import { domainDetails, ErrorDetailFields, reasonDetails } from "../error-details.js";
+import { ErrorDetailFields, reasonDetails, rewrapAs } from "../error-details.js";
 import { validateManagedRepoPath, verifyRetainedRepository } from "../managed-repo.js";
 import { acquireHomeMutationLock } from "../mutation-lock.js";
 import { getCanonicalPortablePathKey, validateSemanticIdentifier } from "../path-safety.js";
@@ -33,31 +33,19 @@ export class RepoRemoveError extends Schema.TaggedError<RepoRemoveError>()("Repo
 export function unregisterRepository(repoId: string, dryRun = false) {
   return Effect.gen(function* () {
     yield* validateSemanticIdentifier("repo id", repoId).pipe(
-      Effect.mapError(
-        (error) => new RepoRemoveError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(RepoRemoveError))
     );
 
     const fs = yield* FileSystem.FileSystem;
-    yield* validateWindowsInvocationCwd().pipe(
-      Effect.mapError(
-        (error) => new RepoRemoveError({ message: error.message, ...domainDetails(error) })
-      )
-    );
+    yield* validateWindowsInvocationCwd().pipe(Effect.mapError(rewrapAs(RepoRemoveError)));
     const outpostHome = yield* resolveOutpostHome();
 
-    const config = yield* loadConfig(outpostHome).pipe(
-      Effect.mapError(
-        (error) => new RepoRemoveError({ message: error.message, ...domainDetails(error) })
-      )
-    );
+    const config = yield* loadConfig(outpostHome).pipe(Effect.mapError(rewrapAs(RepoRemoveError)));
 
     const mutation = dryRun
       ? undefined
       : yield* acquireHomeMutationLock(outpostHome, "repo remove").pipe(
-          Effect.mapError(
-            (error) => new RepoRemoveError({ message: error.message, ...domainDetails(error) })
-          )
+          Effect.mapError(rewrapAs(RepoRemoveError))
         );
     if (mutation) yield* mutation.record({ action: "inspect-registration-transfer", repoId });
     const borrowed = yield* transferBorrowed(outpostHome, repoId, "remove", dryRun);
@@ -67,9 +55,7 @@ export function unregisterRepository(repoId: string, dryRun = false) {
       return { command: "repo remove" as const, data: borrowed };
     }
     const registry = yield* loadRepoRegistry(outpostHome).pipe(
-      Effect.mapError(
-        (error) => new RepoRemoveError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(RepoRemoveError))
     );
 
     const existingRepo = registry.repos.find((repo) => repo.id === repoId);
@@ -84,14 +70,10 @@ export function unregisterRepository(repoId: string, dryRun = false) {
     }
 
     yield* validateWindowsManagedGitDir(existingRepo.managedRepoPath).pipe(
-      Effect.mapError(
-        (error) => new RepoRemoveError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(RepoRemoveError))
     );
     const tickets = yield* listManifestTickets(outpostHome).pipe(
-      Effect.mapError(
-        (error) => new RepoRemoveError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(RepoRemoveError))
     );
 
     const referencingWorkspaces: Array<string> = [];
@@ -157,11 +139,7 @@ export function unregisterRepository(repoId: string, dryRun = false) {
 
     const unmanagedTickets = (yield* Effect.forEach(knownWorktreesRoots(config), (root) =>
       scanWorktreesRoot(root, outpostHome)
-    ).pipe(
-      Effect.mapError(
-        (error) => new RepoRemoveError({ message: error.message, ...domainDetails(error) })
-      )
-    )).flat();
+    ).pipe(Effect.mapError(rewrapAs(RepoRemoveError)))).flat();
 
     const warnings =
       unmanagedTickets.length > 0
@@ -170,25 +148,15 @@ export function unregisterRepository(repoId: string, dryRun = false) {
           ]
         : [];
     const managedPath = yield* validateManagedRepoPath(config.reposRoot, existingRepo).pipe(
-      Effect.mapError(
-        (error) => new RepoRemoveError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(RepoRemoveError))
     );
-    const exists = yield* fs
-      .exists(managedPath)
-      .pipe(
-        Effect.mapError(
-          (error) => new RepoRemoveError({ message: error.message, ...domainDetails(error) })
-        )
-      );
+    const exists = yield* fs.exists(managedPath).pipe(Effect.mapError(rewrapAs(RepoRemoveError)));
     if (exists) {
       warnings.push(
         "Registration will be removed; owned Git storage, all branches and commits will be retained. Use repo list --retained to inspect it and repo restore <id> to register it again."
       );
       yield* verifyRetainedRepository(config.reposRoot, existingRepo).pipe(
-        Effect.mapError(
-          (error) => new RepoRemoveError({ message: error.message, ...domainDetails(error) })
-        )
+        Effect.mapError(rewrapAs(RepoRemoveError))
       );
       const worktrees = yield* commandString(
         gitCommand("--git-dir", managedPath, "worktree", "list", "--porcelain", "-z")
@@ -234,20 +202,12 @@ export function unregisterRepository(repoId: string, dryRun = false) {
         repoId: existingRepo.id,
         managedRepoPath: managedPath,
       })
-      .pipe(
-        Effect.mapError(
-          (error) => new RepoRemoveError({ message: error.message, ...domainDetails(error) })
-        )
-      );
+      .pipe(Effect.mapError(rewrapAs(RepoRemoveError)));
     yield* prepareExtendedState(outpostHome, config).pipe(
-      Effect.mapError(
-        (error) => new RepoRemoveError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(RepoRemoveError))
     );
     const compatible = yield* loadRepoRegistry(outpostHome).pipe(
-      Effect.mapError(
-        (error) => new RepoRemoveError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(RepoRemoveError))
     );
     // Block v2 writers before retaining records they would otherwise strip. A
     // failed/interrupted write leaves the complete record active or retained.
@@ -256,11 +216,7 @@ export function unregisterRepository(repoId: string, dryRun = false) {
         ...compatible,
         version: 3,
         retainedRepositories: [],
-      }).pipe(
-        Effect.mapError(
-          (error) => new RepoRemoveError({ message: error.message, ...domainDetails(error) })
-        )
-      );
+      }).pipe(Effect.mapError(rewrapAs(RepoRemoveError)));
     yield* mutation
       .record({
         action: "unregister-repository",
@@ -268,11 +224,7 @@ export function unregisterRepository(repoId: string, dryRun = false) {
         managedRepoPath: managedPath,
         retainedAt: data.retainedAt,
       })
-      .pipe(
-        Effect.mapError(
-          (error) => new RepoRemoveError({ message: error.message, ...domainDetails(error) })
-        )
-      );
+      .pipe(Effect.mapError(rewrapAs(RepoRemoveError)));
     yield* writeRepoRegistry(outpostHome, {
       ...compatible,
       version: compatible.version === 4 ? 4 : 3,
@@ -281,20 +233,11 @@ export function unregisterRepository(repoId: string, dryRun = false) {
         ...(compatible.retainedRepositories ?? []),
         { ...existingRepo, retainedAt: data.retainedAt },
       ],
-    }).pipe(
-      Effect.mapError(
-        (error) => new RepoRemoveError({ message: error.message, ...domainDetails(error) })
-      )
-    );
+    }).pipe(Effect.mapError(rewrapAs(RepoRemoveError)));
 
     return {
       command: "repo remove",
       data,
     } satisfies CommandOutput<"repo remove">;
-  }).pipe(
-    Effect.scoped,
-    Effect.mapError(
-      (error) => new RepoRemoveError({ message: error.message, ...domainDetails(error) })
-    )
-  );
+  }).pipe(Effect.scoped, Effect.mapError(rewrapAs(RepoRemoveError)));
 }

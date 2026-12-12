@@ -5,7 +5,7 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { knownWorktreesRoots, loadConfig, resolveOutpostHome } from "../config.js";
-import { domainDetails, ErrorDetailFields, reasonDetails } from "../error-details.js";
+import { ErrorDetailFields, reasonDetails, rewrapAs } from "../error-details.js";
 import {
   resolvePathWithinRoot,
   validatePathSegment,
@@ -41,22 +41,16 @@ export function runWorkspaceShow(
 > {
   return Effect.gen(function* () {
     yield* validateSemanticIdentifier("--ticket", ticket).pipe(
-      Effect.mapError(
-        (error) => new WorkspaceShowError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(WorkspaceShowError))
     );
     yield* validatePathSegment("--ticket", ticket).pipe(
-      Effect.mapError(
-        (error) => new WorkspaceShowError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(WorkspaceShowError))
     );
 
     const fs = yield* FileSystem.FileSystem;
     const outpostHome = yield* resolveOutpostHome();
     const config = yield* loadConfig(outpostHome).pipe(
-      Effect.mapError(
-        (error) => new WorkspaceShowError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(WorkspaceShowError))
     );
 
     const manifestFilePath = yield* getManifestFilePath(outpostHome, ticket);

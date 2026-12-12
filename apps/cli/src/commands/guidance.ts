@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { domainDetails, ErrorDetailFields, reasonDetails } from "../error-details.js";
+import { ErrorDetailFields, reasonDetails, rewrapAs } from "../error-details.js";
 import type { CommandOutput } from "../types.js";
 
 export const GUIDANCE_PATHS = {
@@ -17,8 +17,7 @@ export class GuidanceError extends Schema.TaggedError<GuidanceError>()("Guidance
   ...ErrorDetailFields,
   message: Schema.String,
 }) {}
-const mapError = (error: { message: string }) =>
-  new GuidanceError({ message: error.message, ...domainDetails(error) });
+const mapError = rewrapAs(GuidanceError);
 
 export function runDocs(topic = "overview") {
   return Effect.gen(function* () {

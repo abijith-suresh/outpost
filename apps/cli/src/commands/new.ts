@@ -11,7 +11,7 @@ import {
 } from "../application/workspace-create.js";
 import { formatCommandUsageLine, parseCommandInput, requireCommand } from "../command-spec.js";
 import { loadRepoRegistry, resolveOutpostHome } from "../config.js";
-import { domainDetails, reasonDetails } from "../error-details.js";
+import { reasonDetails, rewrapAs } from "../error-details.js";
 import type { CommandOutput } from "../types.js";
 import * as NewSelector from "./new-selector.js";
 
@@ -110,9 +110,7 @@ export function runNew(
       }
 
       const registry = yield* loadRepoRegistry(outpostHome).pipe(
-        Effect.mapError(
-          (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-        )
+        Effect.mapError(rewrapAs(CreateError))
       );
       const availableRepos = registry.repos.map((repo) => ({
         id: repo.id,

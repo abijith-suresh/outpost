@@ -11,7 +11,7 @@ import {
   loadRepoRegistry,
   resolveOutpostHome,
 } from "../config.js";
-import { domainDetails, ErrorDetailFields, reasonDetails } from "../error-details.js";
+import { ErrorDetailFields, reasonDetails, rewrapAs } from "../error-details.js";
 import { verifyRetainedRepository } from "../managed-repo.js";
 import { validateSemanticIdentifier } from "../path-safety.js";
 import type { CommandOutput } from "../types.js";
@@ -32,24 +32,16 @@ export function runRepoShow(
 > {
   return Effect.gen(function* () {
     yield* validateSemanticIdentifier("repo id", repoId).pipe(
-      Effect.mapError(
-        (error) => new RepoShowError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(RepoShowError))
     );
 
     const fs = yield* FileSystem.FileSystem;
     const outpostHome = yield* resolveOutpostHome();
 
-    const config = yield* loadConfig(outpostHome).pipe(
-      Effect.mapError(
-        (error) => new RepoShowError({ message: error.message, ...domainDetails(error) })
-      )
-    );
+    const config = yield* loadConfig(outpostHome).pipe(Effect.mapError(rewrapAs(RepoShowError)));
 
     const registry = yield* loadRepoRegistry(outpostHome).pipe(
-      Effect.mapError(
-        (error) => new RepoShowError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(RepoShowError))
     );
     const borrowed = (
       retained ? registry.retainedBorrowedRepositories : registry.borrowedRepositories

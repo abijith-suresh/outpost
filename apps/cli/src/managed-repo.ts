@@ -5,7 +5,7 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import { commandExitCode, commandString, gitCommand } from "./child-process.js";
 import type { RepoRecord } from "./config.js";
-import { domainDetails, ErrorDetailFields, reasonDetails } from "./error-details.js";
+import { domainDetails, ErrorDetailFields, reasonDetails, rewrapAs } from "./error-details.js";
 import { getCanonicalPortablePathKey } from "./path-safety.js";
 import {
   getFileManagedPathSegments,
@@ -167,9 +167,5 @@ export function verifyRetainedRepository(
         })
       );
     return yield* verifyManagedRepository(reposRoot, repo, command);
-  }).pipe(
-    Effect.mapError(
-      (error) => new ManagedRepoError({ message: error.message, ...domainDetails(error) })
-    )
-  );
+  }).pipe(Effect.mapError(rewrapAs(ManagedRepoError)));
 }

@@ -19,7 +19,7 @@ import {
   type RepoRegistry,
   resolveOutpostHome,
 } from "../config.js";
-import { domainDetails, ErrorDetailFields } from "../error-details.js";
+import { ErrorDetailFields, rewrapAs } from "../error-details.js";
 import { verifyManagedRepository } from "../managed-repo.js";
 import {
   getCanonicalPortablePathKey,
@@ -873,9 +873,5 @@ export function inspectWorkspaceReadiness({ ticket }: { ticket: string }) {
           : "not-ready";
     data.resumable = data.status === "ready";
     return data;
-  }).pipe(
-    Effect.mapError(
-      (error) => new WorkspaceResumeError({ ...domainDetails(error), message: error.message })
-    )
-  );
+  }).pipe(Effect.mapError(rewrapAs(WorkspaceResumeError)));
 }

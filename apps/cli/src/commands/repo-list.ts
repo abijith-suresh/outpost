@@ -12,7 +12,7 @@ import {
   resolveOutpostHome,
   validateTag,
 } from "../config.js";
-import { domainDetails, ErrorDetailFields } from "../error-details.js";
+import { ErrorDetailFields, rewrapAs } from "../error-details.js";
 import type { CommandOutput } from "../types.js";
 
 export class RepoListError extends Schema.TaggedError<RepoListError>()("RepoListError", {
@@ -36,16 +36,10 @@ export function runRepoList(
     const fs = yield* FileSystem.FileSystem;
     const outpostHome = yield* resolveOutpostHome();
 
-    yield* loadConfig(outpostHome).pipe(
-      Effect.mapError(
-        (error) => new RepoListError({ message: error.message, ...domainDetails(error) })
-      )
-    );
+    yield* loadConfig(outpostHome).pipe(Effect.mapError(rewrapAs(RepoListError)));
 
     const registry = yield* loadRepoRegistry(outpostHome).pipe(
-      Effect.mapError(
-        (error) => new RepoListError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(RepoListError))
     );
     const { missingRepoCount, repos } = yield* getRepoHealthDiagnostics(
       (retained ? (registry.retainedRepositories ?? []) : registry.repos).filter((repo) =>

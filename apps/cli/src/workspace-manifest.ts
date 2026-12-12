@@ -12,7 +12,7 @@ import { verifyWorkspaceStorage } from "./borrowed-workspace.js";
 import { commandExitCode, readOnlyGitCommand as gitCommand } from "./child-process.js";
 import type { OutpostConfig } from "./config.js";
 import { knownWorktreesRoots, loadConfig } from "./config.js";
-import { domainDetails, ErrorDetailFields, reasonDetails } from "./error-details.js";
+import { ErrorDetailFields, reasonDetails, rewrapAs } from "./error-details.js";
 import {
   getCanonicalPortablePathKey,
   getPortablePathKey,
@@ -223,17 +223,11 @@ function validateTicketIdentifier(ticket: string) {
 }
 
 function validateManifestTicket(ticket: string) {
-  return validateTicketIdentifier(ticket).pipe(
-    Effect.mapError(
-      (error) => new ManifestError({ message: error.message, ...domainDetails(error) })
-    )
-  );
+  return validateTicketIdentifier(ticket).pipe(Effect.mapError(rewrapAs(ManifestError)));
 }
 
 function validateLockTicket(ticket: string) {
-  return validateTicketIdentifier(ticket).pipe(
-    Effect.mapError((error) => new LockError({ message: error.message, ...domainDetails(error) }))
-  );
+  return validateTicketIdentifier(ticket).pipe(Effect.mapError(rewrapAs(LockError)));
 }
 
 export function getWorkspaceStateRoot(
@@ -278,11 +272,7 @@ function resolveCanonicalPath(
     while (true) {
       const exists = yield* fs
         .exists(existingAncestor)
-        .pipe(
-          Effect.mapError(
-            (error) => new ManifestError({ message: error.message, ...domainDetails(error) })
-          )
-        );
+        .pipe(Effect.mapError(rewrapAs(ManifestError)));
 
       if (exists) {
         break;
@@ -366,9 +356,7 @@ export function resolveWorkspacePath(
 ): Effect.Effect<string, ManifestError, FileSystem.FileSystem | Path.Path> {
   return Effect.gen(function* () {
     const resolvedPath = yield* resolvePathWithinRoot(worktreesRoot, workspacePath).pipe(
-      Effect.mapError(
-        (error) => new ManifestError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(ManifestError))
     );
 
     return yield* ensureCanonicalPathWithinRoot(worktreesRoot, resolvedPath);
@@ -406,9 +394,7 @@ export function resolveManagedPath(
 ): Effect.Effect<string, ManifestError, FileSystem.FileSystem | Path.Path> {
   return Effect.gen(function* () {
     const resolvedPath = yield* resolvePathWithinRoot(reposRoot, managedPath).pipe(
-      Effect.mapError(
-        (error) => new ManifestError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(ManifestError))
     );
 
     return yield* ensureCanonicalPathWithinRoot(reposRoot, resolvedPath);
@@ -422,9 +408,7 @@ export function resolveWorktreePath(
   return Effect.gen(function* () {
     const path = yield* Path.Path;
     const resolved = yield* resolvePathWithinRoot(workspaceDir, worktreePath).pipe(
-      Effect.mapError(
-        (error) => new ManifestError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(ManifestError))
     );
     const relativePath = path.relative(workspaceDir, resolved);
 
@@ -545,11 +529,7 @@ export function readManifest(
       options.config ??
       (inspection?.outpostHome === outpostHome
         ? inspection.config
-        : yield* loadConfig(outpostHome).pipe(
-            Effect.mapError(
-              (error) => new ManifestError({ message: error.message, ...domainDetails(error) })
-            )
-          ));
+        : yield* loadConfig(outpostHome).pipe(Effect.mapError(rewrapAs(ManifestError))));
     // Default reads (including all mutation preflights) always build a fresh identity index.
     const snapshot =
       inspection?.outpostHome === outpostHome
@@ -607,9 +587,7 @@ export function readManifest(
       repoIds.add(repo.id);
 
       yield* validatePathSegment("worktreePath", repo.worktreePath).pipe(
-        Effect.mapError(
-          (error) => new ManifestError({ message: error.message, ...domainDetails(error) })
-        )
+        Effect.mapError(rewrapAs(ManifestError))
       );
 
       if (repo.managedPath !== undefined && path.isAbsolute(repo.managedPath)) {
@@ -635,11 +613,7 @@ export function readManifest(
       if (lexicalOnly && repo.worktreePath.length === 0)
         return yield* Effect.fail(new ManifestError({ message: "worktreePath may not be empty." }));
       const lexicalPath = (root: string, relative: string) =>
-        resolvePathWithinRoot(root, relative).pipe(
-          Effect.mapError(
-            (error) => new ManifestError({ message: error.message, ...domainDetails(error) })
-          )
-        );
+        resolvePathWithinRoot(root, relative).pipe(Effect.mapError(rewrapAs(ManifestError)));
       const resolvedManagedPath = yield* resolveRepositoryStoragePath(
         config.reposRoot,
         repo,
@@ -659,9 +633,7 @@ export function readManifest(
           );
       } else
         yield* validateWorktreeGuidancePath(workspaceDir, resolvedWorktreePath).pipe(
-          Effect.mapError(
-            (error) => new ManifestError({ message: error.message, ...domainDetails(error) })
-          )
+          Effect.mapError(rewrapAs(ManifestError))
         );
 
       resolvedRepos.push({
@@ -770,11 +742,7 @@ export function writeManifest(
       );
     }
 
-    const config = yield* loadConfig(outpostHome).pipe(
-      Effect.mapError(
-        (error) => new ManifestError({ message: error.message, ...domainDetails(error) })
-      )
-    );
+    const config = yield* loadConfig(outpostHome).pipe(Effect.mapError(rewrapAs(ManifestError)));
     const workspaceDir = yield* resolveManifestWorkspacePath(config, validatedManifest);
     yield* ensureWorkspaceMatchesTicket(
       yield* getManifestWorktreesRoot(config, validatedManifest),
@@ -873,11 +841,7 @@ export function verifyWorktreeOwnership(
     const gitFilePath = path.join(worktreePath, ".git");
     const gitFileExists = yield* fs
       .exists(gitFilePath)
-      .pipe(
-        Effect.mapError(
-          (error) => new ManifestError({ message: error.message, ...domainDetails(error) })
-        )
-      );
+      .pipe(Effect.mapError(rewrapAs(ManifestError)));
 
     if (!gitFileExists) {
       return false;
