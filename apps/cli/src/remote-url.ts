@@ -4,7 +4,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { git, gitResult } from "./git.js";
 import { outpostError } from "./outpost-error.js";
-import { containsAsciiControlCharacter } from "./path-safety.js";
+import { containsAsciiControlCharacter, resolveCanonicalPath } from "./path-safety.js";
 
 export type RemoteUrl = {
   /** The URL Outpost stores and fetches from. Never contains credentials. */
@@ -157,5 +157,22 @@ export function discoverCloneRemote(clonePath: string, remoteName: string | unde
     if (!local)
       return yield* Effect.fail(invalid("the local remote path does not name a repository."));
     return { remote: selected, ...local };
+  });
+}
+
+/**
+ * File remotes are stored and compared by canonical path, so an alias of one repository
+ * (a symlink, a junction or a Windows 8.3 short name) cannot be registered twice under
+ * different ids. Missing paths canonicalize their existing ancestors. Network remotes are
+ * unchanged and never contacted.
+ */
+export function canonicalRemote<T extends RemoteUrl>(remote: T) {
+  return Effect.gen(function* () {
+    if (!remote.url.startsWith("file:")) return remote;
+    const canonical = yield* resolveCanonicalPath(fileURLToPath(remote.url)).pipe(
+      Effect.orElseSucceed(() => fileURLToPath(remote.url))
+    );
+    const parsed = yield* parseRemoteUrl(pathToFileURL(canonical).href);
+    return parsed ? { ...remote, ...parsed } : remote;
   });
 }

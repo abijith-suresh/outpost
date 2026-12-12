@@ -12,8 +12,9 @@ import {
 } from "../config.js";
 import { gitResult } from "../git.js";
 import { acquireHomeLock } from "../mutation-lock.js";
+import { isBranchName } from "../names.js";
 import { outpostError } from "../outpost-error.js";
-import { discoverCloneRemote, parseRemoteUrl } from "../remote-url.js";
+import { canonicalRemote, discoverCloneRemote, parseRemoteUrl } from "../remote-url.js";
 import { inspectStore, storePath } from "../repository-store.js";
 import { listManifests } from "../workspace-manifest.js";
 import { invocationCwd } from "./context.js";
@@ -23,7 +24,7 @@ export function validateBranchName(name: string, label = "Branch") {
   return Effect.gen(function* () {
     const cwd = yield* invocationCwd;
     const result = yield* gitResult(cwd, ["check-ref-format", `refs/heads/${name}`]);
-    if (result.exitCode !== 0 || name.startsWith("-") || name === "HEAD")
+    if (!isBranchName(name) || result.exitCode !== 0)
       return yield* Effect.fail(
         outpostError(
           "invalid-arguments",
@@ -70,7 +71,7 @@ export function addRepository(request: AddRepositoryRequest) {
         )
       );
     const discovered = url ? undefined : yield* discoverCloneRemote(request.source, request.remote);
-    const remote = url ?? (discovered as NonNullable<typeof discovered>);
+    const remote = yield* canonicalRemote(url ?? (discovered as NonNullable<typeof discovered>));
     const id = request.id ?? remote.name.toLowerCase();
     yield* validateRepositoryId(id).pipe(
       Effect.mapError((error) =>
@@ -88,7 +89,10 @@ export function addRepository(request: AddRepositoryRequest) {
     const register = Effect.gen(function* () {
       const state = yield* loadState();
       const keyOf = (candidate: Repository) =>
-        parseRemoteUrl(candidate.remoteUrl).pipe(Effect.map((parsed) => parsed?.key));
+        parseRemoteUrl(candidate.remoteUrl).pipe(
+          Effect.flatMap((parsed) => (parsed ? canonicalRemote(parsed) : Effect.succeed(parsed))),
+          Effect.map((parsed) => parsed?.key)
+        );
       for (const existing of state.registry.repositories) {
         const sameRemote = (yield* keyOf(existing)) === remote.key;
         if (existing.id === id && sameRemote) {

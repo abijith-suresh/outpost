@@ -1,3 +1,4 @@
+import { symlinkSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
@@ -62,6 +63,27 @@ describe("repository registration", () => {
       remoteUrl: pathToFileURL(bare).href,
     });
     preserved(cloneBefore);
+  });
+
+  it("treats aliases of one local repository as the same remote", async () => {
+    const home = useHome();
+    const remote = createRemote("svc");
+    const alias = path.join(createTempDir(), "alias");
+    symlinkSync(path.dirname(remote.bare), alias, "junction");
+    const viaAlias = pathToFileURL(path.join(alias, "svc.git")).href;
+    const added = await ok("repo", "add", viaAlias);
+    expect(added.repository.remoteUrl).toBe(remote.url);
+    const registry = readJson(path.join(home, "repos.json"));
+    expect(await fail("repo", "add", remote.url, "--id", "other")).toMatchObject({
+      reason: "repo-exists",
+    });
+    expect(await ok("repo", "add", remote.url)).toMatchObject({ action: "already-registered" });
+    const clone = path.join(createTempDir(), "clone");
+    git(path.dirname(clone), "clone", "--quiet", path.join(alias, "svc.git"), clone);
+    expect(await fail("repo", "add", clone, "--id", "other")).toMatchObject({
+      reason: "repo-exists",
+    });
+    expect(readJson(path.join(home, "repos.json"))).toEqual(registry);
   });
 
   it("requires --remote when a clone has several remotes", async () => {
