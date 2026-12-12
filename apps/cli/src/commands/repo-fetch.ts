@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema";
 import type { RepoRecord, RepoRegistry } from "../config.js";
 import { loadConfig, loadRepoRegistry, resolveOutpostHome, writeRepoRegistry } from "../config.js";
 import type { ErrorDetails } from "../error-details.js";
-import { domainDetails, ErrorDetailFields, reasonDetails } from "../error-details.js";
+import { domainDetails, ErrorDetailFields } from "../error-details.js";
 import { verifyManagedRepository } from "../managed-repo.js";
 import { acquireHomeMutationLock } from "../mutation-lock.js";
 import type { CommandOutput, DiagnosticTruncation } from "../types.js";
@@ -38,13 +38,6 @@ type RepoFetchResult = {
   retryable?: boolean;
   action?: string;
 };
-
-function usageError(): RepoFetchError {
-  return new RepoFetchError({
-    ...reasonDetails("invalid-arguments"),
-    message: "Usage: outpost repo fetch --all [--json]",
-  });
-}
 
 function buildSuccessResult(repo: RepoRecord, lastFetchedAt: string): RepoFetchResult {
   return {
@@ -133,18 +126,12 @@ function buildUpdatedRegistry(
   };
 }
 
-export function runRepoFetch(
-  args: ReadonlyArray<string>
-): Effect.Effect<
+export function runRepoFetch(): Effect.Effect<
   CommandOutput<"repo fetch">,
   RepoFetchError,
   FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
 > {
   return Effect.gen(function* () {
-    if (args.length !== 1 || args[0] !== "--all") {
-      return yield* Effect.fail(usageError());
-    }
-
     yield* validateWindowsInvocationCwd().pipe(
       Effect.mapError(
         (error) => new RepoFetchError({ message: error.message, ...domainDetails(error) })

@@ -5,6 +5,7 @@ import type * as Path from "effect/Path";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import { verifyNewWorktreeClean } from "../application/workspace-readiness.js";
 import {
   checkedHooks,
   emptyHooks,
@@ -45,7 +46,6 @@ import {
   verifyWorktreeOwnership,
 } from "../workspace-manifest.js";
 import { type AgentsRemovalPrompt, promptAgentsRemovalConsent } from "./workspace-remove-prompt.js";
-import { verifyNewWorktreeClean } from "./workspace-resume.js";
 
 export class WorkspaceRemoveError extends Schema.TaggedError<WorkspaceRemoveError>()(
   "WorkspaceRemoveError",
@@ -87,9 +87,9 @@ function partialRemovalOutput(
 }
 
 export function runWorkspaceRemove(
-  ticket: string | undefined,
-  extraArgs: ReadonlyArray<string>,
+  ticket: string,
   options: {
+    dryRun?: boolean;
     interactive: boolean;
     promptAgentsRemovalConsent?: AgentsRemovalPrompt;
   }
@@ -99,16 +99,7 @@ export function runWorkspaceRemove(
   FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
 > {
   return Effect.gen(function* () {
-    const dryRun = extraArgs.length === 1 && extraArgs[0] === "--dry-run";
-    if (!ticket || (extraArgs.length > 0 && !dryRun)) {
-      return yield* Effect.fail(
-        new WorkspaceRemoveError({
-          ...reasonDetails("invalid-arguments"),
-          message: "Usage: outpost workspace remove <ticket> [--json]",
-        })
-      );
-    }
-
+    const dryRun = options.dryRun === true;
     yield* validateSemanticIdentifier("--ticket", ticket).pipe(
       Effect.mapError(
         (error) => new WorkspaceRemoveError({ message: error.message, ...domainDetails(error) })

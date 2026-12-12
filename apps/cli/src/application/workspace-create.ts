@@ -36,11 +36,9 @@ import {
   commandResult,
   commandString,
   noLazyFetchGitCommand as gitCommand,
-  readOnlyGitCommand,
 } from "../child-process.js";
 import { formatCommandUsageLine, parseCommandInput, requireCommand } from "../command-spec.js";
 import * as CreatePrompt from "../commands/create-prompt.js";
-import { preflightReusedTree, verifyNewWorktreeClean } from "../commands/workspace-resume.js";
 import type { RepoRecord } from "../config.js";
 import {
   loadConfig,
@@ -86,6 +84,7 @@ import {
   verifyWorktreeOwnership,
   writeManifest,
 } from "../workspace-manifest.js";
+import { preflightReusedTree, verifyNewWorktreeClean } from "./workspace-readiness.js";
 
 export class CreateError extends Schema.TaggedError<CreateError>()("CreateError", {
   ...ErrorDetailFields,

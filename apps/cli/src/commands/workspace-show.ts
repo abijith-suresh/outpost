@@ -33,23 +33,13 @@ export class WorkspaceShowError extends Schema.TaggedError<WorkspaceShowError>()
 ) {}
 
 export function runWorkspaceShow(
-  ticket: string | undefined,
-  extraArgs: ReadonlyArray<string>
+  ticket: string
 ): Effect.Effect<
   CommandOutput<"workspace show">,
   WorkspaceShowError,
   FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
 > {
   return Effect.gen(function* () {
-    if (!ticket || extraArgs.length > 0) {
-      return yield* Effect.fail(
-        new WorkspaceShowError({
-          ...reasonDetails("invalid-arguments"),
-          message: "Usage: outpost workspace show <ticket> [--json]",
-        })
-      );
-    }
-
     yield* validateSemanticIdentifier("--ticket", ticket).pipe(
       Effect.mapError(
         (error) => new WorkspaceShowError({ message: error.message, ...domainDetails(error) })

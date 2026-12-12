@@ -15,8 +15,11 @@ import {
 import { NodeServices } from "@effect/platform-node";
 import { Effect, FileSystem } from "effect";
 import { describe, expect, it, vi } from "vitest";
+import {
+  inspectWorkspaceReadiness,
+  RESUME_LIMITS,
+} from "../src/application/workspace-readiness.ts";
 import * as Process from "../src/child-process.ts";
-import { RESUME_LIMITS, runWorkspaceResume } from "../src/commands/workspace-resume.ts";
 import {
   createManagedRepoFixture,
   createTempDir,
@@ -688,12 +691,12 @@ describe("safe existing workspace resume", () => {
             : value;
         },
       });
-      return yield* runWorkspaceResume("RESUME", []).pipe(
+      return yield* inspectWorkspaceReadiness({ ticket: "RESUME" }).pipe(
         Effect.provideService(FileSystem.FileSystem, guarded)
       );
     });
     const result = await Effect.runPromise(effect.pipe(Effect.provide(NodeServices.layer)));
-    expect(result.data.resumable).toBe(true);
+    expect(result.resumable).toBe(true);
   });
 });
 

@@ -23,24 +23,14 @@ export class RepoShowError extends Schema.TaggedError<RepoShowError>()("RepoShow
 }) {}
 
 export function runRepoShow(
-  repoId: string | undefined,
-  extraArgs: ReadonlyArray<string>
+  repoId: string,
+  retained: boolean
 ): Effect.Effect<
   CommandOutput<"repo show">,
   RepoShowError,
   FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
 > {
   return Effect.gen(function* () {
-    const retained = extraArgs.length === 1 && extraArgs[0] === "--retained";
-    if (!repoId || (extraArgs.length > 0 && !retained)) {
-      return yield* Effect.fail(
-        new RepoShowError({
-          ...reasonDetails("invalid-arguments"),
-          message: "Usage: outpost repo show <id> [--json]",
-        })
-      );
-    }
-
     yield* validateSemanticIdentifier("repo id", repoId).pipe(
       Effect.mapError(
         (error) => new RepoShowError({ message: error.message, ...domainDetails(error) })

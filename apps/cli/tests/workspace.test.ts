@@ -180,7 +180,7 @@ function captureError() {
 async function runInteractiveWorkspaceRemove(ticket: string, prompt: AgentsRemovalPrompt) {
   return Effect.runPromise(
     Effect.exit(
-      runWorkspaceRemove(ticket, [], {
+      runWorkspaceRemove(ticket, {
         interactive: true,
         promptAgentsRemovalConsent: prompt,
       }).pipe(Effect.provide(NodeServices.layer))
@@ -690,7 +690,7 @@ describe("workspace remove", () => {
         };
 
         return yield* Effect.exit(
-          runWorkspaceRemove(f.ticket, [], { interactive: false }).pipe(
+          runWorkspaceRemove(f.ticket, { interactive: false }).pipe(
             Effect.provideService(FileSystem.FileSystem, trackingFs)
           )
         );

@@ -4,8 +4,8 @@ import { NodeServices } from "@effect/platform-node";
 import { Effect, Fiber } from "effect";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vitest";
-import { runRepoRemove } from "../src/commands/repo-remove.ts";
-import { runRepoRestore } from "../src/commands/repo-restore.ts";
+import { unregisterRepository } from "../src/application/repo-remove.ts";
+import { restoreRepository } from "../src/application/repo-restore.ts";
 import { RepoRecordSchema } from "../src/config.ts";
 import * as Store from "../src/store.ts";
 import {
@@ -483,11 +483,11 @@ describe("retained repository registration lifecycle", () => {
       });
       const operation =
         point === "restored"
-          ? runRepoRestore(f.repo.id, []).pipe(
+          ? restoreRepository(f.repo.id).pipe(
               Effect.asVoid,
               Effect.mapError((error) => new Error(error.message))
             )
-          : runRepoRemove(f.repo.id, []).pipe(
+          : unregisterRepository(f.repo.id).pipe(
               Effect.asVoid,
               Effect.mapError((error) => new Error(error.message))
             );

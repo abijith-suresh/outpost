@@ -4,7 +4,7 @@ import { NodeServices } from "@effect/platform-node";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { describe, expect, it, vi } from "vitest";
-import { runRepoRegister } from "../src/commands/repo-register.ts";
+import { registerRepository } from "../src/application/repositories.ts";
 import * as Store from "../src/store.ts";
 import {
   cli,
@@ -186,7 +186,9 @@ describe("offline borrowed registration", () => {
       return original(file, value);
     });
     const fiber = Effect.runFork(
-      runRepoRegister([source, "--name", "api"]).pipe(Effect.provide(NodeServices.layer))
+      registerRepository({ checkoutPath: source, name: "api", dryRun: false }).pipe(
+        Effect.provide(NodeServices.layer)
+      )
     );
     await reached;
     await Effect.runPromise(Fiber.interrupt(fiber));
