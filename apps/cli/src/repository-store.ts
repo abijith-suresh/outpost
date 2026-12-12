@@ -112,6 +112,28 @@ function cachedRemoteHead(store: string) {
 export type BaseSelection = { branch: string; commit: string; fetched: boolean };
 
 /**
+ * Read-only offline selection, shared by offline create and its dry run: the requested,
+ * configured or last-seen default branch, from refs cached by an earlier online create.
+ */
+export function cachedBase(home: string, repo: Repository, base: string | undefined) {
+  return Effect.gen(function* () {
+    const missing = (detail: string) =>
+      outpostError(
+        "base-missing",
+        `${repo.id} has no cached ${detail}. Run create online once, or pass a base fetched earlier.`
+      );
+    if ((yield* inspectStore(home, repo)) === "absent")
+      return yield* Effect.fail(missing("refs yet"));
+    const store = yield* storePath(home, repo.id);
+    const branch = base ?? repo.baseBranch ?? (yield* cachedRemoteHead(store));
+    if (!branch) return yield* Effect.fail(missing("default branch"));
+    const commit = yield* resolveCommit(store, `refs/remotes/origin/${branch}`);
+    if (!commit) return yield* Effect.fail(missing(`base ${branch}`));
+    return { branch, commit, fetched: false } satisfies BaseSelection;
+  });
+}
+
+/**
  * Resolves the base branch and commit for a new ticket branch. Online, this always fetches
  * the latest base and fails rather than falling back to the cache. Offline uses only the
  * cache and fails on a miss.
@@ -122,23 +144,8 @@ export function selectBase(
   options: { base: string | undefined; offline: boolean }
 ) {
   return Effect.gen(function* () {
-    const store = options.offline
-      ? yield* storePath(home, repo.id)
-      : yield* ensureStore(home, repo);
-    const state = options.offline ? yield* inspectStore(home, repo) : ("ready" as const);
-    const missing = (detail: string) =>
-      outpostError(
-        "base-missing",
-        `${repo.id} has no cached ${detail}. Run create online once, or pass a base fetched earlier.`
-      );
-    if (options.offline) {
-      if (state === "absent") return yield* Effect.fail(missing("refs yet"));
-      const branch = options.base ?? repo.baseBranch ?? (yield* cachedRemoteHead(store));
-      if (!branch) return yield* Effect.fail(missing("default branch"));
-      const commit = yield* resolveCommit(store, `refs/remotes/origin/${branch}`);
-      if (!commit) return yield* Effect.fail(missing(`base ${branch}`));
-      return { branch, commit, fetched: false } satisfies BaseSelection;
-    }
+    if (options.offline) return yield* cachedBase(home, repo, options.base);
+    const store = yield* ensureStore(home, repo);
     yield* validateTransport(repo);
     const followHead = options.base === undefined && repo.baseBranch === undefined;
     const branch = options.base ?? repo.baseBranch ?? (yield* fetchRemoteHead(store, repo));

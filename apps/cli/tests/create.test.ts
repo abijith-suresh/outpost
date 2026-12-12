@@ -178,9 +178,17 @@ describe("create", () => {
     expect(offline.members[0].baseCommit).toBe(
       git(remotes.svc?.bare as string, "rev-parse", "main")
     );
+    // Without --base, the offline preview uses the cached remote HEAD, like offline create.
+    const followed = await ok("create", "E-3", "--repo", "svc", "--dry-run", "--offline");
+    expect(followed.members[0]).toMatchObject({
+      base: "main",
+      baseCommit: offline.members[0].baseCommit,
+    });
     preserved(before);
     preserved(remoteBefore);
     expect(existsSync(path.join(home, "worktrees", "E-2"))).toBe(false);
+    const created = await ok("create", "E-3", "--repo", "svc", "--offline");
+    expect(created.members[0]).toMatchObject(followed.members[0]);
   });
 
   it("selects repositories by tag", async () => {

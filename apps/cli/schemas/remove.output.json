@@ -51,7 +51,11 @@
                       "foreign",
                       "locked",
                       "unknown",
-                      "unconfirmed"
+                      "unconfirmed",
+                      "detached",
+                      "wrong-branch",
+                      "untrusted",
+                      "changed"
                     ]
                   },
                   "message": {
@@ -155,7 +159,8 @@
                               "target-missing",
                               "checked-out",
                               "approval-stale",
-                              "pending"
+                              "pending",
+                              "symbolic-ref"
                             ]
                           },
                           {
@@ -258,7 +263,11 @@
                       "foreign",
                       "locked",
                       "unknown",
-                      "unconfirmed"
+                      "unconfirmed",
+                      "detached",
+                      "wrong-branch",
+                      "untrusted",
+                      "changed"
                     ]
                   },
                   "message": {
@@ -362,7 +371,8 @@
                               "target-missing",
                               "checked-out",
                               "approval-stale",
-                              "pending"
+                              "pending",
+                              "symbolic-ref"
                             ]
                           },
                           {

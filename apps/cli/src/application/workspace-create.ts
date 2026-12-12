@@ -3,10 +3,17 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import { loadState, matchesTags, type Repository, type State } from "../config.js";
-import { git, gitResult, hasChanges, readWorktreeStatus, resolveCommit } from "../git.js";
+import {
+  deleteBranchAt,
+  git,
+  gitResult,
+  hasChanges,
+  readWorktreeStatus,
+  resolveCommit,
+} from "../git.js";
 import { acquireHomeLock } from "../mutation-lock.js";
 import { asOutpostError, outpostError } from "../outpost-error.js";
-import { inspectStore, selectBase, storePath } from "../repository-store.js";
+import { cachedBase, inspectStore, selectBase, storePath } from "../repository-store.js";
 import { removeEmptyDirectory } from "../store.js";
 import { validateWindowsWorktreePlan } from "../windows-git-path.js";
 import {
@@ -151,24 +158,19 @@ export function createWorkspace(request: CreateRequest) {
 
     if (request.dryRun) {
       const { plans, folder } = yield* preflight(initial, request, branch);
-      const members = yield* Effect.forEach(plans, ({ repo, store, path }) =>
+      // Offline previews use the same read-only cache lookup as offline creation; online
+      // previews name the base that will be fetched, never contacting the remote.
+      const members = yield* Effect.forEach(plans, ({ repo, path }) =>
         Effect.gen(function* () {
-          const base = request.base ?? repo.baseBranch ?? null;
-          const cached =
-            base === null ? null : yield* resolveCommit(store, `refs/remotes/origin/${base}`);
-          if (request.offline && cached === null)
-            return yield* Effect.fail(
-              outpostError(
-                "base-missing",
-                `${repo.id} has no cached base${base ? ` ${base}` : ""}.`
-              )
-            );
+          const cached = request.offline
+            ? yield* cachedBase(initial.home, repo, request.base)
+            : undefined;
           return {
             id: repo.id,
             path,
             branch,
-            base: base ?? "remote HEAD",
-            baseCommit: request.offline ? cached : null,
+            base: cached?.branch ?? request.base ?? repo.baseBranch ?? "remote HEAD",
+            baseCommit: cached?.commit ?? null,
             fetched: false,
           } satisfies CreatedMember;
         })
@@ -315,11 +317,12 @@ function rollback(
         const removed = untouched
           ? yield* gitResult(plan.store, ["worktree", "remove", plan.path])
           : undefined;
-        const deleted =
-          removed?.exitCode === 0
-            ? yield* gitResult(plan.store, ["update-ref", "-d", ref, member.baseCommit])
-            : undefined;
-        if (deleted?.exitCode !== 0) remaining.unshift({ ...member, state: "active" });
+        if (removed?.exitCode !== 0) {
+          remaining.unshift({ ...member, state: "active" });
+          continue;
+        }
+        const deleted = yield* deleteBranchAt(plan.store, manifest.branch, member.baseCommit);
+        if (deleted !== "deleted") remaining.unshift({ ...member, state: "retained" });
         continue;
       }
       const leftover =

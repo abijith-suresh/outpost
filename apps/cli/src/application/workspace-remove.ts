@@ -1,13 +1,12 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 import { findRepository, loadState, type State } from "../config.js";
-import { gitResult, hasChanges, listWorktrees, resolveCommit } from "../git.js";
+import { deleteBranchAt, gitResult, hasChanges, listWorktrees, resolveCommit } from "../git.js";
 import { acquireHomeLock } from "../mutation-lock.js";
 import { asOutpostError, outpostError } from "../outpost-error.js";
 import { fetchBranch } from "../repository-store.js";
 import { removeEmptyDirectory } from "../store.js";
-import { agentsPath } from "../workspace-agents.js";
+import { agentsPath, inspectAgents } from "../workspace-agents.js";
 import {
   deleteManifest,
   type Manifest,
@@ -15,6 +14,7 @@ import {
   writeManifest,
 } from "../workspace-manifest.js";
 import {
+  inspectMember,
   inspectWorkspace,
   type MemberInspection,
   type WorkspaceInspection,
@@ -42,11 +42,22 @@ export type BranchReason =
   | "target-missing"
   | "checked-out"
   | "approval-stale"
-  | "pending";
+  | "pending"
+  | "symbolic-ref";
 
 export type RemoveBlocker = {
   member: string | null;
-  code: "dirty" | "agents-modified" | "foreign" | "locked" | "unknown" | "unconfirmed";
+  code:
+    | "dirty"
+    | "agents-modified"
+    | "foreign"
+    | "locked"
+    | "unknown"
+    | "unconfirmed"
+    | "detached"
+    | "wrong-branch"
+    | "untrusted"
+    | "changed";
   message: string;
 };
 
@@ -98,28 +109,45 @@ function changeSummary(changes: NonNullable<MemberInspection["changes"]>) {
   return parts.map(([label, count]) => `${count} ${label}`).join(", ");
 }
 
-/** What blocks removal. --force answers only dirty work; nothing answers the rest. */
-function blockersOf(inspection: WorkspaceInspection, request: RemoveRequest) {
+/**
+ * What blocks removing one member. --force answers only file changes; nothing answers an
+ * untrusted store, a checkout Outpost cannot prove is its own branch, or a lock.
+ */
+function memberBlockers(member: MemberInspection, request: RemoveRequest) {
   const blockers: RemoveBlocker[] = [];
-  for (const member of inspection.members) {
-    const add = (code: RemoveBlocker["code"], message: string) =>
-      blockers.push({ member: member.id, code, message });
-    if (member.state === "pending") {
-      const leftover = member.worktree !== "missing" || member.branchTip !== null;
-      if (leftover) add("unconfirmed", member.blockers[0]?.message ?? "Unconfirmed member.");
-      continue;
-    }
-    if (member.state !== "active") continue;
-    if (member.worktree === "foreign" || member.worktree === "unknown")
-      add(member.worktree, member.blockers[0]?.message ?? `${member.path} cannot be verified.`);
-    else if (member.locked)
-      add("locked", `${member.path} is locked with git worktree lock. Unlock it with Git first.`);
-    else if (member.changes && hasChanges(member.changes) && !request.force)
-      add(
-        "dirty",
-        `${member.path} has ${changeSummary(member.changes)} entries. Ignored files such as .env or build output are deleted too. Removing them needs --force after the user approves.`
-      );
+  const add = (code: RemoveBlocker["code"], message: string) =>
+    blockers.push({ member: member.id, code, message });
+  const own = (code: string) => member.blockers.find((blocker) => blocker.code === code);
+  const untrusted = own("untrusted");
+  if (untrusted) {
+    add("untrusted", untrusted.message);
+    return blockers;
   }
+  if (member.state === "pending") {
+    if (member.worktree !== "missing" || member.branchTip !== null)
+      add("unconfirmed", own("unconfirmed")?.message ?? "Unconfirmed member.");
+    return blockers;
+  }
+  if (member.state !== "active") return blockers;
+  for (const code of ["foreign", "unknown", "detached", "wrong-branch"] as const) {
+    const blocker = own(code);
+    if (blocker) {
+      add(code, blocker.message);
+      return blockers;
+    }
+  }
+  if (member.locked)
+    add("locked", `${member.path} is locked with git worktree lock. Unlock it with Git first.`);
+  else if (member.changes && hasChanges(member.changes) && !request.force)
+    add(
+      "dirty",
+      `${member.path} has ${changeSummary(member.changes)} entries. Ignored files such as .env or build output are deleted too. Removing them needs --force after the user approves.`
+    );
+  return blockers;
+}
+
+function blockersOf(inspection: WorkspaceInspection, request: RemoveRequest) {
+  const blockers = inspection.members.flatMap((member) => memberBlockers(member, request));
   if (inspection.agents === "modified" && !request.force)
     blockers.push({
       member: null,
@@ -129,9 +157,10 @@ function blockersOf(inspection: WorkspaceInspection, request: RemoveRequest) {
   return blockers;
 }
 
-type TargetCheck = { verified: true } | { verified: false; reason: BranchReason };
+/** verified carries the exact commit this command fetched, never a re-read of a moving ref. */
+type TargetCheck = { verified: true; commit: string } | { verified: false; reason: BranchReason };
 
-/** Proves the exact current tip is contained in the freshly fetched target branch. */
+/** Proves the exact current tip is contained in the commit fetched for the target branch. */
 function verifyMerged(member: MemberInspection, target: TargetCheck, tip: string) {
   return Effect.gen(function* () {
     if (!target.verified) return target.reason;
@@ -139,7 +168,7 @@ function verifyMerged(member: MemberInspection, target: TargetCheck, tip: string
       "merge-base",
       "--is-ancestor",
       tip,
-      `refs/remotes/origin/${member.base.branch}`,
+      target.commit,
     ]);
     return result.exitCode === 0 ? ("merged" as const) : ("not-merged" as const);
   });
@@ -159,8 +188,7 @@ function disposeBranch(
   target: TargetCheck
 ) {
   return Effect.gen(function* () {
-    const ref = `refs/heads/${manifest.branch}`;
-    const tip = yield* resolveCommit(member.store, ref);
+    const tip = yield* resolveCommit(member.store, `refs/heads/${manifest.branch}`);
     const report = (outcome: BranchOutcome, reason?: BranchReason) => ({
       name: manifest.branch,
       tip,
@@ -179,8 +207,10 @@ function disposeBranch(
     if (reason !== "merged" && reason !== "approved") return report("kept", reason);
     if (yield* checkedOutElsewhere(member.store, manifest.branch))
       return report("kept", "checked-out");
-    const deleted = yield* gitResult(member.store, ["update-ref", "-d", ref, tip]);
-    return deleted.exitCode === 0 ? report("deleted", reason) : report("kept", "approval-stale");
+    const deleted = yield* deleteBranchAt(member.store, manifest.branch, tip);
+    return deleted === "deleted"
+      ? report("deleted", reason)
+      : report("kept", deleted === "symbolic" ? "symbolic-ref" : "approval-stale");
   });
 }
 
@@ -250,31 +280,38 @@ export function removeWorkspace(request: RemoveRequest) {
         const inspection = yield* inspectWorkspace(state, request.ticket);
         yield* validateDiscard(inspection, request);
         const blockers = blockersOf(inspection, request);
-        if (blockers.length > 0)
-          return {
-            ticket: inspection.manifest.ticket,
-            path: inspection.path,
-            dryRun: false,
-            status: "blocked" as const,
-            blockers,
-            members: inspection.members.map(
-              (member): MemberReport => ({
-                id: member.id,
-                path: member.path,
-                store: member.store,
-                worktree: member.state === "active" ? "kept" : "absent",
-                changes: member.changes,
-                branch: previewBranch(inspection.manifest, member, request),
-              })
-            ),
-            agents: inspection.agents,
-            leftovers: [] as string[],
-            manifest: "kept" as const,
-          };
+        if (blockers.length > 0) return blockedReport(inspection, request, blockers);
         return yield* execute(state, inspection, request);
       })
     );
   }).pipe(Effect.mapError(asOutpostError("operation-failed")));
+}
+
+function blockedReport(
+  inspection: WorkspaceInspection,
+  request: RemoveRequest,
+  blockers: RemoveBlocker[]
+) {
+  return {
+    ticket: inspection.manifest.ticket,
+    path: inspection.path,
+    dryRun: false,
+    status: "blocked" as const,
+    blockers,
+    members: inspection.members.map(
+      (member): MemberReport => ({
+        id: member.id,
+        path: member.path,
+        store: member.store,
+        worktree: member.state === "active" ? "kept" : "absent",
+        changes: member.changes,
+        branch: previewBranch(inspection.manifest, member, request),
+      })
+    ),
+    agents: inspection.agents,
+    leftovers: [] as string[],
+    manifest: "kept" as const,
+  };
 }
 
 function validateDiscard(inspection: WorkspaceInspection, request: RemoveRequest) {
@@ -289,22 +326,18 @@ function validateDiscard(inspection: WorkspaceInspection, request: RemoveRequest
   return Effect.void;
 }
 
-function execute(state: State, inspection: WorkspaceInspection, request: RemoveRequest) {
+function execute(state: State, checked: WorkspaceInspection, request: RemoveRequest) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const { manifest } = inspection;
+    const { manifest } = checked;
     // Targets are fetched before any removal; failures keep branches, they do not abort.
     const targets = new Map<string, TargetCheck>();
-    for (const member of inspection.members) {
+    for (const member of checked.members) {
       if (member.state === "pending" || request.offline || request.discard.has(member.id)) continue;
       if (member.branchTip === null) continue;
-      const repo = yield* findRepository(state, member.id).pipe(Effect.option);
-      if (Option.isNone(repo)) {
-        targets.set(member.id, { verified: false, reason: "target-missing" });
-        continue;
-      }
-      const fetched = yield* fetchBranch(member.store, repo.value, member.base.branch).pipe(
-        Effect.as({ verified: true } as TargetCheck),
+      const repo = yield* findRepository(state, member.id);
+      const fetched = yield* fetchBranch(member.store, repo, member.base.branch).pipe(
+        Effect.map((commit): TargetCheck => ({ verified: true, commit })),
         Effect.catch((error) =>
           Effect.succeed<TargetCheck>({
             verified: false,
@@ -314,7 +347,13 @@ function execute(state: State, inspection: WorkspaceInspection, request: RemoveR
       );
       targets.set(member.id, fetched);
     }
-    let members: Member[] = [...manifest.members];
+    // Fetching can take long: everything is checked again before the first removal, so
+    // work added meanwhile in any member (including ignored files) blocks every member.
+    const inspection = yield* inspectWorkspace(state, manifest.ticket);
+    const blockers = blockersOf(inspection, request);
+    if (blockers.length > 0) return blockedReport(inspection, request, blockers);
+
+    let members: Member[] = [...inspection.manifest.members];
     const reports: MemberReport[] = [];
     const save = (next: Member[]) =>
       Effect.gen(function* () {
@@ -322,20 +361,33 @@ function execute(state: State, inspection: WorkspaceInspection, request: RemoveR
         // The last record is dropped only after ticket cleanup, below.
         if (next.length > 0) yield* writeManifest(state.home, { ...manifest, members: next });
       });
-    let failure: string | undefined;
-    for (const member of inspection.members) {
-      const recorded = members.find((candidate) => candidate.id === member.id) as Member;
+    let failure: RemoveBlocker | undefined;
+    let removedWorktree = false;
+    for (const checkedMember of inspection.members) {
+      const recorded = members.find((candidate) => candidate.id === checkedMember.id) as Member;
       const report: MemberReport = {
-        id: member.id,
-        path: member.path,
-        store: member.store,
+        id: checkedMember.id,
+        path: checkedMember.path,
+        store: checkedMember.store,
         worktree: "absent",
-        changes: member.changes,
-        branch: previewBranch(manifest, member, request),
+        changes: checkedMember.changes,
+        branch: previewBranch(manifest, checkedMember, request),
       };
       reports.push(report);
       if (failure) {
+        report.worktree = checkedMember.state === "active" ? "kept" : "absent";
+        continue;
+      }
+      // Confirm this member immediately before changing it; stop at the first surprise.
+      const member = yield* inspectMember(state, manifest, recorded);
+      const changed = memberBlockers(member, request)[0];
+      if (changed || member.head !== checkedMember.head) {
         report.worktree = member.state === "active" ? "kept" : "absent";
+        failure = {
+          member: member.id,
+          code: "changed",
+          message: `${member.id} changed during removal${changed ? `: ${changed.message}` : "."} Nothing more was removed; check outpost status.`,
+        };
         continue;
       }
       if (member.state === "pending") {
@@ -352,9 +404,14 @@ function execute(state: State, inspection: WorkspaceInspection, request: RemoveR
         ]);
         if (removed.exitCode !== 0) {
           report.worktree = "kept";
-          failure = `Removing ${member.path} failed: ${removed.stderr}`;
+          failure = {
+            member: member.id,
+            code: "unknown",
+            message: `Removing ${member.path} failed: ${removed.stderr}`,
+          };
           continue;
         }
+        removedWorktree = true;
         report.worktree = member.worktree === "present" ? "removed" : "absent";
       }
       report.branch = yield* disposeBranch(
@@ -371,11 +428,16 @@ function execute(state: State, inspection: WorkspaceInspection, request: RemoveR
           : members.filter((candidate) => candidate.id !== member.id)
       );
     }
+    // Only a folder this command just emptied of its worktrees is cleaned up. A record of
+    // retained or pending members never touches whatever now occupies the ticket path.
     let leftovers: string[] = [];
     const worktreesLeft = members.some((member) => member.state !== "retained");
-    if (!worktreesLeft && !failure) {
-      if (inspection.agents !== "missing")
-        yield* fs.remove(yield* agentsPath(inspection.path), { force: true });
+    if (!worktreesLeft && !failure && removedWorktree) {
+      const agents = yield* inspectAgents(inspection.path);
+      const discardAgents =
+        agents === "generated" ||
+        (agents === "modified" && request.force && inspection.agents === "modified");
+      if (discardAgents) yield* fs.remove(yield* agentsPath(inspection.path), { force: true });
       yield* removeEmptyDirectory(inspection.path).pipe(Effect.ignore);
       leftovers = yield* leftoverEntries(inspection.path);
     }
@@ -385,7 +447,7 @@ function execute(state: State, inspection: WorkspaceInspection, request: RemoveR
       path: inspection.path,
       dryRun: false,
       status: failure ? ("partial" as const) : ("removed" as const),
-      blockers: failure ? [{ member: null, code: "unknown" as const, message: failure }] : [],
+      blockers: failure ? [failure] : [],
       members: reports,
       agents: inspection.agents,
       leftovers,

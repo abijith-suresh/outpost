@@ -3,8 +3,15 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type { OutpostConfig } from "./config.js";
+import {
+  AbsolutePathSchema,
+  BranchNameSchema,
+  isTicket,
+  RemoteUrlSchema,
+  RepositoryIdSchema,
+  TicketSchema,
+} from "./names.js";
 import { asOutpostError, outpostError } from "./outpost-error.js";
-import { validatePortableFilename } from "./path-safety.js";
 import { writeJsonFileAtomic } from "./store.js";
 
 export const MANIFEST_VERSION = 9;
@@ -22,10 +29,10 @@ export const MemberStateSchema = Schema.Literals(["pending", "active", "retained
 export type MemberState = typeof MemberStateSchema.Type;
 
 export const MemberSchema = Schema.Struct({
-  id: Schema.String.check(Schema.isMinLength(1)),
-  remoteUrl: Schema.String,
+  id: RepositoryIdSchema,
+  remoteUrl: RemoteUrlSchema,
   /** Base branch on the remote, fetched to refs/remotes/origin/<base>. */
-  base: Schema.String.check(Schema.isMinLength(1)),
+  base: BranchNameSchema,
   baseCommit: CommitSchema,
   state: MemberStateSchema,
 });
@@ -33,11 +40,11 @@ export type Member = typeof MemberSchema.Type;
 
 export const ManifestSchema = Schema.Struct({
   version: Schema.Literal(MANIFEST_VERSION),
-  ticket: Schema.String.check(Schema.isMinLength(1)),
+  ticket: TicketSchema,
   /** The one branch Outpost created in every member. */
-  branch: Schema.String.check(Schema.isMinLength(1)),
+  branch: BranchNameSchema,
   /** The workspaces root at creation; the folder is <root>/<ticket>. */
-  root: Schema.String.check(Schema.isMinLength(1)),
+  root: AbsolutePathSchema,
   createdAt: Schema.String,
   members: Schema.Array(MemberSchema).check(Schema.isMinLength(1)),
 }).check(
@@ -50,19 +57,14 @@ export const ManifestSchema = Schema.Struct({
 export type Manifest = typeof ManifestSchema.Type;
 
 export function validateTicket(ticket: string) {
-  return validatePortableFilename("Ticket", ticket).pipe(
-    Effect.andThen(
-      ticket.startsWith(".") || ticket.length > 64
-        ? Effect.fail(
-            outpostError(
-              "invalid-arguments",
-              "Ticket must be at most 64 characters and not start with a dot."
-            )
-          )
-        : Effect.void
-    ),
-    Effect.mapError(asOutpostError("invalid-arguments"))
-  );
+  return isTicket(ticket)
+    ? Effect.void
+    : Effect.fail(
+        outpostError(
+          "invalid-arguments",
+          `Invalid ticket ${JSON.stringify(ticket)}: use at most 64 characters that form a portable folder name, not starting with a dot.`
+        )
+      );
 }
 
 export function manifestsRoot(home: string) {

@@ -2,9 +2,9 @@
 // Detects changed/stale individual assets relative to compiled package code; not package authenticity.
 export const SCHEMA_ASSET_SHA256: Readonly<Record<string, string>> = {
   "create.output.json": "88ee06bae0a1c349ab1546df79588acfac58e4736722d0044c90adbf786d5924",
-  "status.output.json": "43670cef528751fd8fbf08051c940a8a6249d377b9e7e6603cfefc5fca4a96c1",
+  "status.output.json": "3111aece478738b26564fbcaca3825408a896a00d5e9c87497e2bebbe5d1436a",
   "list.output.json": "02ead8a12c5702f031a28fd6933d3a279e0bd74741a3d5a5f932ab965ec36e9b",
-  "remove.output.json": "460c03c7fd127ae7ec180cb00e60e4a70f5f5641a1da230300b763920e91e413",
+  "remove.output.json": "2fb659b026338177c27644458c4ea0d5b509cccb8754551e2d768b075f2a802a",
   "repo-add.output.json": "38a6e9942aba7f7e1b4f5c05c3c117c7a70499b602b8aa31cf4b5efb9df51aac",
   "repo-list.output.json": "1f05b9d2baadb138204106c7238a7dd2a9c038ae353e02fb95c58e906e1929e8",
   "repo-set.output.json": "d1de01932abdb762942745cee3fee3c9dcd0b5d0106aeed8bfee95c96abba5a6",

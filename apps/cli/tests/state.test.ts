@@ -1,4 +1,6 @@
+import { renameSync, symlinkSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import type { Manifest } from "../src/workspace-manifest.ts";
 import {
   cli,
   createRemote,
@@ -146,5 +148,40 @@ describe("persisted state", () => {
     });
     await ok("remove", "T-1");
     await ok("remove", "T-2");
+  });
+
+  it.each([
+    ["a blank base", (m: Manifest) => ({ ...m, members: [{ ...m.members[0], base: "   " }] })],
+    [
+      "a path-like member id",
+      (m: Manifest) => ({ ...m, members: [{ ...m.members[0], id: "../x" }] }),
+    ],
+    ["a branch that is not a ref name", (m: Manifest) => ({ ...m, branch: "feat/../x" })],
+    ["a relative root", (m: Manifest) => ({ ...m, root: "worktrees" })],
+  ])("refuses a record with %s and leaves everything untouched", async (_label, corrupt) => {
+    const home = useHome();
+    await ok("repo", "add", createRemote("svc").url);
+    await ok("create", "T-1", "--repo", "svc");
+    const file = path.join(home, "workspaces", "T-1.json");
+    writeFileSync(file, JSON.stringify(corrupt(readJson(file))));
+    const before = snapshot(path.join(home, "workspaces"));
+    expect(await fail("status", "T-1")).toMatchObject({ reason: "invalid-state" });
+    expect(await fail("remove", "T-1", "--force")).toMatchObject({ reason: "invalid-state" });
+    expect(existsSync(path.join(home, "worktrees", "T-1", "svc", "README.md"))).toBe(true);
+    preserved(before);
+  });
+
+  it("refuses a ticket folder replaced by a link to another location", async () => {
+    const home = useHome();
+    await ok("repo", "add", createRemote("svc").url);
+    await ok("create", "T-1", "--repo", "svc");
+    const folder = path.join(home, "worktrees", "T-1");
+    const moved = path.join(home, "elsewhere");
+    renameSync(folder, moved);
+    symlinkSync(moved, folder, "junction");
+    expect(await fail("status", "T-1")).toMatchObject({ reason: "invalid-state" });
+    expect(await fail("remove", "T-1", "--force")).toMatchObject({ reason: "invalid-state" });
+    expect(existsSync(path.join(moved, "svc", "README.md"))).toBe(true);
+    expect(existsSync(path.join(moved, "AGENTS.md"))).toBe(true);
   });
 });

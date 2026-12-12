@@ -45,6 +45,7 @@ const StatusMemberSchema = Schema.Struct({
         "detached",
         "wrong-branch",
         "worktree-removed",
+        "untrusted",
       ]),
       message: Schema.String,
     })
@@ -66,6 +67,10 @@ const RemoveSchema = Schema.Struct({
         "locked",
         "unknown",
         "unconfirmed",
+        "detached",
+        "wrong-branch",
+        "untrusted",
+        "changed",
       ]),
       message: Schema.String,
     })
@@ -99,6 +104,7 @@ const RemoveSchema = Schema.Struct({
             "checked-out",
             "approval-stale",
             "pending",
+            "symbolic-ref",
           ])
         ),
       }),

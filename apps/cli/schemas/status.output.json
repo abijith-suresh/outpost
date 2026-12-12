@@ -158,7 +158,8 @@
                             "unknown",
                             "detached",
                             "wrong-branch",
-                            "worktree-removed"
+                            "worktree-removed",
+                            "untrusted"
                           ]
                         },
                         "message": {
@@ -357,7 +358,8 @@
                             "unknown",
                             "detached",
                             "wrong-branch",
-                            "worktree-removed"
+                            "worktree-removed",
+                            "untrusted"
                           ]
                         },
                         "message": {

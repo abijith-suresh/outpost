@@ -58,10 +58,18 @@ export function resolveCommit(repo: string, ref: string) {
   ]).pipe(Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : null)));
 }
 
-export function isValidBranchName(cwd: string, name: string) {
-  return gitResult(cwd, ["check-ref-format", "--branch", name]).pipe(
-    Effect.map((result) => result.exitCode === 0 && result.stdout.trim() === name)
-  );
+/**
+ * Deletes refs/heads/<branch> only while it is a direct ref at exactly `tip`. A symbolic ref
+ * is refused rather than dereferenced, so the delete can never reach another branch.
+ */
+export function deleteBranchAt(repo: string, branch: string, tip: string) {
+  return Effect.gen(function* () {
+    const ref = `refs/heads/${branch}`;
+    const symbolic = yield* gitResult(repo, ["symbolic-ref", "--quiet", ref]);
+    if (symbolic.exitCode === 0) return "symbolic" as const;
+    const deleted = yield* gitResult(repo, ["update-ref", "--no-deref", "-d", ref, tip]);
+    return deleted.exitCode === 0 ? ("deleted" as const) : ("moved" as const);
+  });
 }
 
 export type WorktreeEntry = {

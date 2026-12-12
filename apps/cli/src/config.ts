@@ -4,6 +4,13 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { invocation } from "./application/context.js";
+import {
+  AbsolutePathSchema,
+  BranchNameSchema,
+  isRepositoryId,
+  RemoteUrlSchema,
+  RepositoryIdSchema,
+} from "./names.js";
 import { asOutpostError, type OutpostError, outpostError } from "./outpost-error.js";
 import { writeJsonFileAtomic } from "./store.js";
 
@@ -12,12 +19,7 @@ export const CONFIG_VERSION = 4;
 export const REGISTRY_VERSION = 5;
 
 const TAG_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-const ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-const absolutePath = Schema.String.check(
-  Schema.makeFilter((value) =>
-    value.length > 0 && !value.includes("\0") ? undefined : "must be a non-empty path"
-  )
-);
+const absolutePath = AbsolutePathSchema;
 
 export const ConfigSchema = Schema.Struct({
   version: Schema.Literal(CONFIG_VERSION),
@@ -30,11 +32,11 @@ export const ConfigSchema = Schema.Struct({
 export type OutpostConfig = typeof ConfigSchema.Type;
 
 export const RepositorySchema = Schema.Struct({
-  id: Schema.String.check(Schema.isPattern(ID_PATTERN)),
+  id: RepositoryIdSchema,
   /** Credential-free fetch URL. */
-  remoteUrl: Schema.String,
+  remoteUrl: RemoteUrlSchema,
   /** Default base branch; absent means follow the remote HEAD. */
-  baseBranch: Schema.optional(Schema.String),
+  baseBranch: Schema.optional(BranchNameSchema),
   tags: Schema.Array(Schema.String.check(Schema.isPattern(TAG_PATTERN))),
   addedAt: Schema.String,
 });
@@ -58,11 +60,7 @@ export function validateTag(tag: string): Effect.Effect<void, OutpostError> {
 }
 
 export function validateRepositoryId(id: string): Effect.Effect<void, OutpostError> {
-  return ID_PATTERN.test(id) &&
-    !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/.test(id) &&
-    !id.endsWith(".") &&
-    !id.endsWith(".git") &&
-    !id.endsWith(".lock")
+  return isRepositoryId(id)
     ? Effect.void
     : Effect.fail(
         outpostError(
