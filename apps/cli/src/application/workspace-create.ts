@@ -80,7 +80,6 @@ import {
   acquireTicketLock,
   getWorkspaceStateRoot,
   manifestExists,
-  releaseTicketLock,
   verifyWorktreeOwnership,
   writeManifest,
 } from "../workspace-manifest.js";
@@ -1414,11 +1413,8 @@ export function createResolvedWorkspace(
       } satisfies WorkspaceCreateResult;
     }
 
-    yield* Effect.acquireRelease(
-      acquireTicketLock(outpostHome, parsedArgs.ticket).pipe(
-        Effect.mapError(rewrapAs(CreateError))
-      ),
-      () => releaseTicketLock(outpostHome, parsedArgs.ticket).pipe(Effect.ignore)
+    yield* acquireTicketLock(outpostHome, parsedArgs.ticket).pipe(
+      Effect.mapError(rewrapAs(CreateError))
     );
 
     let freshStarted = false;

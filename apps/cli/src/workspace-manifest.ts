@@ -6,6 +6,7 @@ import type { PlatformError } from "effect/PlatformError";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import { ProvenanceFields } from "./base-selection.js";
 import { WorkspaceStorageSchema } from "./borrowed-schema.js";
 import { verifyWorkspaceStorage } from "./borrowed-workspace.js";
@@ -1066,10 +1067,11 @@ export function getLockFilePath(
   });
 }
 
+/** Holds the ticket lock for the enclosing scope; it is removed when the scope closes. */
 export function acquireTicketLock(
   outpostHome: string,
   ticket: string
-): Effect.Effect<void, LockError | PlatformError, FileSystem.FileSystem | Path.Path> {
+): Effect.Effect<void, LockError | PlatformError, FileSystem.FileSystem | Path.Path | Scope.Scope> {
   return Effect.gen(function* () {
     yield* validateLockTicket(ticket);
     const fs = yield* FileSystem.FileSystem;
@@ -1084,7 +1086,7 @@ export function acquireTicketLock(
       )
     );
 
-    yield* fs
+    const write = fs
       .writeFileString(
         lockFilePath,
         `${JSON.stringify({ ticket, pid: process.pid, hostname: hostname(), startedAt: new Date().toISOString() })}\n`,
@@ -1105,18 +1107,9 @@ export function acquireTicketLock(
           });
         })
       );
-  });
-}
-
-export function releaseTicketLock(
-  outpostHome: string,
-  ticket: string
-): Effect.Effect<void, LockError | PlatformError, FileSystem.FileSystem | Path.Path> {
-  return Effect.gen(function* () {
-    yield* validateLockTicket(ticket);
-    const fs = yield* FileSystem.FileSystem;
-    const lockFilePath = yield* getLockFilePath(outpostHome, ticket);
-    yield* fs.remove(lockFilePath, { force: true });
+    yield* Effect.acquireRelease(write, () =>
+      fs.remove(lockFilePath, { force: true }).pipe(Effect.ignore)
+    );
   });
 }
 

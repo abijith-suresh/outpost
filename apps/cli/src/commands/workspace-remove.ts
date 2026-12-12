@@ -39,7 +39,6 @@ import {
   deleteManifest,
   manifestExists,
   readManifest,
-  releaseTicketLock,
   resolveManifestWorkspacePath,
   resolveRepositoryStoragePath,
   resolveWorktreePath,
@@ -152,14 +151,9 @@ export function runWorkspaceRemove(
     }
 
     const result = yield* Effect.scoped(
-      Effect.acquireRelease(
-        dryRun
-          ? Effect.void
-          : acquireTicketLock(outpostHome, ticket).pipe(Effect.mapError(toMapError)),
-        () =>
-          dryRun
-            ? Effect.void
-            : releaseTicketLock(outpostHome, ticket).pipe(Effect.catch(() => Effect.void))
+      (dryRun
+        ? Effect.void
+        : acquireTicketLock(outpostHome, ticket).pipe(Effect.mapError(toMapError))
       ).pipe(
         Effect.flatMap(() =>
           Effect.gen(function* () {
