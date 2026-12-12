@@ -38,7 +38,7 @@ import {
   noLazyFetchGitCommand as gitCommand,
   readOnlyGitCommand,
 } from "../child-process.js";
-import { parseCommandInput, requireCommand } from "../command-spec.js";
+import { formatCommandUsageLine, parseCommandInput, requireCommand } from "../command-spec.js";
 import * as CreatePrompt from "../commands/create-prompt.js";
 import { preflightReusedTree, verifyNewWorktreeClean } from "../commands/workspace-resume.js";
 import type { RepoRecord } from "../config.js";
@@ -92,8 +92,9 @@ export class CreateError extends Schema.TaggedError<CreateError>()("CreateError"
   message: Schema.String,
 }) {}
 
-const createUsage =
-  "Usage: outpost create --ticket <id> --type <branch-type> [--repo <id> ...] [--tag <tag> ...] [--base-source <source>] [--base <ref>] [--reuse-branch <name>] [--dry-run]";
+function createUsage(): string {
+  return formatCommandUsageLine(requireCommand(["create"]), false);
+}
 
 type CreateArgs = {
   ticket: string;
@@ -222,9 +223,10 @@ function ensureUniqueWorktreePaths(
 }
 
 function usageError(details?: string): CreateError {
+  const usage = createUsage();
   return new CreateError({
     ...reasonDetails("invalid-arguments"),
-    message: details ? `${createUsage}\n${details}` : createUsage,
+    message: details ? `${usage}\n${details}` : usage,
   });
 }
 

@@ -7,16 +7,21 @@ the same workspace by ticket.
 
 ## Install
 
-Use Node.js 24.19.0 and system Git on your PATH.
+Use Node.js 24.19.0 or newer and system Git on your PATH.
+
+Until `1.0.0` is published to `latest`, install `@dev`. The Quick start and
+manager workflows below require `@dev` (or `1.0.0+`); pre-1.0 (`0.0.x`) builds on
+`latest` predate `outpost new` and `outpost manage`.
 
 ```sh
-npm i -g @abijith-suresh/outpost
+npm install -g @abijith-suresh/outpost@dev
 ```
 
-Once dev publishing is enabled, install a build from `main` with
+On Windows PowerShell, use `npm.cmd` and `outpost.cmd` if execution policy
+blocks `.ps1` shims:
 
-```sh
-npm i -g @abijith-suresh/outpost@dev
+```powershell
+npm.cmd install -g @abijith-suresh/outpost@dev
 ```
 
 ## Quick start
@@ -29,7 +34,7 @@ outpost init
 outpost repo add ./api
 outpost repo add ./web
 outpost repo list
-outpost create --ticket PROJ-123 --type feat --repo api-id --repo web-id
+outpost new PROJ-123 --repo api-id --repo web-id
 outpost workspace resume PROJ-123
 ```
 

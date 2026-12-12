@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema";
 import {
   findCommand,
   findCommandPrefix,
-  formatCommandDetail,
+  formatCommandUsageLine,
   parseCommandInput,
   requireCommand,
 } from "./command-spec.js";
@@ -167,9 +167,10 @@ function resolveCommand(
         ),
       ];
     } catch (error) {
-      let usage = formatCommandDetail(spec).split("\n\n")[0].replace("Usage:\n  ", "Usage: ");
-      if (command === "repo add" || command === "create" || command === "new")
-        usage = usage.replace(" [--json]", "");
+      const usage = formatCommandUsageLine(
+        spec,
+        command !== "repo add" && command !== "create" && command !== "new"
+      );
       // Existing no-argument commands keep their concise usage-only error.
       const message = `${usage}${command !== "create" && command !== "repo add" && command !== "new" ? "" : `\n${error instanceof Error ? error.message : String(error)}`}`;
       return Effect.fail(
