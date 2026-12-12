@@ -15,7 +15,7 @@ Decide from the JSON `reason`, never from message text. Messages and
 | `repo-in-use` | Remove the tickets that use the repository, then unregister it. |
 | `dirty-worktree` | Show the user the reported files. Discard only with their approval, using `remove --force`. |
 | `unsupported-state` | Data from an earlier Outpost release. See below. |
-| `invalid-state` | Run `outpost doctor --json` and inspect the reported paths. Do not edit Outpost files by hand to clear it. |
+| `invalid-state` | A record is malformed, or the ticket folder is a link or lies outside its root. Outpost touches nothing. Run `outpost doctor --json` and inspect the reported paths. Do not edit Outpost files by hand to clear it. |
 | `operation-failed` | Read the message and run `outpost status`. Outpost does not repair state automatically. |
 
 ## Blocked removal
@@ -28,14 +28,21 @@ state Outpost cannot prove it owns:
   are deleted too.
 - `agents-modified`: the generated `AGENTS.md` was edited or replaced. Discarding
   it also needs approval and `--force`.
+- `detached`, `wrong-branch`: the checkout is not on the ticket branch. Commits
+  made there may exist nowhere else. Check out the ticket branch, or keep the work
+  on a branch, then retry. `--force` does not override these.
 - `foreign`, `unknown`, `locked`: the path is not the recorded Outpost worktree,
   cannot be inspected, or is locked with `git worktree lock`. `--force` does not
   override these. Inspect with `git -C <store> worktree list` and resolve with Git.
+- `untrusted`: the repository is no longer registered for the ticket's remote, or
+  its store's marker or origin changed. Outpost neither fetches nor removes
+  anything. Restore the registration or the store's `remote.origin.url`.
 - `unconfirmed`: see interrupted creation below.
 
-A `partial` result means removal stopped at the first failure. Completed members
-are removed and dropped from the record; the rest are untouched. Fix the reported
-cause and run `remove` again.
+Everything is checked again after fetching, so work added meanwhile blocks the
+whole removal. A `partial` result means removal stopped at the first failure or
+at a member that `changed` just before removal. Completed members are removed and
+dropped from the record; the rest are untouched. Fix the cause and run `remove` again.
 
 ## Kept branches
 

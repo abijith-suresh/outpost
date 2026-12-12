@@ -65,8 +65,10 @@ for input and output JSON schemas.
 - **Branches.** New branches are `feat/<ticket>` by default and do not track
   their base. An existing branch or ticket is refused, never reset or adopted.
 - **Removal** refuses uncommitted, untracked or ignored files and an edited
-  `AGENTS.md` unless `--force` is passed. Locked, foreign or unconfirmed
-  worktrees always block. A branch is deleted only if its exact tip is in the
+  `AGENTS.md` unless `--force` is passed. A detached or switched checkout, a
+  locked, foreign or unconfirmed worktree, or a store whose remote no longer
+  matches the ticket always blocks every member; everything is checked again
+  after fetching and before each removal. A branch is deleted only if its exact tip is in the
   base fetched during that removal, or if `--discard-branch` approves that exact
   tip; otherwise it is kept in the store and recorded until handled. The folder
   is removed with `rmdir`, never recursively.

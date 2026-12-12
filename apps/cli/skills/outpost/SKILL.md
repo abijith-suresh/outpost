@@ -82,9 +82,13 @@ branches. To discard a kept branch, show the user its name and tip, and on a
 clear yes pass `--discard-branch <repo>=<tip>` for that member. A tip that moved
 since approval is kept. Remote branches are never deleted.
 
-`--offline` skips fetching and keeps every unapproved branch. Locked or foreign
-worktrees and unconfirmed members always block, even with `--force`. Outpost
-never deletes a ticket folder recursively; it reports leftover entries instead.
+`--offline` skips fetching and keeps every unapproved branch. These always block,
+even with `--force`, and nothing is removed from any member: a detached HEAD or
+another branch checked out, a locked or foreign worktree, an unconfirmed member,
+and a repository whose store or registration no longer matches the ticket's
+remote (`untrusted`). Ask the user to check out the ticket branch or keep their
+work on a branch first. Outpost checks every member again after fetching and
+before each removal, and never deletes a ticket folder recursively.
 
 ## Results
 
