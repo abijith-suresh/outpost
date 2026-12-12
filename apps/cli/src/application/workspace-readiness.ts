@@ -19,7 +19,7 @@ import {
   type RepoRegistry,
   resolveOutpostHome,
 } from "../config.js";
-import { domainDetails, ErrorDetailFields } from "../error-details.js";
+import { ErrorDetailFields, rewrapAs } from "../error-details.js";
 import { verifyManagedRepository } from "../managed-repo.js";
 import {
   getCanonicalPortablePathKey,
@@ -39,6 +39,7 @@ import {
   type Manifest,
   type RepositoryEntry,
   readManifest,
+  recordedBase,
   resolveManifestWorkspacePath,
   resolveRepositoryStoragePath,
   resolveWorktreePath,
@@ -794,24 +795,7 @@ export function inspectWorkspaceReadiness({ ticket }: { ticket: string }) {
           status: "not-ready",
           resumable: false,
           registration: "unregistered",
-          originalBase: {
-            base: repo.base,
-            ...(repo.baseSource === undefined
-              ? {}
-              : {
-                  baseSource: repo.baseSource,
-                  requestedBase: repo.requestedBase,
-                  baseRef: repo.baseRef,
-                  ...(repo.fetchReceipt ? { fetchReceipt: repo.fetchReceipt } : {}),
-                  ...(repo.baseRemote
-                    ? { baseRemote: repo.baseRemote, remoteRef: repo.remoteRef }
-                    : {}),
-                  baseCommit: repo.baseCommit,
-                  ...(repo.branchDisposition === undefined
-                    ? {}
-                    : { branchDisposition: repo.branchDisposition }),
-                }),
-          },
+          originalBase: recordedBase(repo),
           ...(repo.fetchReceipt && repo.storage?.kind === "borrowed"
             ? { receiptObservation: yield* observeReceipt(repo.storage.common, repo.fetchReceipt) }
             : {}),
@@ -873,9 +857,5 @@ export function inspectWorkspaceReadiness({ ticket }: { ticket: string }) {
           : "not-ready";
     data.resumable = data.status === "ready";
     return data;
-  }).pipe(
-    Effect.mapError(
-      (error) => new WorkspaceResumeError({ ...domainDetails(error), message: error.message })
-    )
-  );
+  }).pipe(Effect.mapError(rewrapAs(WorkspaceResumeError)));
 }

@@ -5,7 +5,7 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { knownWorktreesRoots, loadConfig, resolveOutpostHome } from "../config.js";
-import { domainDetails, ErrorDetailFields, reasonDetails } from "../error-details.js";
+import { ErrorDetailFields, reasonDetails, rewrapAs } from "../error-details.js";
 import {
   resolvePathWithinRoot,
   validatePathSegment,
@@ -18,6 +18,7 @@ import {
   deriveWorkspaceStatus,
   getManifestFilePath,
   readManifest,
+  recordedBase,
   resolveManifestWorkspacePath,
   resolveRepositoryStoragePath,
   resolveWorktreePath,
@@ -33,40 +34,24 @@ export class WorkspaceShowError extends Schema.TaggedError<WorkspaceShowError>()
 ) {}
 
 export function runWorkspaceShow(
-  ticket: string | undefined,
-  extraArgs: ReadonlyArray<string>
+  ticket: string
 ): Effect.Effect<
   CommandOutput<"workspace show">,
   WorkspaceShowError,
   FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
 > {
   return Effect.gen(function* () {
-    if (!ticket || extraArgs.length > 0) {
-      return yield* Effect.fail(
-        new WorkspaceShowError({
-          ...reasonDetails("invalid-arguments"),
-          message: "Usage: outpost workspace show <ticket> [--json]",
-        })
-      );
-    }
-
     yield* validateSemanticIdentifier("--ticket", ticket).pipe(
-      Effect.mapError(
-        (error) => new WorkspaceShowError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(WorkspaceShowError))
     );
     yield* validatePathSegment("--ticket", ticket).pipe(
-      Effect.mapError(
-        (error) => new WorkspaceShowError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(WorkspaceShowError))
     );
 
     const fs = yield* FileSystem.FileSystem;
     const outpostHome = yield* resolveOutpostHome();
     const config = yield* loadConfig(outpostHome).pipe(
-      Effect.mapError(
-        (error) => new WorkspaceShowError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(WorkspaceShowError))
     );
 
     const manifestFilePath = yield* getManifestFilePath(outpostHome, ticket);
@@ -78,54 +63,28 @@ export function runWorkspaceShow(
         Effect.catch(() => Effect.succeed("invalid" as WorkspaceStatus))
       );
 
-      let ticketDirectory: string | undefined;
-      const workspacePathResult = yield* resolveManifestWorkspacePath(config, manifest).pipe(
-        Effect.result
+      const ticketDirectory = yield* resolveManifestWorkspacePath(config, manifest).pipe(
+        Effect.orElseSucceed(() => undefined)
       );
-      if (Result.isSuccess(workspacePathResult)) {
-        ticketDirectory = workspacePathResult.success;
-      }
 
       const worktrees: Array<ResultData["workspace show"]["worktrees"][number]> = [];
       for (const repo of manifest.repositories) {
-        const managedPathResult = yield* resolveRepositoryStoragePath(config.reposRoot, repo).pipe(
-          Effect.result
-        );
-        const resolvedManagedPath = Result.isSuccess(managedPathResult)
-          ? managedPathResult.success
+        const resolvedManagedPath = yield* resolveRepositoryStoragePath(
+          config.reposRoot,
+          repo
+        ).pipe(Effect.orElseSucceed(() => undefined));
+        const resolvedWorktreePath = ticketDirectory
+          ? yield* resolveWorktreePath(ticketDirectory, repo.worktreePath).pipe(
+              Effect.orElseSucceed(() => undefined)
+            )
           : undefined;
-
-        let resolvedWorktreePath: string | undefined;
-        if (ticketDirectory) {
-          const wtResult = yield* resolveWorktreePath(ticketDirectory, repo.worktreePath).pipe(
-            Effect.result
-          );
-          if (Result.isSuccess(wtResult)) {
-            resolvedWorktreePath = wtResult.success;
-          }
-        }
 
         const worktreeEntry: {
           -readonly [K in keyof ResultData["workspace show"]["worktrees"][number]]: ResultData["workspace show"]["worktrees"][number][K];
         } = {
           id: repo.id,
           name: repo.name,
-          base: repo.base,
-          ...(repo.baseSource === undefined
-            ? {}
-            : {
-                baseSource: repo.baseSource,
-                requestedBase: repo.requestedBase,
-                baseRef: repo.baseRef,
-                ...(repo.fetchReceipt ? { fetchReceipt: repo.fetchReceipt } : {}),
-                ...(repo.baseRemote
-                  ? { baseRemote: repo.baseRemote, remoteRef: repo.remoteRef }
-                  : {}),
-                baseCommit: repo.baseCommit,
-                ...(repo.branchDisposition === undefined
-                  ? {}
-                  : { branchDisposition: repo.branchDisposition }),
-              }),
+          ...recordedBase(repo),
           ...(repo.fetchReceipt && repo.storage?.kind === "borrowed"
             ? { receiptObservation: yield* observeReceipt(repo.storage.common, repo.fetchReceipt) }
             : {}),

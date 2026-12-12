@@ -4,7 +4,6 @@ import type * as Path from "effect/Path";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import { inspectBorrowed } from "../borrowed-repo.js";
-import { parseCommandInput, requireCommand } from "../command-spec.js";
 import {
   getRepoHealthDiagnostics,
   loadConfig,
@@ -13,7 +12,7 @@ import {
   resolveOutpostHome,
   validateTag,
 } from "../config.js";
-import { domainDetails, ErrorDetailFields } from "../error-details.js";
+import { ErrorDetailFields, rewrapAs } from "../error-details.js";
 import type { CommandOutput } from "../types.js";
 
 export class RepoListError extends Schema.TaggedError<RepoListError>()("RepoListError", {
@@ -22,16 +21,14 @@ export class RepoListError extends Schema.TaggedError<RepoListError>()("RepoList
 }) {}
 
 export function runRepoList(
-  args: readonly string[] = []
+  tags: readonly string[] = [],
+  retained = false
 ): Effect.Effect<
   CommandOutput<"repo list">,
   RepoListError,
   FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
 > {
   return Effect.gen(function* () {
-    const parsed = parseCommandInput(requireCommand(["repo", "list"]), args);
-    const tagOption = parsed.options["--tag"];
-    const tags = Array.isArray(tagOption) ? tagOption : [];
     for (const tag of tags)
       yield* validateTag(tag).pipe(
         Effect.mapError((error) => new RepoListError({ message: error.message }))
@@ -39,29 +36,20 @@ export function runRepoList(
     const fs = yield* FileSystem.FileSystem;
     const outpostHome = yield* resolveOutpostHome();
 
-    yield* loadConfig(outpostHome).pipe(
-      Effect.mapError(
-        (error) => new RepoListError({ message: error.message, ...domainDetails(error) })
-      )
-    );
+    yield* loadConfig(outpostHome).pipe(Effect.mapError(rewrapAs(RepoListError)));
 
     const registry = yield* loadRepoRegistry(outpostHome).pipe(
-      Effect.mapError(
-        (error) => new RepoListError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(RepoListError))
     );
     const { missingRepoCount, repos } = yield* getRepoHealthDiagnostics(
-      (parsed.options["--retained"]
-        ? (registry.retainedRepositories ?? [])
-        : registry.repos
-      ).filter((repo) => matchesTags(repo, tags))
+      (retained ? (registry.retainedRepositories ?? []) : registry.repos).filter((repo) =>
+        matchesTags(repo, tags)
+      )
     ).pipe(Effect.provideService(FileSystem.FileSystem, fs));
 
     const borrowed = yield* Effect.forEach(
       (
-        (parsed.options["--retained"]
-          ? registry.retainedBorrowedRepositories
-          : registry.borrowedRepositories) ?? []
+        (retained ? registry.retainedBorrowedRepositories : registry.borrowedRepositories) ?? []
       ).filter((repo) => matchesTags(repo, tags)),
       inspectBorrowed
     );

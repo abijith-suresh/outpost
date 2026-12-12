@@ -12,13 +12,14 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import * as Store from "../src/store.ts";
 import {
+  cli,
   createManagedRepoFixture,
   createTempDir,
   existsSync,
+  ok,
   path,
   readFileSync,
   readRegistry,
-  runCli,
   setupAfterEach,
   writeFileSync,
 } from "./helpers.ts";
@@ -38,20 +39,6 @@ function git(...args: string[]) {
     ],
     { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
   ).trim();
-}
-async function cli(...args: string[]) {
-  const out = vi.spyOn(console, "log").mockImplementation(() => undefined);
-  const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
-  out.mockClear();
-  err.mockClear();
-  const code = await runCli([...args, "--json"]);
-  const raw = [...out.mock.calls, ...err.mock.calls].map((c) => String(c[0])).join("\n");
-  return { code, envelope: JSON.parse(raw), diagnostic: JSON.stringify({ args, code, raw }) };
-}
-async function ok(...args: string[]) {
-  const r = await cli(...args);
-  expect(r.code, r.diagnostic).toBe(0);
-  return r.envelope.data;
 }
 async function fixture() {
   const home = createTempDir("op-obj-");

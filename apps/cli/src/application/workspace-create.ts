@@ -36,11 +36,9 @@ import {
   commandResult,
   commandString,
   noLazyFetchGitCommand as gitCommand,
-  readOnlyGitCommand,
 } from "../child-process.js";
 import { formatCommandUsageLine, parseCommandInput, requireCommand } from "../command-spec.js";
 import * as CreatePrompt from "../commands/create-prompt.js";
-import { preflightReusedTree, verifyNewWorktreeClean } from "../commands/workspace-resume.js";
 import type { RepoRecord } from "../config.js";
 import {
   loadConfig,
@@ -50,7 +48,7 @@ import {
   resolveOutpostHome,
   validateTag,
 } from "../config.js";
-import { domainDetails, ErrorDetailFields, reasonDetails } from "../error-details.js";
+import { domainDetails, ErrorDetailFields, reasonDetails, rewrapAs } from "../error-details.js";
 import {
   freshDeadline,
   freshError,
@@ -82,10 +80,10 @@ import {
   acquireTicketLock,
   getWorkspaceStateRoot,
   manifestExists,
-  releaseTicketLock,
   verifyWorktreeOwnership,
   writeManifest,
 } from "../workspace-manifest.js";
+import { preflightReusedTree, verifyNewWorktreeClean } from "./workspace-readiness.js";
 
 export class CreateError extends Schema.TaggedError<CreateError>()("CreateError", {
   ...ErrorDetailFields,
@@ -193,9 +191,7 @@ function ensureUniqueWorktreePaths(
     for (const plan of plans) {
       const portableKey = yield* getCanonicalPortablePathKey(plan.worktreePath);
       yield* validateWorktreeGuidancePath(path.dirname(plan.worktreePath), plan.worktreePath).pipe(
-        Effect.mapError(
-          (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-        )
+        Effect.mapError(rewrapAs(CreateError))
       );
       const existing = pathsByPortableKey.get(portableKey);
 
@@ -304,9 +300,7 @@ export function validateBranchName(
   branchName: string
 ): Effect.Effect<void, CreateError, ChildProcessSpawner.ChildProcessSpawner> {
   return commandExitCode(gitCommand("check-ref-format", "--branch", branchName)).pipe(
-    Effect.mapError(
-      (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-    ),
+    Effect.mapError(rewrapAs(CreateError)),
     Effect.flatMap((exitCode) =>
       exitCode === 0
         ? Effect.void
@@ -324,47 +318,31 @@ export function validateCreateArgs(parsedArgs: CreateArgsInput): Effect.Effect<v
   return Effect.gen(function* () {
     if (parsedArgs.ticket !== undefined) {
       yield* validateSemanticIdentifier("--ticket", parsedArgs.ticket).pipe(
-        Effect.mapError(
-          (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-        )
+        Effect.mapError(rewrapAs(CreateError))
       );
       yield* validatePathSegment("--ticket", parsedArgs.ticket, {
         allowTraversalSegments: true,
-      }).pipe(
-        Effect.mapError(
-          (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-        )
-      );
+      }).pipe(Effect.mapError(rewrapAs(CreateError)));
     }
 
     if (parsedArgs.type !== undefined) {
       yield* validateSemanticIdentifier("--type", parsedArgs.type).pipe(
-        Effect.mapError(
-          (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-        )
+        Effect.mapError(rewrapAs(CreateError))
       );
       yield* validatePathSegment("--type", parsedArgs.type, {
         allowTraversalSegments: true,
-      }).pipe(
-        Effect.mapError(
-          (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-        )
-      );
+      }).pipe(Effect.mapError(rewrapAs(CreateError)));
     }
 
     for (const repoId of parsedArgs.repoIds) {
       yield* validateSemanticIdentifier("--repo", repoId).pipe(
-        Effect.mapError(
-          (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-        )
+        Effect.mapError(rewrapAs(CreateError))
       );
     }
 
     if (parsedArgs.base !== undefined) {
       yield* validateSemanticIdentifier("--base", parsedArgs.base).pipe(
-        Effect.mapError(
-          (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-        )
+        Effect.mapError(rewrapAs(CreateError))
       );
     }
     if (parsedArgs.reuseBranch !== undefined) {
@@ -601,11 +579,7 @@ function buildCreatePlan(
           : reuse && !("borrowed" in repo)
             ? resolveExistingBranch(repo, branchName)
             : resolveBase(repo, source, base);
-    const selection = yield* selectionEffect.pipe(
-      Effect.mapError(
-        (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-      )
-    );
+    const selection = yield* selectionEffect.pipe(Effect.mapError(rewrapAs(CreateError)));
     if (borrowed && selection.startPoint)
       yield* requireOwnedReuseObjects(repo.managedRepoPath, selection.startPoint ?? "", repo.id);
     const filterOverrides =
@@ -619,26 +593,16 @@ function buildCreatePlan(
               inspection,
               true
             )
-          ).pipe(
-            Effect.mapError(
-              (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-            )
-          )
+          ).pipe(Effect.mapError(rewrapAs(CreateError)))
         : reuse
           ? yield* preflightReusedTree(
               repo.managedRepoPath,
               selection.startPoint ?? "",
               repo.id
-            ).pipe(
-              Effect.mapError(
-                (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-              )
-            )
+            ).pipe(Effect.mapError(rewrapAs(CreateError)))
           : [];
     const branchExists = yield* localBranchExists(repo, branchName).pipe(
-      Effect.mapError(
-        (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(CreateError))
     );
 
     if (!reuse && branchExists) {
@@ -650,9 +614,7 @@ function buildCreatePlan(
     }
 
     const worktreePath = yield* resolvePathWithinRoot(ticketDirectory, repo.name).pipe(
-      Effect.mapError(
-        (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(CreateError))
     );
 
     return {
@@ -665,9 +627,7 @@ function buildCreatePlan(
       branch: branchName,
       ...selection,
     } satisfies CreatePlan;
-  }).pipe(
-    Effect.mapError((error) => new CreateError({ message: error.message, ...domainDetails(error) }))
-  );
+  }).pipe(Effect.mapError(rewrapAs(CreateError)));
 }
 
 function planGit(plan: CreatePlan, ...args: string[]) {
@@ -714,18 +674,11 @@ function createBranch(
       yield* verifyDirectory(plan.borrowed!.common);
       yield* lock.verify;
       yield* lock.commit;
-    }).pipe(
-      Effect.scoped,
-      Effect.mapError(
-        (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-      )
-    );
+    }).pipe(Effect.scoped, Effect.mapError(rewrapAs(CreateError)));
   return commandExitCode(
     planGit(plan, "--git-dir", plan.managedRepoPath, "branch", plan.branch, plan.startPoint ?? "")
   ).pipe(
-    Effect.mapError(
-      (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-    ),
+    Effect.mapError(rewrapAs(CreateError)),
     Effect.flatMap((exitCode) =>
       exitCode === 0
         ? Effect.void
@@ -889,9 +842,7 @@ function verifyCreatedPlans(plans: ReadonlyArray<CreatePlan>) {
           })
         );
     }
-  }).pipe(
-    Effect.mapError((error) => new CreateError({ message: error.message, ...domainDetails(error) }))
-  );
+  }).pipe(Effect.mapError(rewrapAs(CreateError)));
 }
 
 function checkPortableTicketCollision(
@@ -904,23 +855,13 @@ function checkPortableTicketCollision(
     const stateRoot = yield* getWorkspaceStateRoot(outpostHome);
     const stateRootExists = yield* fs
       .exists(stateRoot)
-      .pipe(
-        Effect.mapError(
-          (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-        )
-      );
+      .pipe(Effect.mapError(rewrapAs(CreateError)));
 
     if (!stateRootExists) {
       return;
     }
 
-    const entries = yield* fs
-      .readDirectory(stateRoot)
-      .pipe(
-        Effect.mapError(
-          (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-        )
-      );
+    const entries = yield* fs.readDirectory(stateRoot).pipe(Effect.mapError(rewrapAs(CreateError)));
     const manifestFiles = entries.filter((entry) => entry.endsWith(".json"));
     const targetFilePath = path.join(stateRoot, `${ticket}.json`);
     const targetKey = yield* getCanonicalPortablePathKey(targetFilePath);
@@ -1195,9 +1136,7 @@ function prepareCreate(
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const hasManifest = yield* manifestExists(outpostHome, ticket).pipe(
-      Effect.mapError(
-        (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(CreateError))
     );
 
     if (hasManifest) {
@@ -1212,11 +1151,7 @@ function prepareCreate(
 
     const ticketDirectoryExists = yield* fs
       .exists(ticketDirectory)
-      .pipe(
-        Effect.mapError(
-          (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-        )
-      );
+      .pipe(Effect.mapError(rewrapAs(CreateError)));
 
     if (ticketDirectoryExists) {
       return yield* Effect.fail(
@@ -1226,11 +1161,7 @@ function prepareCreate(
       );
     }
 
-    const config = yield* loadConfig(outpostHome).pipe(
-      Effect.mapError(
-        (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-      )
-    );
+    const config = yield* loadConfig(outpostHome).pipe(Effect.mapError(rewrapAs(CreateError)));
     if (selectedRepos.some((repo) => "borrowed" in repo) && reuse)
       return yield* cachedError(
         "Borrowed existing-branch reuse remains unsupported. No selected member was changed."
@@ -1288,11 +1219,7 @@ function prepareCreate(
               )
             : verifyBorrowed(repo.borrowed);
         else yield* verifyManagedRepository(config.reposRoot, repo, gitCommand);
-      }).pipe(
-        Effect.mapError(
-          (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-        )
-      )
+      }).pipe(Effect.mapError(rewrapAs(CreateError)))
     );
     const plans = yield* Effect.forEach(selectedRepos, (repo) =>
       buildCreatePlan(repo, ticketDirectory, branchName, base, source, reuse, remote)
@@ -1300,9 +1227,7 @@ function prepareCreate(
 
     yield* ensureUniqueWorktreePaths(plans);
     return plans;
-  }).pipe(
-    Effect.mapError((error) => new CreateError({ message: error.message, ...domainDetails(error) }))
-  );
+  }).pipe(Effect.mapError(rewrapAs(CreateError)));
 }
 
 export function checkEarlyManifestConflict(
@@ -1318,11 +1243,7 @@ export function checkEarlyManifestConflict(
     );
     if (
       lookup._tag === "Success" &&
-      (yield* manifestExists(outpostHome, ticket).pipe(
-        Effect.mapError(
-          (error) => new CreateError({ ...domainDetails(error), message: error.message })
-        )
-      ))
+      (yield* manifestExists(outpostHome, ticket).pipe(Effect.mapError(rewrapAs(CreateError))))
     ) {
       return yield* Effect.fail(
         new CreateError({
@@ -1360,9 +1281,7 @@ function validateCreatePreconditions(input: {
       )
     )
       return yield* freshError("Inherited Git transport tracing is unsupported");
-  }).pipe(
-    Effect.mapError((error) => new CreateError({ message: error.message, ...domainDetails(error) }))
-  );
+  }).pipe(Effect.mapError(rewrapAs(CreateError)));
 }
 
 export function createResolvedWorkspace(
@@ -1382,11 +1301,7 @@ export function createResolvedWorkspace(
     yield* validateCreateArgs(request);
     const parsedArgs = yield* requireCreateArgs(request);
 
-    yield* validateWindowsInvocationCwd().pipe(
-      Effect.mapError(
-        (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-      )
-    );
+    yield* validateWindowsInvocationCwd().pipe(Effect.mapError(rewrapAs(CreateError)));
     const branchName = parsedArgs.reuseBranch ?? `${parsedArgs.type}/${parsedArgs.ticket}`;
     yield* validateBranchName(branchName);
     if (parsedArgs.reuseBranch !== undefined) {
@@ -1415,25 +1330,13 @@ export function createResolvedWorkspace(
     const mutation = parsedArgs.dryRun
       ? undefined
       : yield* acquireHomeMutationLock(outpostHome, request.operation ?? "create").pipe(
-          Effect.mapError(
-            (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-          )
+          Effect.mapError(rewrapAs(CreateError))
         );
-    const config = yield* loadConfig(outpostHome).pipe(
-      Effect.mapError(
-        (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-      )
-    );
+    const config = yield* loadConfig(outpostHome).pipe(Effect.mapError(rewrapAs(CreateError)));
     const record = (step: Record<string, unknown>) =>
-      (mutation?.record(step) ?? Effect.void).pipe(
-        Effect.mapError(
-          (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-        )
-      );
+      (mutation?.record(step) ?? Effect.void).pipe(Effect.mapError(rewrapAs(CreateError)));
     const registry = yield* loadRepoRegistry(outpostHome).pipe(
-      Effect.mapError(
-        (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(CreateError))
     );
     for (const tag of parsedArgs.tags ?? [])
       yield* validateTag(tag).pipe(Effect.mapError((error) => usageError(error.message)));
@@ -1460,20 +1363,14 @@ export function createResolvedWorkspace(
 
     const workspacePath = parsedArgs.ticket;
     const ticketDirectory = yield* resolvePathWithinRoot(config.worktreesRoot, workspacePath).pipe(
-      Effect.mapError(
-        (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(CreateError))
     );
 
     for (const repo of selectedRepos)
       yield* validateWindowsWorktreePlan(
         repo.managedRepoPath,
         `${ticketDirectory}/${repo.name}`
-      ).pipe(
-        Effect.mapError(
-          (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-        )
-      );
+      ).pipe(Effect.mapError(rewrapAs(CreateError)));
     for (const repo of selectedRepos) {
       yield* validateWorktreeGuidancePath(ticketDirectory, `${ticketDirectory}/${repo.name}`).pipe(
         Effect.mapError((error) => usageError(error.message))
@@ -1516,13 +1413,8 @@ export function createResolvedWorkspace(
       } satisfies WorkspaceCreateResult;
     }
 
-    yield* Effect.acquireRelease(
-      acquireTicketLock(outpostHome, parsedArgs.ticket).pipe(
-        Effect.mapError(
-          (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-        )
-      ),
-      () => releaseTicketLock(outpostHome, parsedArgs.ticket).pipe(Effect.ignore)
+    yield* acquireTicketLock(outpostHome, parsedArgs.ticket).pipe(
+      Effect.mapError(rewrapAs(CreateError))
     );
 
     let freshStarted = false;
@@ -1552,26 +1444,14 @@ export function createResolvedWorkspace(
             plan.managedRepoPath,
             `refs/heads/${plan.branch}`,
             plan.startPoint ?? ""
-          ).pipe(
-            Effect.mapError(
-              (error) => new CreateError({ ...domainDetails(error), message: error.message })
-            )
-          );
+          ).pipe(Effect.mapError(rewrapAs(CreateError)));
           // A live Effect is not journal data. Keep the scoped verifier off the
           // enumerable immutable plan persisted for manual recovery.
           Object.defineProperty(plan, "verifyBranchLock", {
-            value: branchLock.verify.pipe(
-              Effect.mapError(
-                (error) => new CreateError({ ...domainDetails(error), message: error.message })
-              )
-            ),
+            value: branchLock.verify.pipe(Effect.mapError(rewrapAs(CreateError))),
           });
           Object.defineProperty(plan, "releaseBranchLock", {
-            value: branchLock.release.pipe(
-              Effect.mapError(
-                (error) => new CreateError({ ...domainDetails(error), message: error.message })
-              )
-            ),
+            value: branchLock.release.pipe(Effect.mapError(rewrapAs(CreateError))),
           });
           locked.push(plan);
           yield* record({
@@ -1590,9 +1470,7 @@ export function createResolvedWorkspace(
           const target = selectedRepos[index];
           if ("borrowed" in target) return yield* usageError("Borrowed reuse is unsupported.");
           const selected = yield* resolveExistingBranch(target, plans[index].branch).pipe(
-            Effect.mapError(
-              (error) => new CreateError({ ...domainDetails(error), message: error.message })
-            )
+            Effect.mapError(rewrapAs(CreateError))
           );
           if (selected.startPoint !== plans[index].startPoint)
             return yield* Effect.fail(
@@ -1677,11 +1555,7 @@ export function createResolvedWorkspace(
           yield* validateWindowsLocalTransport(
             repo.remoteUrl ?? "",
             repo.sourceRepoPath ?? ""
-          ).pipe(
-            Effect.mapError(
-              (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-            )
-          );
+          ).pipe(Effect.mapError(rewrapAs(CreateError)));
         freshStarted = true;
         const refreshed: Array<CreatePlan> = [];
         for (let index = 0; index < plans.length; index++) {
@@ -1707,9 +1581,7 @@ export function createResolvedWorkspace(
       }
       yield* record({ action: "prepare-workspace-provenance-state", ticket: parsedArgs.ticket });
       const provenanceConfig = yield* prepareExtendedState(outpostHome, config).pipe(
-        Effect.mapError(
-          (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-        )
+        Effect.mapError(rewrapAs(CreateError))
       );
       const created: CreatedArtifacts = {
         ...(plans.some((plan) => plan.borrowed) ? { retainedAdmission: { plans, record } } : {}),
@@ -1730,18 +1602,8 @@ export function createResolvedWorkspace(
           Effect.gen(function* () {
             yield* fs
               .makeDirectory(config.worktreesRoot, { recursive: true })
-              .pipe(
-                Effect.mapError(
-                  (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-                )
-              );
-            yield* fs
-              .makeDirectory(ticketDirectory)
-              .pipe(
-                Effect.mapError(
-                  (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-                )
-              );
+              .pipe(Effect.mapError(rewrapAs(CreateError)));
+            yield* fs.makeDirectory(ticketDirectory).pipe(Effect.mapError(rewrapAs(CreateError)));
             created.ticketDirectory = true;
           })
         );
@@ -1898,9 +1760,7 @@ export function createResolvedWorkspace(
         yield* Effect.uninterruptible(
           Effect.gen(function* () {
             created.agents = yield* generateAgentsMarkdown(outpostHome, manifest).pipe(
-              Effect.mapError(
-                (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-              )
+              Effect.mapError(rewrapAs(CreateError))
             );
           })
         );
@@ -1910,9 +1770,7 @@ export function createResolvedWorkspace(
           if (plan.receiptRef) {
             yield* record({ action: "release-base-receipt", phase: "intent", ...plan });
             yield* releaseBaseReceipt(plan.managedRepoPath, plan).pipe(
-              Effect.mapError(
-                (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-              )
+              Effect.mapError(rewrapAs(CreateError))
             );
             yield* record({ action: "release-base-receipt", phase: "confirmed", ...plan });
           }
@@ -1939,9 +1797,7 @@ export function createResolvedWorkspace(
         yield* Effect.uninterruptible(
           Effect.gen(function* () {
             yield* writeManifest(outpostHome, manifest).pipe(
-              Effect.mapError(
-                (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-              )
+              Effect.mapError(rewrapAs(CreateError))
             );
             created.committed = true;
           })
@@ -1986,9 +1842,7 @@ export function createResolvedWorkspace(
           })),
         } satisfies WorkspaceCreateResult;
       }).pipe(
-        Effect.mapError(
-          (error) => new CreateError({ ...domainDetails(error), message: error.message })
-        ),
+        Effect.mapError(rewrapAs(CreateError)),
         Effect.onInterrupt(() =>
           created.committed
             ? Effect.void
@@ -2018,10 +1872,7 @@ export function createResolvedWorkspace(
     );
 
     return result;
-  }).pipe(
-    Effect.scoped,
-    Effect.mapError((error) => new CreateError({ ...domainDetails(error), message: error.message }))
-  );
+  }).pipe(Effect.scoped, Effect.mapError(rewrapAs(CreateError)));
 }
 
 export function createWorkspace(
@@ -2068,9 +1919,7 @@ export function createWorkspace(
 
       yield* validateCreateArgs(parsedArgsInput);
       const earlyRegistry = yield* loadRepoRegistry(outpostHome).pipe(
-        Effect.mapError(
-          (error) => new CreateError({ message: error.message, ...domainDetails(error) })
-        )
+        Effect.mapError(rewrapAs(CreateError))
       );
       parsedArgs = yield* resolveCreateArgs(parsedArgsInput, {
         interactive: options.interactive,
@@ -2093,7 +1942,5 @@ export function createWorkspace(
       command: "create",
       data,
     } satisfies CommandOutput<"create">;
-  }).pipe(
-    Effect.mapError((error) => new CreateError({ ...domainDetails(error), message: error.message }))
-  );
+  }).pipe(Effect.mapError(rewrapAs(CreateError)));
 }

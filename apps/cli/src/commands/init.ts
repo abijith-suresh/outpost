@@ -11,7 +11,7 @@ import {
   loadRepoRegistry,
   resolveOutpostHome,
 } from "../config.js";
-import { domainDetails, ErrorDetailFields } from "../error-details.js";
+import { ErrorDetailFields, rewrapAs } from "../error-details.js";
 import { acquireHomeMutationLock } from "../mutation-lock.js";
 import { writeJsonFileAtomic } from "../store.js";
 import type { CommandOutput } from "../types.js";
@@ -33,7 +33,7 @@ export function runInit(): Effect.Effect<
     const outpostHome = yield* resolveOutpostHome();
     yield* fs.makeDirectory(outpostHome, { recursive: true });
     const mutation = yield* acquireHomeMutationLock(outpostHome, "init").pipe(
-      Effect.mapError((error) => new InitError({ message: error.message, ...domainDetails(error) }))
+      Effect.mapError(rewrapAs(InitError))
     );
     const configFilePath = yield* getConfigFilePath(outpostHome);
     const repoRegistryFilePath = yield* getRepoRegistryFilePath(outpostHome);
@@ -76,11 +76,7 @@ export function runInit(): Effect.Effect<
         reposRoot: config.reposRoot,
         worktreesRoot: config.worktreesRoot,
       })
-      .pipe(
-        Effect.mapError(
-          (error) => new InitError({ message: error.message, ...domainDetails(error) })
-        )
-      );
+      .pipe(Effect.mapError(rewrapAs(InitError)));
 
     yield* fs.makeDirectory(outpostHome, { recursive: true }).pipe(
       Effect.mapError(
@@ -132,11 +128,7 @@ export function runInit(): Effect.Effect<
     }
     yield* mutation
       .record({ action: "write-initialization-marker", configFilePath })
-      .pipe(
-        Effect.mapError(
-          (error) => new InitError({ message: error.message, ...domainDetails(error) })
-        )
-      );
+      .pipe(Effect.mapError(rewrapAs(InitError)));
     yield* writeJsonFileAtomic(configFilePath, config).pipe(
       Effect.mapError(
         (error) =>

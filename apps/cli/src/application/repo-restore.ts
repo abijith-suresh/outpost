@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { loadConfig, loadRepoRegistry, resolveOutpostHome, writeRepoRegistry } from "../config.js";
-import { domainDetails, ErrorDetailFields, reasonDetails } from "../error-details.js";
+import { ErrorDetailFields, reasonDetails, rewrapAs } from "../error-details.js";
 import { verifyRetainedRepository } from "../managed-repo.js";
 import { acquireHomeMutationLock } from "../mutation-lock.js";
 import { validateSemanticIdentifier } from "../path-safety.js";
@@ -68,10 +68,5 @@ export function restoreRepository(repoId: string, dryRun = false) {
         registry.retainedRepositories?.filter((repo) => repo.id !== repoId) ?? [],
     });
     return { command: "repo restore", data } satisfies CommandOutput<"repo restore">;
-  }).pipe(
-    Effect.scoped,
-    Effect.mapError(
-      (error) => new RepoRestoreError({ message: error.message, ...domainDetails(error) })
-    )
-  );
+  }).pipe(Effect.scoped, Effect.mapError(rewrapAs(RepoRestoreError)));
 }

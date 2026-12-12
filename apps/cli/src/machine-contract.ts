@@ -1,10 +1,5 @@
 import * as Schema from "effect/Schema";
-import {
-  ALL_COMMANDS,
-  CONTRACT_VERSION,
-  type CommandSpec,
-  describeCommandMetadata,
-} from "./command-spec.js";
+import { type CommandSpec, describeCommandMetadata } from "./command-spec.js";
 import { ERROR_REASONS } from "./error-details.js";
 import { DiagnosticSchema, DiagnosticTruncationSchema, ResultSchemas } from "./result-schemas.js";
 import { CLI_ERROR_CODES } from "./types.js";
@@ -105,11 +100,4 @@ export function outputSchema(spec: CommandSpec) {
 
 export function describeCommand(spec: CommandSpec) {
   return { ...describeCommandMetadata(spec), outputSchema: outputSchema(spec) };
-}
-export function describeAll(cliVersion: string): DescribeData {
-  return {
-    contractVersion: CONTRACT_VERSION,
-    cliVersion,
-    commands: ALL_COMMANDS.map(describeCommand),
-  };
 }

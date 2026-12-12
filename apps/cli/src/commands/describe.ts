@@ -10,7 +10,7 @@ import {
   describeCommandMetadata,
   findCommand,
 } from "../command-spec.js";
-import { domainDetails, ErrorDetailFields, reasonDetails } from "../error-details.js";
+import { ErrorDetailFields, reasonDetails, rewrapAs } from "../error-details.js";
 import type { CommandDescriptionSchema } from "../machine-contract.js";
 import { SCHEMA_ASSET_SHA256 } from "../schema-integrity.js";
 import type { CommandOutput } from "../types.js";
@@ -28,13 +28,7 @@ function describeInstalledCommand(spec: CommandSpec) {
       const asset = fileURLToPath(
         new URL(`../../schemas/${spec.path.join("-")}.output.json`, import.meta.url)
       );
-      const content = yield* fs
-        .readFile(asset)
-        .pipe(
-          Effect.mapError(
-            (error) => new DescribeError({ message: error.message, ...domainDetails(error) })
-          )
-        );
+      const content = yield* fs.readFile(asset).pipe(Effect.mapError(rewrapAs(DescribeError)));
       outputSchema = yield* Effect.try({
         try: () => {
           const name = `${spec.path.join("-")}.output.json`;

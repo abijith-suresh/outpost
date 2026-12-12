@@ -13,7 +13,7 @@ import {
   updateBareRepositoryRemote,
 } from "../commands/repo-mirror.js";
 import { loadConfig, loadRepoRegistry, resolveOutpostHome, writeRepoRegistry } from "../config.js";
-import { domainDetails, ErrorDetailFields, reasonDetails } from "../error-details.js";
+import { domainDetails, ErrorDetailFields, reasonDetails, rewrapAs } from "../error-details.js";
 import {
   markManagedRepository,
   validateManagedRepoPath,
@@ -137,43 +137,23 @@ export function importRepository(
 
     if (options.remoteName !== undefined) {
       yield* validateSemanticIdentifier("--remote", options.remoteName).pipe(
-        Effect.mapError(
-          (error) => new RepoAddError({ message: error.message, ...domainDetails(error) })
-        )
+        Effect.mapError(rewrapAs(RepoAddError))
       );
     }
 
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    yield* validateWindowsInvocationCwd().pipe(
-      Effect.mapError(
-        (error) => new RepoAddError({ message: error.message, ...domainDetails(error) })
-      )
-    );
+    yield* validateWindowsInvocationCwd().pipe(Effect.mapError(rewrapAs(RepoAddError)));
     const outpostHome = yield* resolveOutpostHome();
-    const config = yield* loadConfig(outpostHome).pipe(
-      Effect.mapError(
-        (error) => new RepoAddError({ message: error.message, ...domainDetails(error) })
-      )
-    );
+    const config = yield* loadConfig(outpostHome).pipe(Effect.mapError(rewrapAs(RepoAddError)));
     const mutation = yield* acquireHomeMutationLock(outpostHome, "repo add").pipe(
-      Effect.mapError(
-        (error) => new RepoAddError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(RepoAddError))
     );
     const sourceRepoPath = path.resolve(inputPath);
     yield* validateWindowsGitPath(sourceRepoPath, "cwd").pipe(
-      Effect.mapError(
-        (error) => new RepoAddError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(RepoAddError))
     );
-    const exists = yield* fs
-      .exists(sourceRepoPath)
-      .pipe(
-        Effect.mapError(
-          (error) => new RepoAddError({ message: error.message, ...domainDetails(error) })
-        )
-      );
+    const exists = yield* fs.exists(sourceRepoPath).pipe(Effect.mapError(rewrapAs(RepoAddError)));
 
     if (!exists) {
       return yield* Effect.fail(
@@ -185,9 +165,7 @@ export function importRepository(
     }
 
     const isGitRepository = yield* checkGitRepository(sourceRepoPath).pipe(
-      Effect.mapError(
-        (error) => new RepoAddError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(RepoAddError))
     );
 
     if (!isGitRepository) {
@@ -197,9 +175,7 @@ export function importRepository(
     }
 
     const remoteNames = yield* getRemoteNames(sourceRepoPath).pipe(
-      Effect.mapError(
-        (error) => new RepoAddError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(RepoAddError))
     );
 
     if (remoteNames.length === 0) {
@@ -213,44 +189,28 @@ export function importRepository(
 
     const remoteName = yield* selectRemoteName(remoteNames, options.remoteName);
     yield* validateSemanticIdentifier("remote name", remoteName).pipe(
-      Effect.mapError(
-        (error) => new RepoAddError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(RepoAddError))
     );
     const remoteUrl = yield* getRemoteUrl(sourceRepoPath, remoteName).pipe(
-      Effect.mapError(
-        (error) => new RepoAddError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(RepoAddError))
     );
     const identity = yield* resolveRemoteIdentity(remoteUrl, sourceRepoPath).pipe(
-      Effect.mapError(
-        (error) => new RepoAddError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(RepoAddError))
     );
     yield* validateSemanticIdentifier("repository id", identity.id).pipe(
-      Effect.mapError(
-        (error) => new RepoAddError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(RepoAddError))
     );
     yield* validateSemanticIdentifier("repository name", identity.name).pipe(
-      Effect.mapError(
-        (error) => new RepoAddError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(RepoAddError))
     );
     yield* validateWindowsLocalTransport(identity.transportUrl, sourceRepoPath).pipe(
-      Effect.mapError(
-        (error) => new RepoAddError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(RepoAddError))
     );
     const derivedManagedRepoPath = yield* getManagedRepoPath(config.reposRoot, identity).pipe(
-      Effect.mapError(
-        (error) => new RepoAddError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(RepoAddError))
     );
     const registry = yield* loadRepoRegistry(outpostHome).pipe(
-      Effect.mapError(
-        (error) => new RepoAddError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(RepoAddError))
     );
     if (registry.retainedRepositories?.some((repo) => repo.id === identity.id)) {
       return yield* Effect.fail(
@@ -274,15 +234,9 @@ export function importRepository(
         importedAt: "",
         lastFetchedAt: "",
       }
-    ).pipe(
-      Effect.mapError(
-        (error) => new RepoAddError({ message: error.message, ...domainDetails(error) })
-      )
-    );
+    ).pipe(Effect.mapError(rewrapAs(RepoAddError)));
     yield* validateWindowsManagedGitDir(managedRepoPath).pipe(
-      Effect.mapError(
-        (error) => new RepoAddError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(RepoAddError))
     );
     const plannedKey = yield* getCanonicalPortablePathKey(managedRepoPath);
     for (const reserved of [...registry.repos, ...(registry.retainedRepositories ?? [])]) {
@@ -299,11 +253,7 @@ export function importRepository(
     }
     const managedRepoExists = yield* fs
       .exists(managedRepoPath)
-      .pipe(
-        Effect.mapError(
-          (error) => new RepoAddError({ message: error.message, ...domainDetails(error) })
-        )
-      );
+      .pipe(Effect.mapError(rewrapAs(RepoAddError)));
 
     yield* mutation
       .record({
@@ -314,11 +264,7 @@ export function importRepository(
         remoteUrl: identity.transportUrl,
         existing: managedRepoExists,
       })
-      .pipe(
-        Effect.mapError(
-          (error) => new RepoAddError({ message: error.message, ...domainDetails(error) })
-        )
-      );
+      .pipe(Effect.mapError(rewrapAs(RepoAddError)));
     if (managedRepoExists) {
       if (!existingRecord) {
         return yield* Effect.fail(
@@ -328,9 +274,7 @@ export function importRepository(
         );
       }
       yield* verifyManagedRepository(config.reposRoot, existingRecord).pipe(
-        Effect.mapError(
-          (error) => new RepoAddError({ message: error.message, ...domainDetails(error) })
-        )
+        Effect.mapError(rewrapAs(RepoAddError))
       );
       yield* updateBareRepositoryRemote(managedRepoPath, identity.transportUrl).pipe(
         Effect.mapError(
@@ -363,11 +307,7 @@ export function importRepository(
         .makeDirectory(path.dirname(managedRepoPath), {
           recursive: true,
         })
-        .pipe(
-          Effect.mapError(
-            (error) => new RepoAddError({ message: error.message, ...domainDetails(error) })
-          )
-        );
+        .pipe(Effect.mapError(rewrapAs(RepoAddError)));
       yield* cloneBareRepository(identity.transportUrl, managedRepoPath).pipe(
         Effect.mapError(
           (error) =>
@@ -384,9 +324,7 @@ export function importRepository(
     }
 
     yield* markManagedRepository(managedRepoPath, identity.id).pipe(
-      Effect.mapError(
-        (error) => new RepoAddError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(RepoAddError))
     );
     const now = new Date().toISOString();
     const updatedRecord = {
@@ -408,9 +346,7 @@ export function importRepository(
     };
 
     yield* writeRepoRegistry(outpostHome, nextRegistry).pipe(
-      Effect.mapError(
-        (error) => new RepoAddError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(RepoAddError))
     );
 
     const data: RepoImportResult = {

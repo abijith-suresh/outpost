@@ -7,7 +7,6 @@ import {
   makeRepoRecord,
   mkdirSync,
   path,
-  readFileSync,
   readRegistry,
   runCli,
   setupAfterEach,
@@ -17,393 +16,151 @@ import {
 
 setupAfterEach();
 
-describe("run", () => {
-  describe("repo remove", () => {
-    it("unregisters a repo while retaining its managed storage", async () => {
-      const tempHome = createTempDir("outpost-test-");
-      process.env.OUTPOST_HOME = tempHome;
+async function initializedHome() {
+  const home = createTempDir("outpost-test-");
+  process.env.OUTPOST_HOME = home;
+  await runCli(["init"]);
+  return home;
+}
 
-      await runCli(["init"]);
+async function registeredRepo() {
+  const home = await initializedHome();
+  const source = await createManagedRepoFixture({ defaultBranch: "main" });
+  await runCli(["repo", "add", source.tempRepo]);
+  return { home, repo: readRegistry(home).repos[0] };
+}
 
-      const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-      await runCli(["repo", "add", alpha.tempRepo]);
+/** Writes an unversioned manifest whose single member points at `managedRepoPath`. */
+function writeReferencingManifest(
+  home: string,
+  ticket: string,
+  member: { id: string; name: string; managedRepoPath: string }
+) {
+  const manifest = {
+    ticket,
+    type: "feat",
+    branch: `feat/${ticket}`,
+    createdAt: new Date().toISOString(),
+    workspacePath: ticket,
+    repositories: [
+      {
+        id: member.id,
+        name: member.name,
+        base: "main",
+        managedPath: path.relative(path.join(home, "repos"), member.managedRepoPath),
+        worktreePath: member.name,
+      },
+    ],
+  };
+  writeFileSync(path.join(home, "workspaces", `${ticket}.json`), JSON.stringify(manifest, null, 2));
+}
 
-      const registryPath = path.join(tempHome, "repos.json");
-      const registry = JSON.parse(readFileSync(registryPath, "utf8")) as {
-        repos: Array<{
-          id: string;
-          name: string;
-          managedRepoPath: string;
-          remoteUrl: string;
-          sourceRepoPath: string;
-        }>;
-      };
-      const repoId = registry.repos[0].id;
-      const name = registry.repos[0].name;
-      const managedRepoPath = registry.repos[0].managedRepoPath;
-      const remoteUrl = registry.repos[0].remoteUrl;
-      const sourceRepoPath = registry.repos[0].sourceRepoPath;
+function captureError() {
+  const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  return () => spy.mock.calls.map((call) => String(call[0])).join("\n");
+}
 
-      const infoSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
+describe("repo remove", () => {
+  it("unregisters a repo while retaining its managed storage", async () => {
+    const { home, repo } = await registeredRepo();
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
 
-      const exitCode = await runCli(["repo", "remove", repoId]);
+    expect(await runCli(["repo", "remove", repo.id])).toBe(0);
+    expect(log.mock.calls.slice(0, 6).map((call) => call[0])).toEqual([
+      "outpost repo remove",
+      `id: ${repo.id}`,
+      `name: ${repo.name}`,
+      `managed repo path: ${repo.managedRepoPath}`,
+      `remote url: ${repo.remoteUrl}`,
+      `source repo path: ${repo.sourceRepoPath}`,
+    ]);
+    expect(readRegistry(home).repos).toEqual([]);
+    expect(existsSync(repo.managedRepoPath)).toBe(true);
+  });
 
-      expect(exitCode).toBe(0);
-      expect(infoSpy).toHaveBeenNthCalledWith(1, "outpost repo remove");
-      expect(infoSpy).toHaveBeenNthCalledWith(2, `id: ${repoId}`);
-      expect(infoSpy).toHaveBeenNthCalledWith(3, `name: ${name}`);
-      expect(infoSpy).toHaveBeenNthCalledWith(4, `managed repo path: ${managedRepoPath}`);
-      expect(infoSpy).toHaveBeenNthCalledWith(5, `remote url: ${remoteUrl}`);
-      expect(infoSpy).toHaveBeenNthCalledWith(6, `source repo path: ${sourceRepoPath}`);
+  it("prints repo remove output as json", async () => {
+    const { repo } = await registeredRepo();
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
 
-      const nextRegistry = readRegistry(tempHome);
-
-      expect(nextRegistry.repos).toEqual([]);
-      expect(existsSync(managedRepoPath)).toBe(true);
+    expect(await runCli(["repo", "remove", repo.id, "--json"])).toBe(0);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({
+      ok: true,
+      exitCode: 0,
+      command: "repo remove",
+      data: {
+        id: repo.id,
+        managedRepoPath: repo.managedRepoPath,
+        remoteUrl: repo.remoteUrl,
+        sourceRepoPath: repo.sourceRepoPath,
+      },
     });
+  });
 
-    it("prints repo remove output as json", async () => {
-      const tempHome = createTempDir("outpost-test-");
-      process.env.OUTPOST_HOME = tempHome;
+  it("returns an error for unknown repo id", async () => {
+    const home = await initializedHome();
+    const managedRepoPath = path.join(home, "repos", "alpha.git");
+    mkdirSync(managedRepoPath, { recursive: true });
+    writeRegistry(home, [makeRepoRecord({ id: "alpha", managedRepoPath })]);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
-      await runCli(["init"]);
+    expect(await runCli(["repo", "remove", "unknown-id"])).toBe(1);
+    expect(error).toHaveBeenNthCalledWith(1, "Unknown repo id: unknown-id");
+  });
 
-      const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-      await runCli(["repo", "add", alpha.tempRepo]);
+  it.each([[[]], [["alpha", "unexpected"]]])(
+    "returns a usage error for arguments %j",
+    async (args) => {
+      await initializedHome();
+      const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
-      const registryPath = path.join(tempHome, "repos.json");
-      const registry = JSON.parse(readFileSync(registryPath, "utf8")) as {
-        repos: Array<{
-          id: string;
-          managedRepoPath: string;
-          remoteUrl: string;
-          sourceRepoPath: string;
-        }>;
-      };
-      const repoId = registry.repos[0].id;
-      const managedRepoPath = registry.repos[0].managedRepoPath;
-      const remoteUrl = registry.repos[0].remoteUrl;
-      const sourceRepoPath = registry.repos[0].sourceRepoPath;
-
-      const infoSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
-
-      const exitCode = await runCli(["repo", "remove", repoId, "--json"]);
-
-      expect(exitCode).toBe(0);
-      expect(infoSpy).toHaveBeenCalledTimes(1);
-      const output = infoSpy.mock.calls[0]?.[0] as string;
-      expect(JSON.parse(output)).toMatchObject({
-        ok: true,
-        exitCode: 0,
-        command: "repo remove",
-        data: { id: repoId, managedRepoPath, remoteUrl, sourceRepoPath },
-      });
-    });
-
-    it("returns an error for unknown repo id", async () => {
-      const tempHome = createTempDir("outpost-test-");
-      process.env.OUTPOST_HOME = tempHome;
-
-      await runCli(["init"]);
-
-      const managedRepoPath = path.join(tempHome, "repos", "alpha.git");
-      mkdirSync(managedRepoPath, { recursive: true });
-      writeRegistry(tempHome, [
-        makeRepoRecord({
-          id: "alpha",
-          managedRepoPath,
-        }),
-      ]);
-
-      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-      const exitCode = await runCli(["repo", "remove", "unknown-id"]);
-
-      expect(exitCode).toBe(1);
-      expect(errorSpy).toHaveBeenNthCalledWith(1, "Unknown repo id: unknown-id");
-    });
-
-    it("returns an error when repo remove is missing the id", async () => {
-      const tempHome = createTempDir("outpost-test-");
-      process.env.OUTPOST_HOME = tempHome;
-
-      await runCli(["init"]);
-
-      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-      const exitCode = await runCli(["repo", "remove"]);
-
-      expect(exitCode).toBe(1);
-      expect(errorSpy).toHaveBeenNthCalledWith(
+      expect(await runCli(["repo", "remove", ...args])).toBe(1);
+      expect(error).toHaveBeenNthCalledWith(
         1,
         "Usage: outpost repo remove <id> [--dry-run] [--json]"
       );
-    });
+    }
+  );
 
-    it("returns an error when repo remove is run before init", async () => {
-      const tempHome = createTempDir("outpost-test-");
-      process.env.OUTPOST_HOME = tempHome;
+  it("returns an error when repo remove is run before init", async () => {
+    const home = createTempDir("outpost-test-");
+    process.env.OUTPOST_HOME = home;
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
-      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(await runCli(["repo", "remove", "alpha"])).toBe(1);
+    expect(error).toHaveBeenNthCalledWith(1, `Outpost is not initialized at ${home}`);
+  });
 
-      const exitCode = await runCli(["repo", "remove", "alpha"]);
+  it("blocks removal and names every workspace that references the repo", async () => {
+    const { home, repo } = await registeredRepo();
+    writeReferencingManifest(home, "WS-A", repo);
+    writeReferencingManifest(home, "WS-B", repo);
+    const error = captureError();
 
-      expect(exitCode).toBe(1);
-      expect(errorSpy).toHaveBeenNthCalledWith(1, `Outpost is not initialized at ${tempHome}`);
-    });
+    expect(await runCli(["repo", "remove", repo.id])).toBe(1);
+    expect(error()).toContain(`Cannot remove repo ${repo.id}: referenced by workspace`);
+    expect(error()).toContain('"WS-A"');
+    expect(error()).toContain('"WS-B"');
+    expect(readRegistry(home).repos.map((entry) => entry.id)).toEqual([repo.id]);
+  });
 
-    it("blocks removal when repo is referenced by a workspace manifest", async () => {
-      const tempHome = createTempDir("outpost-test-");
-      process.env.OUTPOST_HOME = tempHome;
+  it("blocks removal when a workspace references the repo only by managed path", async () => {
+    const { home, repo } = await registeredRepo();
+    writeReferencingManifest(home, "TICKET-2", { ...repo, id: "different-id" });
+    const error = captureError();
 
-      await runCli(["init"]);
+    expect(await runCli(["repo", "remove", repo.id])).toBe(1);
+    expect(error()).toContain(`Cannot remove repo ${repo.id}: referenced by workspace`);
+  });
 
-      const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-      await runCli(["repo", "add", alpha.tempRepo]);
+  it("blocks removal when a workspace manifest is uninspectable", async () => {
+    const { home, repo } = await registeredRepo();
+    writeFileSync(path.join(home, "workspaces", "CORRUPT.json"), "this is not valid json {{{");
+    const error = captureError();
 
-      const registry = readRegistry(tempHome);
-      const repo = registry.repos[0];
-      const reposRoot = path.join(tempHome, "repos");
-      const managedPath = path.relative(reposRoot, repo.managedRepoPath);
-
-      const manifest = {
-        ticket: "TICKET-1",
-        type: "feat",
-        branch: "feat/TICKET-1",
-        createdAt: new Date().toISOString(),
-        workspacePath: "TICKET-1",
-        repositories: [
-          {
-            id: repo.id,
-            name: repo.name,
-            base: "main",
-            managedPath,
-            worktreePath: repo.name,
-          },
-        ],
-      };
-      writeFileSync(
-        path.join(tempHome, "workspaces", "TICKET-1.json"),
-        JSON.stringify(manifest, null, 2)
-      );
-
-      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-      const exitCode = await runCli(["repo", "remove", repo.id]);
-
-      expect(exitCode).toBe(1);
-      expect(errorSpy).toHaveBeenCalledWith(
-        expect.stringContaining(`Cannot remove repo ${repo.id}: referenced by workspace`)
-      );
-    });
-
-    it("blocks removal when workspace references repo by managedPath match", async () => {
-      const tempHome = createTempDir("outpost-test-");
-      process.env.OUTPOST_HOME = tempHome;
-
-      await runCli(["init"]);
-
-      const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-      await runCli(["repo", "add", alpha.tempRepo]);
-
-      const registry = readRegistry(tempHome);
-      const repo = registry.repos[0];
-      const reposRoot = path.join(tempHome, "repos");
-      const managedPath = path.relative(reposRoot, repo.managedRepoPath);
-
-      const manifest = {
-        ticket: "TICKET-2",
-        type: "feat",
-        branch: "feat/TICKET-2",
-        createdAt: new Date().toISOString(),
-        workspacePath: "TICKET-2",
-        repositories: [
-          {
-            id: "different-id",
-            name: repo.name,
-            base: "main",
-            managedPath,
-            worktreePath: repo.name,
-          },
-        ],
-      };
-      writeFileSync(
-        path.join(tempHome, "workspaces", "TICKET-2.json"),
-        JSON.stringify(manifest, null, 2)
-      );
-
-      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-      const exitCode = await runCli(["repo", "remove", repo.id]);
-
-      expect(exitCode).toBe(1);
-      expect(errorSpy).toHaveBeenCalledWith(
-        expect.stringContaining(`Cannot remove repo ${repo.id}: referenced by workspace`)
-      );
-    });
-
-    it("allows removal when no workspace references the repo", async () => {
-      const tempHome = createTempDir("outpost-test-");
-      process.env.OUTPOST_HOME = tempHome;
-
-      await runCli(["init"]);
-
-      const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-      await runCli(["repo", "add", alpha.tempRepo]);
-
-      const registry = readRegistry(tempHome);
-      const repo = registry.repos[0];
-
-      const infoSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
-
-      const exitCode = await runCli(["repo", "remove", repo.id]);
-
-      expect(exitCode).toBe(0);
-      expect(infoSpy).toHaveBeenCalledWith("outpost repo remove");
-      expect(existsSync(repo.managedRepoPath)).toBe(true);
-    });
-
-    it("blocks removal when a workspace manifest is uninspectable", async () => {
-      const tempHome = createTempDir("outpost-test-");
-      process.env.OUTPOST_HOME = tempHome;
-
-      await runCli(["init"]);
-
-      const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-      await runCli(["repo", "add", alpha.tempRepo]);
-
-      const registry = readRegistry(tempHome);
-      const repo = registry.repos[0];
-
-      writeFileSync(
-        path.join(tempHome, "workspaces", "CORRUPT.json"),
-        "this is not valid json {{{"
-      );
-
-      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-      const exitCode = await runCli(["repo", "remove", repo.id]);
-
-      expect(exitCode).toBe(1);
-      expect(errorSpy).toHaveBeenCalledWith(
-        expect.stringContaining(
-          `Cannot remove repo ${repo.id}: workspace manifest(s) for "CORRUPT" could not be inspected`
-        )
-      );
-    });
-
-    it("error message includes the referencing workspace ticket", async () => {
-      const tempHome = createTempDir("outpost-test-");
-      process.env.OUTPOST_HOME = tempHome;
-
-      await runCli(["init"]);
-
-      const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-      await runCli(["repo", "add", alpha.tempRepo]);
-
-      const registry = readRegistry(tempHome);
-      const repo = registry.repos[0];
-      const reposRoot = path.join(tempHome, "repos");
-      const managedPath = path.relative(reposRoot, repo.managedRepoPath);
-
-      const manifest = {
-        ticket: "REF-123",
-        type: "feat",
-        branch: "feat/REF-123",
-        createdAt: new Date().toISOString(),
-        workspacePath: "REF-123",
-        repositories: [
-          {
-            id: repo.id,
-            name: repo.name,
-            base: "main",
-            managedPath,
-            worktreePath: repo.name,
-          },
-        ],
-      };
-      writeFileSync(
-        path.join(tempHome, "workspaces", "REF-123.json"),
-        JSON.stringify(manifest, null, 2)
-      );
-
-      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-      const exitCode = await runCli(["repo", "remove", repo.id]);
-
-      expect(exitCode).toBe(1);
-      const errorMessage = errorSpy.mock.calls[0]?.[0] as string;
-      expect(errorMessage).toContain('"REF-123"');
-    });
-
-    it("rejects extra positional arguments on repo remove", async () => {
-      const tempHome = createTempDir("outpost-test-");
-      process.env.OUTPOST_HOME = tempHome;
-
-      await runCli(["init"]);
-
-      const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-      await runCli(["repo", "add", alpha.tempRepo]);
-
-      const registry = readRegistry(tempHome);
-      const repo = registry.repos[0];
-
-      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-      const exitCode = await runCli(["repo", "remove", repo.id, "unexpected"]);
-
-      expect(exitCode).toBe(1);
-      expect(errorSpy).toHaveBeenCalledWith("Usage: outpost repo remove <id> [--dry-run] [--json]");
-    });
-
-    it("lists all referencing workspaces in the error message", async () => {
-      const tempHome = createTempDir("outpost-test-");
-      process.env.OUTPOST_HOME = tempHome;
-
-      await runCli(["init"]);
-
-      const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-      await runCli(["repo", "add", alpha.tempRepo]);
-
-      const registry = readRegistry(tempHome);
-      const repo = registry.repos[0];
-      const reposRoot = path.join(tempHome, "repos");
-      const managedPath = path.relative(reposRoot, repo.managedRepoPath);
-
-      const buildManifest = (ticket: string) => ({
-        ticket,
-        type: "feat",
-        branch: `feat/${ticket}`,
-        createdAt: new Date().toISOString(),
-        workspacePath: ticket,
-        repositories: [
-          {
-            id: repo.id,
-            name: repo.name,
-            base: "main",
-            managedPath,
-            worktreePath: repo.name,
-          },
-        ],
-      });
-
-      writeFileSync(
-        path.join(tempHome, "workspaces", "WS-A.json"),
-        JSON.stringify(buildManifest("WS-A"), null, 2)
-      );
-      writeFileSync(
-        path.join(tempHome, "workspaces", "WS-B.json"),
-        JSON.stringify(buildManifest("WS-B"), null, 2)
-      );
-
-      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-      const exitCode = await runCli(["repo", "remove", repo.id]);
-
-      expect(exitCode).toBe(1);
-      const errorMessage = errorSpy.mock.calls[0]?.[0] as string;
-      expect(errorMessage).toContain('"WS-A"');
-      expect(errorMessage).toContain('"WS-B"');
-    });
+    expect(await runCli(["repo", "remove", repo.id])).toBe(1);
+    expect(error()).toContain(
+      `Cannot remove repo ${repo.id}: workspace manifest(s) for "CORRUPT" could not be inspected`
+    );
   });
 });

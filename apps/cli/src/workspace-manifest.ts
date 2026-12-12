@@ -6,13 +6,14 @@ import type { PlatformError } from "effect/PlatformError";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import { ProvenanceFields } from "./base-selection.js";
 import { WorkspaceStorageSchema } from "./borrowed-schema.js";
 import { verifyWorkspaceStorage } from "./borrowed-workspace.js";
 import { commandExitCode, readOnlyGitCommand as gitCommand } from "./child-process.js";
 import type { OutpostConfig } from "./config.js";
 import { knownWorktreesRoots, loadConfig } from "./config.js";
-import { domainDetails, ErrorDetailFields, reasonDetails } from "./error-details.js";
+import { ErrorDetailFields, reasonDetails, rewrapAs } from "./error-details.js";
 import {
   getCanonicalPortablePathKey,
   getPortablePathKey,
@@ -53,6 +54,26 @@ export const RepositoryEntrySchema = Schema.Struct({
 });
 
 export type RepositoryEntry = Schema.Schema.Type<typeof RepositoryEntrySchema>;
+
+/** A member's recorded base with its immutable provenance, in output field order. */
+export function recordedBase(repo: RepositoryEntry) {
+  return {
+    base: repo.base,
+    ...(repo.baseSource === undefined
+      ? {}
+      : {
+          baseSource: repo.baseSource,
+          requestedBase: repo.requestedBase,
+          baseRef: repo.baseRef,
+          ...(repo.fetchReceipt ? { fetchReceipt: repo.fetchReceipt } : {}),
+          ...(repo.baseRemote ? { baseRemote: repo.baseRemote, remoteRef: repo.remoteRef } : {}),
+          baseCommit: repo.baseCommit,
+          ...(repo.branchDisposition === undefined
+            ? {}
+            : { branchDisposition: repo.branchDisposition }),
+        }),
+  };
+}
 
 export const ManifestSchema = Schema.Struct({
   version: Schema.optional(Schema.Literals([2, 3, 4, 5, 6, 7])),
@@ -223,17 +244,11 @@ function validateTicketIdentifier(ticket: string) {
 }
 
 function validateManifestTicket(ticket: string) {
-  return validateTicketIdentifier(ticket).pipe(
-    Effect.mapError(
-      (error) => new ManifestError({ message: error.message, ...domainDetails(error) })
-    )
-  );
+  return validateTicketIdentifier(ticket).pipe(Effect.mapError(rewrapAs(ManifestError)));
 }
 
 function validateLockTicket(ticket: string) {
-  return validateTicketIdentifier(ticket).pipe(
-    Effect.mapError((error) => new LockError({ message: error.message, ...domainDetails(error) }))
-  );
+  return validateTicketIdentifier(ticket).pipe(Effect.mapError(rewrapAs(LockError)));
 }
 
 export function getWorkspaceStateRoot(
@@ -278,11 +293,7 @@ function resolveCanonicalPath(
     while (true) {
       const exists = yield* fs
         .exists(existingAncestor)
-        .pipe(
-          Effect.mapError(
-            (error) => new ManifestError({ message: error.message, ...domainDetails(error) })
-          )
-        );
+        .pipe(Effect.mapError(rewrapAs(ManifestError)));
 
       if (exists) {
         break;
@@ -366,9 +377,7 @@ export function resolveWorkspacePath(
 ): Effect.Effect<string, ManifestError, FileSystem.FileSystem | Path.Path> {
   return Effect.gen(function* () {
     const resolvedPath = yield* resolvePathWithinRoot(worktreesRoot, workspacePath).pipe(
-      Effect.mapError(
-        (error) => new ManifestError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(ManifestError))
     );
 
     return yield* ensureCanonicalPathWithinRoot(worktreesRoot, resolvedPath);
@@ -406,9 +415,7 @@ export function resolveManagedPath(
 ): Effect.Effect<string, ManifestError, FileSystem.FileSystem | Path.Path> {
   return Effect.gen(function* () {
     const resolvedPath = yield* resolvePathWithinRoot(reposRoot, managedPath).pipe(
-      Effect.mapError(
-        (error) => new ManifestError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(ManifestError))
     );
 
     return yield* ensureCanonicalPathWithinRoot(reposRoot, resolvedPath);
@@ -422,9 +429,7 @@ export function resolveWorktreePath(
   return Effect.gen(function* () {
     const path = yield* Path.Path;
     const resolved = yield* resolvePathWithinRoot(workspaceDir, worktreePath).pipe(
-      Effect.mapError(
-        (error) => new ManifestError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(ManifestError))
     );
     const relativePath = path.relative(workspaceDir, resolved);
 
@@ -545,11 +550,7 @@ export function readManifest(
       options.config ??
       (inspection?.outpostHome === outpostHome
         ? inspection.config
-        : yield* loadConfig(outpostHome).pipe(
-            Effect.mapError(
-              (error) => new ManifestError({ message: error.message, ...domainDetails(error) })
-            )
-          ));
+        : yield* loadConfig(outpostHome).pipe(Effect.mapError(rewrapAs(ManifestError))));
     // Default reads (including all mutation preflights) always build a fresh identity index.
     const snapshot =
       inspection?.outpostHome === outpostHome
@@ -607,9 +608,7 @@ export function readManifest(
       repoIds.add(repo.id);
 
       yield* validatePathSegment("worktreePath", repo.worktreePath).pipe(
-        Effect.mapError(
-          (error) => new ManifestError({ message: error.message, ...domainDetails(error) })
-        )
+        Effect.mapError(rewrapAs(ManifestError))
       );
 
       if (repo.managedPath !== undefined && path.isAbsolute(repo.managedPath)) {
@@ -635,11 +634,7 @@ export function readManifest(
       if (lexicalOnly && repo.worktreePath.length === 0)
         return yield* Effect.fail(new ManifestError({ message: "worktreePath may not be empty." }));
       const lexicalPath = (root: string, relative: string) =>
-        resolvePathWithinRoot(root, relative).pipe(
-          Effect.mapError(
-            (error) => new ManifestError({ message: error.message, ...domainDetails(error) })
-          )
-        );
+        resolvePathWithinRoot(root, relative).pipe(Effect.mapError(rewrapAs(ManifestError)));
       const resolvedManagedPath = yield* resolveRepositoryStoragePath(
         config.reposRoot,
         repo,
@@ -659,9 +654,7 @@ export function readManifest(
           );
       } else
         yield* validateWorktreeGuidancePath(workspaceDir, resolvedWorktreePath).pipe(
-          Effect.mapError(
-            (error) => new ManifestError({ message: error.message, ...domainDetails(error) })
-          )
+          Effect.mapError(rewrapAs(ManifestError))
         );
 
       resolvedRepos.push({
@@ -770,11 +763,7 @@ export function writeManifest(
       );
     }
 
-    const config = yield* loadConfig(outpostHome).pipe(
-      Effect.mapError(
-        (error) => new ManifestError({ message: error.message, ...domainDetails(error) })
-      )
-    );
+    const config = yield* loadConfig(outpostHome).pipe(Effect.mapError(rewrapAs(ManifestError)));
     const workspaceDir = yield* resolveManifestWorkspacePath(config, validatedManifest);
     yield* ensureWorkspaceMatchesTicket(
       yield* getManifestWorktreesRoot(config, validatedManifest),
@@ -873,11 +862,7 @@ export function verifyWorktreeOwnership(
     const gitFilePath = path.join(worktreePath, ".git");
     const gitFileExists = yield* fs
       .exists(gitFilePath)
-      .pipe(
-        Effect.mapError(
-          (error) => new ManifestError({ message: error.message, ...domainDetails(error) })
-        )
-      );
+      .pipe(Effect.mapError(rewrapAs(ManifestError)));
 
     if (!gitFileExists) {
       return false;
@@ -1082,10 +1067,11 @@ export function getLockFilePath(
   });
 }
 
+/** Holds the ticket lock for the enclosing scope; it is removed when the scope closes. */
 export function acquireTicketLock(
   outpostHome: string,
   ticket: string
-): Effect.Effect<void, LockError | PlatformError, FileSystem.FileSystem | Path.Path> {
+): Effect.Effect<void, LockError | PlatformError, FileSystem.FileSystem | Path.Path | Scope.Scope> {
   return Effect.gen(function* () {
     yield* validateLockTicket(ticket);
     const fs = yield* FileSystem.FileSystem;
@@ -1100,7 +1086,7 @@ export function acquireTicketLock(
       )
     );
 
-    yield* fs
+    const write = fs
       .writeFileString(
         lockFilePath,
         `${JSON.stringify({ ticket, pid: process.pid, hostname: hostname(), startedAt: new Date().toISOString() })}\n`,
@@ -1121,30 +1107,9 @@ export function acquireTicketLock(
           });
         })
       );
-  });
-}
-
-export function releaseTicketLock(
-  outpostHome: string,
-  ticket: string
-): Effect.Effect<void, LockError | PlatformError, FileSystem.FileSystem | Path.Path> {
-  return Effect.gen(function* () {
-    yield* validateLockTicket(ticket);
-    const fs = yield* FileSystem.FileSystem;
-    const lockFilePath = yield* getLockFilePath(outpostHome, ticket);
-    yield* fs.remove(lockFilePath, { force: true });
-  });
-}
-
-export function ticketIsLocked(
-  outpostHome: string,
-  ticket: string
-): Effect.Effect<boolean, LockError | PlatformError, FileSystem.FileSystem | Path.Path> {
-  return Effect.gen(function* () {
-    yield* validateLockTicket(ticket);
-    const fs = yield* FileSystem.FileSystem;
-    const lockFilePath = yield* getLockFilePath(outpostHome, ticket);
-    return yield* fs.exists(lockFilePath);
+    yield* Effect.acquireRelease(write, () =>
+      fs.remove(lockFilePath, { force: true }).pipe(Effect.ignore)
+    );
   });
 }
 

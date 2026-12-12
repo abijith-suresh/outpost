@@ -3,7 +3,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { commandResult, readOnlyGitCommand } from "./child-process.js";
-import { domainDetails, ErrorDetailFields, reasonDetails } from "./error-details.js";
+import { ErrorDetailFields, reasonDetails, rewrapAs } from "./error-details.js";
 
 export const REUSE_OBJECT_LIMITS = {
   inventoryBytes: 256 * 1024,
@@ -207,9 +207,5 @@ export function requireOwnedReuseObjects(managed: string, commit: string, repoId
       );
     const selected = yield* inspectStorage(managed, ids, before);
     yield* inspectStorage(managed, ids, selected);
-  }).pipe(
-    Effect.mapError(
-      (error) => new ReuseObjectStorageError({ ...domainDetails(error), message: error.message })
-    )
-  );
+  }).pipe(Effect.mapError(rewrapAs(ReuseObjectStorageError)));
 }

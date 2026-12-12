@@ -71,3 +71,9 @@ export function domainDetails(
   }
   return reasonDetails(fallback);
 }
+
+/** Re-raises a failure as `ErrorClass` with the same message and domain details. */
+export function rewrapAs<E>(ErrorClass: new (fields: { message: string } & ErrorDetails) => E) {
+  return (error: { readonly message: string }) =>
+    new ErrorClass({ message: error.message, ...domainDetails(error) });
+}

@@ -5,7 +5,7 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { knownWorktreesRoots, loadConfig, resolveOutpostHome } from "../config.js";
-import { domainDetails, ErrorDetailFields } from "../error-details.js";
+import { ErrorDetailFields, rewrapAs } from "../error-details.js";
 import type { CommandOutput } from "../types.js";
 import {
   buildManifestReadSnapshot,
@@ -44,15 +44,11 @@ export function runWorkspaceList(): Effect.Effect<
     const path = yield* Path.Path;
     const outpostHome = yield* resolveOutpostHome();
     const config = yield* loadConfig(outpostHome).pipe(
-      Effect.mapError(
-        (error) => new WorkspaceListError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(WorkspaceListError))
     );
 
     const snapshot = yield* buildManifestReadSnapshot(outpostHome, config).pipe(
-      Effect.mapError(
-        (error) => new WorkspaceListError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(WorkspaceListError))
     );
 
     const managedTickets = snapshot.tickets;
@@ -79,13 +75,9 @@ export function runWorkspaceList(): Effect.Effect<
         Effect.catch(() => Effect.succeed("invalid" as WorkspaceStatus))
       );
 
-      let ticketDirectory: string | undefined;
-      const workspacePathResult = yield* resolveManifestWorkspacePath(config, manifest).pipe(
-        Effect.result
+      const ticketDirectory = yield* resolveManifestWorkspacePath(config, manifest).pipe(
+        Effect.orElseSucceed(() => undefined)
       );
-      if (Result.isSuccess(workspacePathResult)) {
-        ticketDirectory = workspacePathResult.success;
-      }
 
       managedResults.push({
         ticket,
@@ -107,11 +99,7 @@ export function runWorkspaceList(): Effect.Effect<
     for (const root of knownWorktreesRoots(config)) {
       const unmanagedDirs = yield* scanWorktreesRoot(root, outpostHome, {
         includeRegisteredDirectories: true,
-      }).pipe(
-        Effect.mapError(
-          (error) => new WorkspaceListError({ message: error.message, ...domainDetails(error) })
-        )
-      );
+      }).pipe(Effect.mapError(rewrapAs(WorkspaceListError)));
       for (const dir of unmanagedDirs) {
         const ticketDirectory = path.join(root, dir);
         // Invalid or colliding manifests remain explicit blockers. Do not

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  cli,
   createManagedRepoFixture,
   createTempDir,
   existsSync,
@@ -61,5 +62,42 @@ describe("run", () => {
     expect(exitCode).toBe(1);
     expect(errorSpy).toHaveBeenNthCalledWith(1, "Unknown command: wat");
     expect(errorSpy).toHaveBeenNthCalledWith(2, "Run `outpost --help` to see available commands.");
+  });
+
+  it.each([
+    [["repo", "show", ""], "REPO_SHOW_FAILED", "Usage: outpost repo show <id> [--json]"],
+    [["repo", "remove", ""], "REPO_REMOVE_FAILED", "Usage: outpost repo remove <id> [--json]"],
+    [
+      ["repo", "restore", "", "--dry-run"],
+      "REPO_RESTORE_FAILED",
+      "Usage: outpost repo restore <id> [--dry-run] [--json]",
+    ],
+    [
+      ["repo", "register", "", "--name", "app"],
+      "REPO_REGISTER_FAILED",
+      "A checkout and --name are required.",
+    ],
+    [
+      ["workspace", "show", ""],
+      "WORKSPACE_SHOW_FAILED",
+      "Usage: outpost workspace show <ticket> [--json]",
+    ],
+    [
+      ["workspace", "remove", ""],
+      "WORKSPACE_REMOVE_FAILED",
+      "Usage: outpost workspace remove <ticket> [--json]",
+    ],
+    [
+      ["workspace", "resume", ""],
+      "WORKSPACE_RESUME_FAILED",
+      "Usage: outpost workspace resume <ticket> [--json]",
+    ],
+  ])("refuses an explicit empty positional in %j before any work", async (args, code, message) => {
+    process.env.OUTPOST_HOME = createTempDir("outpost-test-");
+    await runCli(["init"]);
+
+    const result = await cli(...args);
+    expect(result.code, result.diagnostic).toBe(1);
+    expect(result.envelope.error).toMatchObject({ code, message });
   });
 });

@@ -14,7 +14,7 @@ import {
   writeConfig,
   writeRepoRegistry,
 } from "../config.js";
-import { domainDetails, ErrorDetailFields, reasonDetails } from "../error-details.js";
+import { ErrorDetailFields, reasonDetails, rewrapAs } from "../error-details.js";
 import { acquireHomeMutationLock } from "../mutation-lock.js";
 import {
   containsAsciiControlCharacter,
@@ -29,8 +29,7 @@ export class SettingsError extends Schema.TaggedError<SettingsError>()("Settings
   ...ErrorDetailFields,
   message: Schema.String,
 }) {}
-const mapError = (error: { message: string }) =>
-  new SettingsError({ message: error.message, ...domainDetails(error) });
+const mapError = rewrapAs(SettingsError);
 const invalid = (message: string) =>
   Effect.fail(new SettingsError({ ...reasonDetails("invalid-arguments"), message }));
 

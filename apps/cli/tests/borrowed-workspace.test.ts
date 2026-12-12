@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   closeSync,
@@ -20,89 +19,22 @@ import { captureWorkspaceStorage, verifyWorkspaceStorage } from "../src/borrowed
 import * as Adapter from "../src/child-process.ts";
 import { runCreate } from "../src/commands/create.ts";
 import * as Store from "../src/store.ts";
+import { git, registeredFixture } from "./borrowed-fixture.ts";
 import {
+  cli,
   createManagedRepoFixture,
   createTempDir,
   mkdirSync,
+  ok,
   path,
+  preserved,
   readFileSync,
-  runCli,
   setupAfterEach,
+  snapshot,
   writeFileSync,
 } from "./helpers.ts";
 
 setupAfterEach();
-function git(cwd: string, ...args: string[]) {
-  return execFileSync(
-    "git",
-    [
-      "-c",
-      "core.longpaths=true",
-      "-c",
-      "user.name=Fixture",
-      "-c",
-      "user.email=fixture@example.invalid",
-      "-C",
-      cwd,
-      ...args,
-    ],
-    { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }
-  ).trim();
-}
-async function cli(...args: string[]) {
-  const out = vi.spyOn(console, "log").mockImplementation(() => undefined);
-  const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
-  out.mockClear();
-  err.mockClear();
-  const code = await runCli([...args, "--json"]);
-  const stdout = out.mock.calls.map((c) => String(c[0])).join("\n");
-  const stderr = err.mock.calls.map((c) => String(c[0])).join("\n");
-  return {
-    code,
-    diagnostic: JSON.stringify({ args, code, stdout, stderr }),
-    envelope: JSON.parse(stderr || stdout),
-  };
-}
-async function ok(...args: string[]) {
-  const r = await cli(...args);
-  expect(r.code, r.diagnostic).toBe(0);
-  return r.envelope.data;
-}
-function snapshot(root: string) {
-  const result: Record<string, string> = {};
-  const visit = (dir: string) => {
-    for (const name of readdirSync(dir)) {
-      const f = path.join(dir, name);
-      const s = lstatSync(f, { bigint: true });
-      if (s.isDirectory()) visit(f);
-      else if (s.isFile()) result[f] = `${s.mtimeNs}:${readFileSync(f).toString("base64")}`;
-    }
-  };
-  visit(root);
-  return result;
-}
-function preserved(before: Record<string, string>) {
-  for (const [file, value] of Object.entries(before)) {
-    expect(
-      `${lstatSync(file, { bigint: true }).mtimeNs}:${readFileSync(file).toString("base64")}`,
-      file
-    ).toBe(value);
-  }
-}
-async function fixture() {
-  const home = createTempDir("outpost-local-home-");
-  const source = createTempDir("outpost-local-src-");
-  process.env.OUTPOST_HOME = home;
-  await ok("init");
-  git(source, "init", "-b", "main");
-  git(source, "config", "core.autocrlf", "false");
-  writeFileSync(path.join(source, "README"), "source-only commit\n");
-  git(source, "add", ".");
-  git(source, "commit", "-m", "local-only");
-  const sha = git(source, "rev-parse", "HEAD");
-  const repo = (await ok("repo", "register", source, "--name", "app")).repository;
-  return { home, source, sha, repo };
-}
 function args(id: string, ticket = "LOCAL", base = "refs/heads/main") {
   return [
     "--ticket",
@@ -120,7 +52,7 @@ function args(id: string, ticket = "LOCAL", base = "refs/heads/main") {
 
 describe("borrowed local NEW workspaces", () => {
   it("tags borrowed records, freezes tag-selected membership and retains tags through settings and restore", async () => {
-    const f = await fixture();
+    const f = await registeredFixture();
     const before = snapshot(f.source);
     expect((await ok("repo", "show", f.repo.id)).tags).toBeUndefined();
     const tagged = await ok(
@@ -177,7 +109,7 @@ describe("borrowed local NEW workspaces", () => {
     preserved(before);
   });
   it("rejects invalid or duplicate persisted borrowed tags without rewriting metadata", async () => {
-    const f = await fixture();
+    const f = await registeredFixture();
     const file = path.join(f.home, "repos.json");
     const original = JSON.parse(readFileSync(file, "utf8"));
     for (const tags of [["Backend"], ["job", "job"]]) {
@@ -193,7 +125,7 @@ describe("borrowed local NEW workspaces", () => {
     }
   });
   it("edits only recorded tags with an unavailable source and rejects invalid inputs without changing registry", async () => {
-    const f = await fixture();
+    const f = await registeredFixture();
     renameSync(f.source, `${f.source}-moved`);
     try {
       await ok("repo", "tag", f.repo.id, "--add", "backend");
@@ -209,7 +141,7 @@ describe("borrowed local NEW workspaces", () => {
   });
 
   it("accepts existing alias-parent spelling but rejects foreign pointers and replaced checkout identity", async () => {
-    const f = await fixture();
+    const f = await registeredFixture();
     const outer = createTempDir("outpost-alias-parent-");
     const actual = path.join(outer, "real");
     const alias = path.join(outer, "alias");
@@ -276,7 +208,7 @@ describe("borrowed local NEW workspaces", () => {
   it.each(["index", "alias"])(
     "preserves unexpected private inspection %s residue without deleting raced paths",
     async (kind) => {
-      const f = await fixture();
+      const f = await registeredFixture();
       const before = snapshot(f.source);
       let index = "";
       let held = "";
@@ -344,7 +276,7 @@ describe("borrowed local NEW workspaces", () => {
   it.each(["commands", "process"])(
     "uses trusted %s conversion for population, resume and removal",
     async (mode) => {
-      const f = await fixture();
+      const f = await registeredFixture();
       writeFileSync(path.join(f.source, ".gitattributes"), "README filter=trusted\n");
       git(f.source, "add", ".gitattributes");
       git(f.source, "commit", "-m", "conversion attributes");
@@ -376,7 +308,7 @@ describe("borrowed local NEW workspaces", () => {
     }
   );
   it("pins source-only SHA, preserves dirty source/config/hooks/refs, resumes advanced dirty work, and removes only owned checkout", async () => {
-    const f = await fixture();
+    const f = await registeredFixture();
     writeFileSync(path.join(f.source, "README"), "dirty source\n");
     writeFileSync(path.join(f.source, "untracked"), "keep\n");
     git(f.source, "config", "branch.autoSetupMerge", "always");
@@ -423,7 +355,7 @@ describe("borrowed local NEW workspaces", () => {
   it.each(["refs/heads/main", "refs/tags/annotated", "sha"])(
     "uses explicit %s without DWIM or changed base provenance",
     async (base) => {
-      const f = await fixture();
+      const f = await registeredFixture();
       git(f.source, "tag", "-a", "annotated", "-m", "tag");
       const selected = base === "sha" ? f.sha : base;
       const result = await ok("create", ...args(f.repo.id, "BASE", selected));
@@ -431,7 +363,7 @@ describe("borrowed local NEW workspaces", () => {
     }
   );
   it("requires explicit local/full base, refuses borrowed reuse/remotes and repeat create before effects", async () => {
-    const f = await fixture();
+    const f = await registeredFixture();
     const before = snapshot(f.source);
     for (const input of [
       ["--ticket", "X", "--type", "feat", "--repo", f.repo.id],
@@ -448,7 +380,7 @@ describe("borrowed local NEW workspaces", () => {
     preserved(before);
   });
   it("keeps a pinned SHA when the requested base moves after resolution", async () => {
-    const f = await fixture();
+    const f = await registeredFixture();
     const original = Store.writeJsonFileAtomic;
     let moved = false;
     const spy = vi.spyOn(Store, "writeJsonFileAtomic").mockImplementation((file, value) => {
@@ -466,7 +398,7 @@ describe("borrowed local NEW workspaces", () => {
     expect(git(f.source, "rev-parse", "main")).not.toBe(f.sha);
   });
   it("refuses a raced dangling symbolic target under the prepared create lock", async () => {
-    const f = await fixture();
+    const f = await registeredFixture();
     const original = Adapter.acquireBranchCreation;
     let injected = false;
     const spy = vi.spyOn(Adapter, "acquireBranchCreation").mockImplementation((...input) => {
@@ -484,7 +416,7 @@ describe("borrowed local NEW workspaces", () => {
     expect(git(f.source, "rev-parse", "main")).toBe(f.sha);
   });
   it("preflights every mixed member before touching any target", async () => {
-    const f = await fixture();
+    const f = await registeredFixture();
     const other = await createManagedRepoFixture({ repoName: "managed" });
     await ok("repo", "add", other.tempRepo);
     const managed = (await ok("repo", "list")).repos.find(
@@ -497,7 +429,7 @@ describe("borrowed local NEW workspaces", () => {
     preserved(before);
   });
   it("preserves source and refuses a selected commit leaf alias", async () => {
-    const f = await fixture();
+    const f = await registeredFixture();
     const object = path.join(f.source, ".git", "objects", f.sha.slice(0, 2), f.sha.slice(2));
     const held = path.join(createTempDir("outpost-external-"), "object");
     renameSync(object, held);
@@ -507,7 +439,7 @@ describe("borrowed local NEW workspaces", () => {
     expect(readFileSync(held).length).toBeGreaterThan(0);
   });
   it("refuses replacement of the owned checkout without adopting foreign paths", async () => {
-    const f = await fixture();
+    const f = await registeredFixture();
     const link = path.join(createTempDir("outpost-anchor-"), "anchor");
     git(f.source, "worktree", "add", "--detach", link, "HEAD");
     await ok("repo", "remove", f.repo.id); // old retained common identity reserves registration
@@ -521,7 +453,7 @@ describe("borrowed local NEW workspaces", () => {
     expect((await cli("workspace", "remove", "LOCAL")).code).toBe(1);
   });
   it("resumes and removes using frozen storage after the registered linked launch anchor is gone", async () => {
-    const f = await fixture();
+    const f = await registeredFixture();
     const link = path.join(createTempDir("outpost-launch-"), "anchor");
     git(f.source, "worktree", "add", "--detach", link, "HEAD");
     process.env.OUTPOST_HOME = createTempDir("outpost-second-home-");
@@ -535,7 +467,7 @@ describe("borrowed local NEW workspaces", () => {
     expect(git(f.source, "rev-parse", "feat/ANCHOR")).toBe(f.sha);
   });
   it("trusts a newly configured driver after preflight and preserves failed admission", async () => {
-    const f = await fixture();
+    const f = await registeredFixture();
     const marker = path.join(f.home, "FILTER-RAN");
     const before = snapshot(f.source);
     const original = Adapter.commandString;
@@ -573,7 +505,7 @@ describe("borrowed local NEW workspaces", () => {
   it.each(["tree", "blob", "fanout"])(
     "refuses selected %s aliases without branch mutation",
     async (kind) => {
-      const f = await fixture();
+      const f = await registeredFixture();
       const oid =
         kind === "tree"
           ? git(f.source, "rev-parse", "HEAD^{tree}")
@@ -597,7 +529,7 @@ describe("borrowed local NEW workspaces", () => {
   it.each(["gitlink"])(
     "refuses selected tracked %s before creating refs/worktrees",
     async (kind) => {
-      const f = await fixture();
+      const f = await registeredFixture();
       if (kind === "filter") {
         writeFileSync(path.join(f.source, ".gitattributes"), "README filter=blocked\n");
         git(f.source, "add", ".gitattributes");
@@ -612,7 +544,7 @@ describe("borrowed local NEW workspaces", () => {
     }
   );
   it("preserves confirmed/advanced work and a journal on cancellation before manifest admission", async () => {
-    const f = await fixture();
+    const f = await registeredFixture();
     let ready!: () => void;
     const reached = new Promise<void>((r) => {
       ready = r;
@@ -654,7 +586,7 @@ describe("borrowed local NEW workspaces", () => {
     expect(readdirSync(path.join(f.home, "operations")).length).toBeGreaterThan(0);
   });
   it("creates mixed v5 members with explicit backends while preserving legacy managed semantics", async () => {
-    const f = await fixture();
+    const f = await registeredFixture();
     const other = await createManagedRepoFixture({ repoName: "managed" });
     await ok("repo", "add", other.tempRepo);
     const managed = (await ok("repo", "list")).repos.find(
@@ -674,7 +606,7 @@ describe("borrowed local NEW workspaces", () => {
   it.each(["main", "linked"])(
     "preserves split %s source/common/private/shared indexes through actual preview/create/resume/remove/failure",
     async (kind) => {
-      const f = await fixture();
+      const f = await registeredFixture();
       git(f.source, "update-index", "--split-index");
       let record = f.repo;
       let anchor = f.source;
@@ -709,7 +641,7 @@ describe("borrowed local NEW workspaces", () => {
   it.each(["failure", "cancel"])(
     "retains exact A-B-A branch and private HEAD history after late %s",
     async (mode) => {
-      const f = await fixture();
+      const f = await registeredFixture();
       writeFileSync(path.join(f.source, ".gitattributes"), "README filter=inert\n");
       git(f.source, "add", ".gitattributes");
       git(f.source, "commit", "-m", "trusted failure fixture");

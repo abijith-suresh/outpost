@@ -6,129 +6,29 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vitest";
 import { runCreate } from "../src/commands/create.ts";
 import * as Store from "../src/store.ts";
+import { baseArgs, baseFixture, checkSource, git, refs } from "./base-fixture.ts";
 import {
   createManagedRepoFixture,
   createTempDir,
   existsSync,
+  fail,
+  ok,
   path,
   readFileSync,
   readRegistry,
-  runCli,
   setupAfterEach,
   writeFileSync,
 } from "./helpers.ts";
 
 setupAfterEach();
-function git(args: string[], input?: string) {
-  return execFileSync(
-    "git",
-    [
-      ...(process.platform === "win32" ? ["-c", "core.longpaths=true"] : []),
-      "-c",
-      "user.name=Outpost Base Test",
-      "-c",
-      "user.email=base@example.invalid",
-      ...args,
-    ],
-    { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], input }
-  ).trim();
-}
-async function cli(...args: string[]) {
-  const out = vi.spyOn(console, "log").mockImplementation(() => undefined);
-  const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
-  out.mockClear();
-  err.mockClear();
-  const code = await runCli([...args, "--json"]);
-  const stdout = out.mock.calls.map((c) => String(c[0])).join("\n");
-  const stderr = err.mock.calls.map((c) => String(c[0])).join("\n");
-  const diagnostic = JSON.stringify({ args, code, stdout, stderr }, null, 2);
-  let envelope: ReturnType<typeof JSON.parse>;
-  try {
-    envelope = JSON.parse(stderr || stdout);
-  } catch {
-    throw new Error(diagnostic);
-  }
-  return { code, envelope, diagnostic };
-}
-async function ok(...args: string[]) {
-  const r = await cli(...args);
-  expect(r.code, r.diagnostic).toBe(0);
-  return r.envelope.data;
-}
-async function fail(...args: string[]) {
-  const r = await cli(...args);
-  expect(r.code, r.diagnostic).toBe(1);
-  return r.envelope.error;
-}
-function refs(managed: string) {
-  return git(["--git-dir", managed, "for-each-ref", "--format=%(refname)%09%(objectname)"]);
-}
-async function fixture(defaultBranch = "main") {
-  const home = createTempDir("op-b-");
-  process.env.OUTPOST_HOME = home;
-  await ok("init");
-  const f = await createManagedRepoFixture({ defaultBranch });
-  await ok("repo", "add", f.tempRepo);
-  const repo = readRegistry(home).repos[0];
-  const cached = git([
-    "--git-dir",
-    repo.managedRepoPath,
-    "rev-parse",
-    `refs/remotes/origin/${defaultBranch}`,
-  ]);
-  const tree = git(["--git-dir", repo.managedRepoPath, "rev-parse", `${cached}^{tree}`]);
-  const local = git(
-    ["--git-dir", repo.managedRepoPath, "commit-tree", tree, "-p", cached],
-    "managed only\n"
-  );
-  git(["--git-dir", repo.managedRepoPath, "update-ref", `refs/heads/${defaultBranch}`, local]);
-  writeFileSync(path.join(f.tempRepo, "remote-next.txt"), "fresh remote commit\n");
-  git(["-C", f.tempRepo, "add", "."]);
-  git(["-C", f.tempRepo, "commit", "-m", "remote next"]);
-  git(["-C", f.tempRepo, "push", "origin", defaultBranch]);
-  const fresh = git(["-C", f.tempRepo, "rev-parse", "HEAD"]);
-  writeFileSync(path.join(f.tempRepo, "source-only.txt"), "source only\n");
-  git(["-C", f.tempRepo, "add", "."]);
-  git(["-C", f.tempRepo, "commit", "-m", "source only"]);
-  const sourceOnly = git(["-C", f.tempRepo, "rev-parse", "HEAD"]);
-  writeFileSync(path.join(f.tempRepo, "dirty.txt"), "leave this source edit\n");
-  return { home, f, repo, cached, local, fresh, sourceOnly, defaultBranch };
-}
-function args(
-  f: Awaited<ReturnType<typeof fixture>>,
-  ticket: string,
-  source?: string,
-  base?: string
-) {
-  return [
-    "--ticket",
-    ticket,
-    "--type",
-    "feat",
-    "--repo",
-    f.repo.id,
-    ...(source ? ["--base-source", source] : []),
-    ...(base ? ["--base", base] : []),
-  ];
-}
-function checkSource(f: Awaited<ReturnType<typeof fixture>>) {
-  expect(git(["-C", f.f.tempRepo, "rev-parse", "HEAD"])).toBe(f.sourceOnly);
-  expect(readFileSync(path.join(f.f.tempRepo, "dirty.txt"), "utf8")).toBe(
-    "leave this source edit\n"
-  );
-  expect(
-    git(["--git-dir", f.repo.managedRepoPath, "rev-parse", `refs/heads/${f.defaultBranch}`])
-  ).toBe(f.local);
-}
-
 describe("explicit workspace base selection", () => {
   it.each(["local", "cached-remote", "fresh-remote"])(
     "uses distinct actual %s SHAs and records immutable provenance",
     async (source) => {
-      const f = await fixture();
+      const f = await baseFixture();
       const expected =
         source === "local" ? f.local : source === "cached-remote" ? f.cached : f.fresh;
-      const created = await ok("create", ...args(f, "BASE", source));
+      const created = await ok("create", ...baseArgs(f, "BASE", source));
       const member = created.worktrees[0];
       expect(member).toMatchObject({
         baseSource: source,
@@ -158,46 +58,46 @@ describe("explicit workspace base selection", () => {
     }
   );
   it("defaults to cached only and does not fetch when the remote is unavailable", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     renameSync(f.f.tempRemote, `${f.f.tempRemote}.offline`);
-    const a = await ok("create", ...args(f, "CACHED"));
+    const a = await ok("create", ...baseArgs(f, "CACHED"));
     expect(a.worktrees[0].baseCommit).toBe(f.cached);
-    const b = await ok("create", ...args(f, "LOCAL", "local"));
+    const b = await ok("create", ...baseArgs(f, "LOCAL", "local"));
     expect(b.worktrees[0].baseCommit).toBe(f.local);
     checkSource(f);
   });
   it("does not fall back from missing cached refs to local branches", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     git(["--git-dir", f.repo.managedRepoPath, "update-ref", "refs/heads/local-only", f.local]);
-    await fail("create", ...args(f, "MISSING", "cached-remote", "local-only"));
+    await fail("create", ...baseArgs(f, "MISSING", "cached-remote", "local-only"));
     expect(existsSync(path.join(f.home, "worktrees", "MISSING"))).toBe(false);
     checkSource(f);
   });
   it("selects a full local SHA and explicitly refuses source-only objects absent from managed storage", async () => {
-    const f = await fixture();
-    const r = await ok("create", ...args(f, "OID", "local", f.local));
+    const f = await baseFixture();
+    const r = await ok("create", ...baseArgs(f, "OID", "local", f.local));
     expect(r.worktrees[0]).toMatchObject({
       baseCommit: f.local,
       baseRef: f.local,
       requestedBase: f.local,
     });
-    const error = await fail("create", ...args(f, "SOURCE", "local", f.sourceOnly));
+    const error = await fail("create", ...baseArgs(f, "SOURCE", "local", f.sourceOnly));
     expect(error.message).toContain("No fallback or source import");
     checkSource(f);
   });
   it("fresh dry-run and guidance preview do not fetch, mutate refs or imply a fresh SHA", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     renameSync(f.f.tempRemote, `${f.f.tempRemote}.offline`);
     const before = refs(f.repo.managedRepoPath);
     const config = readFileSync(path.join(f.home, "config.json"));
     const registry = readFileSync(path.join(f.home, "repos.json"));
-    const r = await ok("create", ...args(f, "PREVIEW", "fresh-remote"), "--dry-run");
+    const r = await ok("create", ...baseArgs(f, "PREVIEW", "fresh-remote"), "--dry-run");
     expect(r.worktrees[0]).toMatchObject({
       baseSource: "fresh-remote",
       baseCommit: null,
       baseResolution: "fetch-required",
     });
-    const guidance = await ok("guidance", "preview", ...args(f, "PREVIEW", "fresh-remote"));
+    const guidance = await ok("guidance", "preview", ...baseArgs(f, "PREVIEW", "fresh-remote"));
     expect(guidance.content).toContain("fetch-required");
     expect(guidance.content).not.toContain(f.fresh);
     expect(refs(f.repo.managedRepoPath)).toBe(before);
@@ -209,11 +109,11 @@ describe("explicit workspace base selection", () => {
   it.each(["offline", "missing-ref"])(
     "fails a fresh %s request honestly without cached/local fallback",
     async (kind) => {
-      const f = await fixture();
+      const f = await baseFixture();
       if (kind === "offline") renameSync(f.f.tempRemote, `${f.f.tempRemote}.offline`);
       else git(["--git-dir", f.f.tempRemote, "update-ref", "-d", "refs/heads/main"]);
       const before = refs(f.repo.managedRepoPath);
-      const error = await fail("create", ...args(f, "FRESHFAIL", "fresh-remote"));
+      const error = await fail("create", ...baseArgs(f, "FRESHFAIL", "fresh-remote"));
       expect(error.message).toContain("No cached/local fallback");
       expect(refs(f.repo.managedRepoPath)).toBe(before);
       expect(existsSync(path.join(f.home, "worktrees", "FRESHFAIL"))).toBe(false);
@@ -221,14 +121,14 @@ describe("explicit workspace base selection", () => {
     }
   );
   it("ignores legacy mirror/prune/tag configuration and never rewrites owned local branches", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     git(["--git-dir", f.repo.managedRepoPath, "config", "remote.origin.fetch", "+refs/*:refs/*"]);
     git(["--git-dir", f.repo.managedRepoPath, "config", "remote.origin.mirror", "true"]);
     git(["--git-dir", f.repo.managedRepoPath, "config", "fetch.prune", "true"]);
     git(["--git-dir", f.repo.managedRepoPath, "config", "fetch.pruneTags", "true"]);
     git(["--git-dir", f.repo.managedRepoPath, "tag", "local-tag", f.local]);
     const config = readFileSync(path.join(f.repo.managedRepoPath, "config"));
-    const r = await ok("create", ...args(f, "SAFE", "fresh-remote"));
+    const r = await ok("create", ...baseArgs(f, "SAFE", "fresh-remote"));
     expect(r.worktrees[0].baseCommit).toBe(f.fresh);
     expect(git(["--git-dir", f.repo.managedRepoPath, "rev-parse", "refs/tags/local-tag"])).toBe(
       f.local
@@ -237,7 +137,7 @@ describe("explicit workspace base selection", () => {
     checkSource(f);
   });
   it("refuses symbolic tracking refs that could target a user branch before fetching", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     git([
       "--git-dir",
       f.repo.managedRepoPath,
@@ -246,12 +146,12 @@ describe("explicit workspace base selection", () => {
       "refs/heads/main",
     ]);
     const before = refs(f.repo.managedRepoPath);
-    await fail("create", ...args(f, "SYM", "fresh-remote"));
+    await fail("create", ...baseArgs(f, "SYM", "fresh-remote"));
     expect(refs(f.repo.managedRepoPath)).toBe(before);
     checkSource(f);
   });
   it("pins a resolved SHA when the requested base ref changes before branch creation", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     const original = Store.writeJsonFileAtomic;
     let moved = false;
     vi.spyOn(Store, "writeJsonFileAtomic").mockImplementation((file, value) => {
@@ -268,14 +168,14 @@ describe("explicit workspace base selection", () => {
       }
       return original(file, value);
     });
-    const r = await ok("create", ...args(f, "RACE"));
+    const r = await ok("create", ...baseArgs(f, "RACE"));
     expect(moved).toBe(true);
     expect(r.worktrees[0].baseCommit).toBe(f.cached);
     expect(git(["-C", r.worktrees[0].path, "rev-parse", "HEAD"])).toBe(f.cached);
     checkSource(f);
   });
   it("refuses false provenance and preserves an advanced target branch/worktree", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     const original = Store.writeJsonFileAtomic;
     let moved = false;
     vi.spyOn(Store, "writeJsonFileAtomic").mockImplementation((file, value) => {
@@ -287,7 +187,7 @@ describe("explicit workspace base selection", () => {
       }
       return original(file, value);
     });
-    const error = await fail("create", ...args(f, "TARGET"));
+    const error = await fail("create", ...baseArgs(f, "TARGET"));
     expect(error.message).toContain("false base provenance");
     expect(git(["--git-dir", f.repo.managedRepoPath, "rev-parse", "refs/heads/feat/TARGET"])).toBe(
       f.local
@@ -297,15 +197,15 @@ describe("explicit workspace base selection", () => {
     checkSource(f);
   });
   it("preflights a branch conflict before any fresh mutation", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     git(["--git-dir", f.repo.managedRepoPath, "branch", "feat/CONFLICT", f.local]);
     const before = refs(f.repo.managedRepoPath);
-    await fail("create", ...args(f, "CONFLICT", "fresh-remote"));
+    await fail("create", ...baseArgs(f, "CONFLICT", "fresh-remote"));
     expect(refs(f.repo.managedRepoPath)).toBe(before);
     checkSource(f);
   });
   it("never deletes a user branch reached through a target symref during rollback", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     git(["--git-dir", f.repo.managedRepoPath, "branch", "user-owned", f.cached]);
     const original = Store.writeJsonFileAtomic;
     let raced = false;
@@ -326,7 +226,7 @@ describe("explicit workspace base selection", () => {
       }
       return original(file, value);
     });
-    await fail("create", ...args(f, "ROLLBACKSYM"));
+    await fail("create", ...baseArgs(f, "ROLLBACKSYM"));
     expect(raced).toBe(true);
     expect(git(["--git-dir", f.repo.managedRepoPath, "rev-parse", "refs/heads/user-owned"])).toBe(
       f.cached
@@ -338,8 +238,8 @@ describe("explicit workspace base selection", () => {
     checkSource(f);
   });
   it("keeps legacy root interpretation and refuses incomplete v3 provenance", async () => {
-    const f = await fixture();
-    await ok("create", ...args(f, "LEGACY"));
+    const f = await baseFixture();
+    await ok("create", ...baseArgs(f, "LEGACY"));
     const manifestPath = path.join(f.home, "workspaces", "LEGACY.json");
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
     const oldRoot = manifest.worktreesRoot;
@@ -355,7 +255,7 @@ describe("explicit workspace base selection", () => {
     );
     expect(readFileSync(manifestPath, "utf8")).toBe(bytes);
     await ok("workspace", "remove", "LEGACY");
-    await ok("create", ...args(f, "SCHEMA"));
+    await ok("create", ...baseArgs(f, "SCHEMA"));
     const nextPath = path.join(f.home, "workspaces", "SCHEMA.json");
     const next = JSON.parse(readFileSync(nextPath, "utf8"));
     delete next.repositories[0].baseCommit;
@@ -364,7 +264,7 @@ describe("explicit workspace base selection", () => {
     await fail("workspace", "remove", "SCHEMA");
   });
   it("preserves earlier confirmed fresh receipts when a later repository fails", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     const second = await createManagedRepoFixture({ defaultBranch: "other" });
     await ok("repo", "add", second.tempRepo);
     const secondRepo = readRegistry(f.home).repos.find((r) => r.id !== f.repo.id);
@@ -372,7 +272,7 @@ describe("explicit workspace base selection", () => {
     renameSync(second.tempRemote, `${second.tempRemote}.offline`);
     const error = await fail(
       "create",
-      ...args(f, "PARTIAL", "fresh-remote"),
+      ...baseArgs(f, "PARTIAL", "fresh-remote"),
       "--repo",
       secondRepo?.id as string
     );
@@ -392,27 +292,27 @@ describe("explicit workspace base selection", () => {
     checkSource(f);
   });
   it("resolves each selected repository's recorded default independently", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     const second = await createManagedRepoFixture({ defaultBranch: "develop" });
     await ok("repo", "add", second.tempRepo);
     const other = readRegistry(f.home).repos.find((repo) => repo.id !== f.repo.id);
     expect(other).toBeDefined();
-    const r = await ok("create", ...args(f, "DEFAULTS"), "--repo", other?.id as string);
+    const r = await ok("create", ...baseArgs(f, "DEFAULTS"), "--repo", other?.id as string);
     expect(r.worktrees.map((w: { base: string }) => w.base)).toEqual(["main", "develop"]);
     for (const w of r.worktrees)
       expect(git(["-C", w.path, "rev-parse", "HEAD"])).toBe(w.baseCommit);
     checkSource(f);
   });
   it("requires an explicit base if the managed default is detached", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     writeFileSync(path.join(f.repo.managedRepoPath, "HEAD"), `${f.local}\n`);
-    await fail("create", ...args(f, "DETACHED"));
-    const r = await ok("create", ...args(f, "EXPLICIT", "cached-remote", "main"));
+    await fail("create", ...baseArgs(f, "DETACHED"));
+    const r = await ok("create", ...baseArgs(f, "EXPLICIT", "cached-remote", "main"));
     expect(r.worktrees[0].baseCommit).toBe(f.cached);
     checkSource(f);
   });
   it("captures the fetched receipt honestly if the tracking ref races before CAS", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     const original = Store.writeJsonFileAtomic;
     let raced = false;
     vi.spyOn(Store, "writeJsonFileAtomic").mockImplementation((file, value) => {
@@ -429,7 +329,7 @@ describe("explicit workspace base selection", () => {
       }
       return original(file, value);
     });
-    const error = await fail("create", ...args(f, "TRACKINGRACE", "fresh-remote"));
+    const error = await fail("create", ...baseArgs(f, "TRACKINGRACE", "fresh-remote"));
     expect(error.message).toContain("changed during fresh selection");
     expect(raced).toBe(true);
     expect(
@@ -445,7 +345,7 @@ describe("explicit workspace base selection", () => {
     checkSource(f);
   });
   it("never dereferences a tracking symref installed concurrently into a user branch", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     git(["--git-dir", f.repo.managedRepoPath, "branch", "user-owned", f.cached]);
     const original = Store.writeJsonFileAtomic;
     let raced = false;
@@ -463,7 +363,7 @@ describe("explicit workspace base selection", () => {
       }
       return original(file, value);
     });
-    const r = await ok("create", ...args(f, "SYMRACE", "fresh-remote"));
+    const r = await ok("create", ...baseArgs(f, "SYMRACE", "fresh-remote"));
     expect(r.worktrees[0].baseCommit).toBe(f.fresh);
     expect(git(["--git-dir", f.repo.managedRepoPath, "rev-parse", "refs/heads/user-owned"])).toBe(
       f.cached
@@ -472,7 +372,7 @@ describe("explicit workspace base selection", () => {
     checkSource(f);
   });
   it("keeps confirmed fresh receipts and source work on cancellation before workspace mutation", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     const original = Store.writeJsonFileAtomic;
     let gated = false;
     let markReached = () => {};
@@ -491,7 +391,7 @@ describe("explicit workspace base selection", () => {
       return original(file, value);
     });
     const fiber = Effect.runFork(
-      runCreate(args(f, "CANCEL", "fresh-remote"), { interactive: false }).pipe(
+      runCreate(baseArgs(f, "CANCEL", "fresh-remote"), { interactive: false }).pipe(
         Effect.provide(NodeServices.layer)
       )
     );
@@ -529,8 +429,8 @@ describe("explicit workspace base selection", () => {
     checkSource(f);
   });
   it("uses a v3 manifest that the previous strict version contract rejects", async () => {
-    const f = await fixture();
-    await ok("create", ...args(f, "VERSION"));
+    const f = await baseFixture();
+    await ok("create", ...baseArgs(f, "VERSION"));
     const state = JSON.parse(readFileSync(path.join(f.home, "workspaces", "VERSION.json"), "utf8"));
     const old = Schema.Struct({
       version: Schema.optional(Schema.Literal(2)),
@@ -570,7 +470,7 @@ describe("explicit workspace base selection", () => {
   });
 
   it("refuses provenance when checkout contents race even though HEAD returns to the pinned commit", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     const original = Store.writeJsonFileAtomic;
     let raced = false;
     vi.spyOn(Store, "writeJsonFileAtomic").mockImplementation((file, value) => {
@@ -583,7 +483,7 @@ describe("explicit workspace base selection", () => {
       }
       return original(file, value);
     });
-    await fail("create", ...args(f, "CONTENTRACE", "fresh-remote"));
+    await fail("create", ...baseArgs(f, "CONTENTRACE", "fresh-remote"));
     const checkout = path.join(f.home, "worktrees", "CONTENTRACE", f.repo.name);
     expect(raced).toBe(true);
     expect(git(["-C", checkout, "rev-parse", "HEAD"])).toBe(f.fresh);
@@ -602,7 +502,7 @@ describe("explicit workspace base selection", () => {
   ] as const)(
     "%s dry-run=%s never lazily fetches a missing promised commit",
     async (source, dryRun) => {
-      const f = await fixture();
+      const f = await baseFixture();
       let requested = f.fresh;
       if (source === "cached-remote") {
         requested = "promised";
@@ -621,7 +521,7 @@ describe("explicit workspace base selection", () => {
       const before = readFileSync(path.join(f.home, "repos.json"));
       await fail(
         "create",
-        ...args(f, "PROMISOR", source, requested),
+        ...baseArgs(f, "PROMISOR", source, requested),
         ...(dryRun ? ["--dry-run"] : [])
       );
       delete process.env.GIT_TRACE;
@@ -639,7 +539,7 @@ describe("explicit workspace base selection", () => {
   ] as const)(
     "%s dry-run=%s refuses an owned commit with missing promised checkout blobs without network",
     async (source, dryRun) => {
-      const f = await fixture();
+      const f = await baseFixture();
       const tree = git(["-C", f.f.tempRepo, "rev-parse", `${f.fresh}^{tree}`]);
       for (const [type, oid] of [
         ["tree", tree],
@@ -682,7 +582,7 @@ describe("explicit workspace base selection", () => {
       const before = readFileSync(path.join(f.home, "repos.json"));
       const error = await fail(
         "create",
-        ...args(f, "BLOB", source, "blob-base"),
+        ...baseArgs(f, "BLOB", source, "blob-base"),
         ...(dryRun ? ["--dry-run"] : [])
       );
       delete process.env.GIT_TRACE;
@@ -695,7 +595,7 @@ describe("explicit workspace base selection", () => {
   );
 
   it("does not lazily fill missing checkout blobs after an explicit filtered fresh fetch", async () => {
-    const f = await fixture();
+    const f = await baseFixture();
     const tree = git(["-C", f.f.tempRepo, "rev-parse", `${f.fresh}^{tree}`]);
     for (const [type, oid] of [
       ["tree", tree],
@@ -728,7 +628,7 @@ describe("explicit workspace base selection", () => {
       ["extensions.partialClone", "origin"],
     ])
       git(["--git-dir", f.repo.managedRepoPath, "config", key, value]);
-    const error = await fail("create", ...args(f, "FILTERED", "fresh-remote"));
+    const error = await fail("create", ...baseArgs(f, "FILTERED", "fresh-remote"));
     expect(error.message).toContain("Required checkout objects");
     expect(error.message).toContain("not rolled back");
     expect(existsSync(path.join(f.home, "workspaces", "FILTERED.json"))).toBe(false);

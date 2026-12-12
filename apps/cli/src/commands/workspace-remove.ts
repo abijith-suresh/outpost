@@ -5,6 +5,7 @@ import type * as Path from "effect/Path";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import { verifyNewWorktreeClean } from "../application/workspace-readiness.js";
 import {
   checkedHooks,
   emptyHooks,
@@ -20,7 +21,7 @@ import {
   readOnlyGitCommand,
 } from "../child-process.js";
 import { knownWorktreesRoots, loadConfig, resolveOutpostHome } from "../config.js";
-import { domainDetails, ErrorDetailFields, reasonDetails } from "../error-details.js";
+import { domainDetails, ErrorDetailFields, reasonDetails, rewrapAs } from "../error-details.js";
 import { acquireHomeMutationLock } from "../mutation-lock.js";
 import {
   resolvePathWithinRoot,
@@ -38,14 +39,12 @@ import {
   deleteManifest,
   manifestExists,
   readManifest,
-  releaseTicketLock,
   resolveManifestWorkspacePath,
   resolveRepositoryStoragePath,
   resolveWorktreePath,
   verifyWorktreeOwnership,
 } from "../workspace-manifest.js";
 import { type AgentsRemovalPrompt, promptAgentsRemovalConsent } from "./workspace-remove-prompt.js";
-import { verifyNewWorktreeClean } from "./workspace-resume.js";
 
 export class WorkspaceRemoveError extends Schema.TaggedError<WorkspaceRemoveError>()(
   "WorkspaceRemoveError",
@@ -87,9 +86,9 @@ function partialRemovalOutput(
 }
 
 export function runWorkspaceRemove(
-  ticket: string | undefined,
-  extraArgs: ReadonlyArray<string>,
+  ticket: string,
   options: {
+    dryRun?: boolean;
     interactive: boolean;
     promptAgentsRemovalConsent?: AgentsRemovalPrompt;
   }
@@ -99,51 +98,28 @@ export function runWorkspaceRemove(
   FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
 > {
   return Effect.gen(function* () {
-    const dryRun = extraArgs.length === 1 && extraArgs[0] === "--dry-run";
-    if (!ticket || (extraArgs.length > 0 && !dryRun)) {
-      return yield* Effect.fail(
-        new WorkspaceRemoveError({
-          ...reasonDetails("invalid-arguments"),
-          message: "Usage: outpost workspace remove <ticket> [--json]",
-        })
-      );
-    }
-
+    const dryRun = options.dryRun === true;
     yield* validateSemanticIdentifier("--ticket", ticket).pipe(
-      Effect.mapError(
-        (error) => new WorkspaceRemoveError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(WorkspaceRemoveError))
     );
     yield* validatePathSegment("--ticket", ticket).pipe(
-      Effect.mapError(
-        (error) => new WorkspaceRemoveError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(WorkspaceRemoveError))
     );
 
     const fs = yield* FileSystem.FileSystem;
-    yield* validateWindowsInvocationCwd().pipe(
-      Effect.mapError(
-        (error) => new WorkspaceRemoveError({ message: error.message, ...domainDetails(error) })
-      )
-    );
+    yield* validateWindowsInvocationCwd().pipe(Effect.mapError(rewrapAs(WorkspaceRemoveError)));
     const outpostHome = yield* resolveOutpostHome();
     const mutation = dryRun
       ? undefined
       : yield* acquireHomeMutationLock(outpostHome, "workspace remove").pipe(
-          Effect.mapError(
-            (error) => new WorkspaceRemoveError({ message: error.message, ...domainDetails(error) })
-          )
+          Effect.mapError(rewrapAs(WorkspaceRemoveError))
         );
     const config = yield* loadConfig(outpostHome).pipe(
-      Effect.mapError(
-        (error) => new WorkspaceRemoveError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(WorkspaceRemoveError))
     );
 
     const hasManifest = yield* manifestExists(outpostHome, ticket).pipe(
-      Effect.mapError(
-        (error) => new WorkspaceRemoveError({ message: error.message, ...domainDetails(error) })
-      )
+      Effect.mapError(rewrapAs(WorkspaceRemoveError))
     );
 
     if (!hasManifest) {
@@ -154,12 +130,7 @@ export function runWorkspaceRemove(
           const ticketDir = ticketDirResult.success;
           const dirExists = yield* fs
             .exists(ticketDir)
-            .pipe(
-              Effect.mapError(
-                (error) =>
-                  new WorkspaceRemoveError({ message: error.message, ...domainDetails(error) })
-              )
-            );
+            .pipe(Effect.mapError(rewrapAs(WorkspaceRemoveError)));
 
           if (dirExists) {
             return yield* Effect.fail(
@@ -180,14 +151,9 @@ export function runWorkspaceRemove(
     }
 
     const result = yield* Effect.scoped(
-      Effect.acquireRelease(
-        dryRun
-          ? Effect.void
-          : acquireTicketLock(outpostHome, ticket).pipe(Effect.mapError(toMapError)),
-        () =>
-          dryRun
-            ? Effect.void
-            : releaseTicketLock(outpostHome, ticket).pipe(Effect.catch(() => Effect.void))
+      (dryRun
+        ? Effect.void
+        : acquireTicketLock(outpostHome, ticket).pipe(Effect.mapError(toMapError))
       ).pipe(
         Effect.flatMap(() =>
           Effect.gen(function* () {
