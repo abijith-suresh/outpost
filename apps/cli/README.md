@@ -4,11 +4,19 @@ CLI for managing local Git repository workspaces. Bootstrap multiple repos into 
 
 ## Install
 
+Until `1.0.0` is published to `latest`, install `@dev`:
+
 ```bash
-npm install -g @abijith-suresh/outpost
+npm install -g @abijith-suresh/outpost@dev
 ```
 
-**Requirements:** Node.js >= 24.19.0, npm, and Git available on PATH. On Windows PowerShell, use `npm.cmd` and `outpost.cmd` if execution policy blocks `.ps1` shims.
+On Windows PowerShell, use `npm.cmd` and `outpost.cmd` if execution policy blocks `.ps1` shims:
+
+```powershell
+npm.cmd install -g @abijith-suresh/outpost@dev
+```
+
+**Requirements:** Node.js >= 24.19.0, npm, and Git available on PATH. The quick start and command examples below require `@dev` (or `1.0.0+`); pre-1.0 (`0.0.x`) releases on `latest` predate `outpost new`, `outpost manage`, and newer workflow flags.
 
 ## Quick start
 

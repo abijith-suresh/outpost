@@ -9,18 +9,20 @@ the same workspace by ticket.
 
 Use Node.js 24.19.0 or newer and system Git on your PATH.
 
-```sh
-npm i -g @abijith-suresh/outpost
-```
-
-Install the latest dev build from `main` with
+Until `1.0.0` is published to `latest`, install `@dev`. The Quick start and
+manager workflows below require `@dev` (or `1.0.0+`); pre-1.0 (`0.0.x`) builds on
+`latest` predate `outpost new` and `outpost manage`.
 
 ```sh
-npm i -g @abijith-suresh/outpost@dev
+npm install -g @abijith-suresh/outpost@dev
 ```
 
 On Windows PowerShell, use `npm.cmd` and `outpost.cmd` if execution policy
-blocks `.ps1` shims.
+blocks `.ps1` shims:
+
+```powershell
+npm.cmd install -g @abijith-suresh/outpost@dev
+```
 
 ## Quick start
 
