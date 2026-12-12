@@ -28,7 +28,7 @@ import { verifyInstalledRuntime } from "./runtime-dependencies.mjs";
 import { verifySettingsWorkflow } from "./settings-smoke.mjs";
 
 const require = createRequire(import.meta.url);
-const { version } = require("../package.json");
+const { engines, version } = require("../package.json");
 const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const smokeRoot = mkdtempSync(join(tmpdir(), "outpost smoke-"));
 const packDir = join(smokeRoot, "pack");
@@ -226,7 +226,7 @@ try {
   const installedManifest = JSON.parse(
     readFileSync(join(installedPackage, "package.json"), "utf8")
   );
-  assert.deepEqual(installedManifest.engines, { node: ">=24.19.0" });
+  assert.deepEqual(installedManifest.engines, engines);
   assert.equal(Object.keys(installedManifest.dependencies).length, 4);
   assert.equal(installedManifest.dependencies.ajv, undefined);
   const locations = runInstalled(["skill", "path", "--json"]);

@@ -2,6 +2,7 @@ import { NodeServices } from "@effect/platform-node";
 import { Effect, Exit } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import { describe, expect, it, vi } from "vitest";
+import { formatCommandUsageLine, requireCommand } from "../src/command-spec.ts";
 import { runCreate } from "../src/commands/create.ts";
 import * as CreatePrompt from "../src/commands/create-prompt.ts";
 import * as WorkspaceManifest from "../src/workspace-manifest.ts";
@@ -14,6 +15,7 @@ import {
   currentCommit,
   existsSync,
   localRepoId,
+  makeRepoRecord,
   mkdirSync,
   path,
   pushBranch,
@@ -23,9 +25,13 @@ import {
   runCli,
   setupAfterEach,
   writeFileSync,
+  writeRegistry,
 } from "./helpers.ts";
 
 setupAfterEach();
+
+// Usage errors must be rendered from the registry, never from a hand-kept copy.
+const createUsage = formatCommandUsageLine(requireCommand(["create"]), false);
 
 describe("run", () => {
   it("creates worktrees for repeated --repo selections", async () => {
@@ -161,7 +167,7 @@ describe("run", () => {
     expect(exitCode).toBe(1);
     expect(errorSpy).toHaveBeenNthCalledWith(
       1,
-      "Usage: outpost create [--remote <name>] --ticket <id> --type <branch-type> [--repo <id> ...] [--tag <tag> ...] [--base-source <source>] [--base <ref>] [--reuse-branch <name>] [--dry-run]\n--type is required.\nAt least one --repo or --tag is required."
+      [createUsage, "--type is required.", "At least one --repo or --tag is required."].join("\n")
     );
   });
 
@@ -183,8 +189,9 @@ describe("run", () => {
     expect(exitCode).toBe(1);
     expect(errorSpy).toHaveBeenNthCalledWith(
       1,
-      "Usage: outpost create [--remote <name>] --ticket <id> --type <branch-type> [--repo <id> ...] [--tag <tag> ...] [--base-source <source>] [--base <ref>] [--reuse-branch <name>] [--dry-run]\n--base-source must be local, cached-remote or fresh-remote."
+      `${createUsage}\n--base-source must be local, cached-remote or fresh-remote.`
     );
+    expect(errorSpy.mock.calls[0]?.[0]).toContain("[--remote <name>]");
   });
 
   it("rejects create ticket values with path separators", async () => {
@@ -380,94 +387,35 @@ describe("run", () => {
     }
   });
 
-  it("rejects ticket with path separator during interactive prompt", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-
-    const stdinDescriptor = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
-    const stdoutDescriptor = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
-
-    Object.defineProperty(process.stdin, "isTTY", {
-      configurable: true,
-      value: true,
-    });
-    Object.defineProperty(process.stdout, "isTTY", {
-      configurable: true,
-      value: true,
-    });
-
-    vi.spyOn(CreatePrompt, "promptForMissingCreateArgs").mockResolvedValue({
+  it.each([
+    {
+      input: "a ticket with a path separator",
       ticket: "ticket/with/slash",
       type: "feat",
-      repoIds: [localRepoId(alpha.tempRemote)],
-    });
-
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    try {
-      const exitCode = await runCli(["create"]);
-
-      expect(exitCode).toBe(1);
-      expect(errorSpy).toHaveBeenNthCalledWith(1, "--ticket may not contain path separators.");
-    } finally {
-      restoreTtyProperty(process.stdin, stdinDescriptor);
-      restoreTtyProperty(process.stdout, stdoutDescriptor);
-    }
-  });
-
-  it("rejects type with path separator during interactive prompt", async () => {
-    const tempHome = createTempDir("outpost-test-");
-    process.env.OUTPOST_HOME = tempHome;
-
-    await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
-
-    const stdinDescriptor = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
-    const stdoutDescriptor = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
-
-    Object.defineProperty(process.stdin, "isTTY", {
-      configurable: true,
-      value: true,
-    });
-    Object.defineProperty(process.stdout, "isTTY", {
-      configurable: true,
-      value: true,
-    });
-
-    vi.spyOn(CreatePrompt, "promptForMissingCreateArgs").mockResolvedValue({
+      error: "--ticket may not contain path separators.",
+    },
+    {
+      input: "a type with a path separator",
       ticket: "TICKET-456",
       type: "feat/something",
-      repoIds: [localRepoId(alpha.tempRemote)],
-    });
-
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    try {
-      const exitCode = await runCli(["create"]);
-
-      expect(exitCode).toBe(1);
-      expect(errorSpy).toHaveBeenNthCalledWith(1, "--type may not contain path separators.");
-    } finally {
-      restoreTtyProperty(process.stdin, stdinDescriptor);
-      restoreTtyProperty(process.stdout, stdoutDescriptor);
-    }
-  });
-
-  it("rejects invalid branch names from an interactive prompt", async () => {
+      error: "--type may not contain path separators.",
+    },
+    {
+      input: "an invalid branch name",
+      ticket: "VALID-123",
+      type: "feat test",
+      error: "Invalid create branch name: feat test/VALID-123",
+    },
+  ])("rejects $input from an interactive prompt", async ({ ticket, type, error }) => {
     const tempHome = createTempDir("outpost-test-");
     process.env.OUTPOST_HOME = tempHome;
 
     await runCli(["init"]);
-
-    const alpha = await createManagedRepoFixture({ defaultBranch: "main" });
-    await runCli(["repo", "add", alpha.tempRepo]);
+    // Prompted values are validated before any repository is touched, so a
+    // registered record without storage is enough to reach the prompt.
+    writeRegistry(tempHome, [
+      makeRepoRecord({ id: "alpha", managedRepoPath: path.join(tempHome, "repos", "alpha.git") }),
+    ]);
 
     const stdinDescriptor = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
     const stdoutDescriptor = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
@@ -481,11 +429,9 @@ describe("run", () => {
       value: true,
     });
 
-    vi.spyOn(CreatePrompt, "promptForMissingCreateArgs").mockResolvedValue({
-      ticket: "VALID-123",
-      type: "feat test",
-      repoIds: [localRepoId(alpha.tempRemote)],
-    });
+    const promptSpy = vi
+      .spyOn(CreatePrompt, "promptForMissingCreateArgs")
+      .mockResolvedValue({ ticket, type, repoIds: ["alpha"] });
 
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
@@ -493,10 +439,9 @@ describe("run", () => {
       const exitCode = await runCli(["create"]);
 
       expect(exitCode).toBe(1);
-      expect(errorSpy).toHaveBeenNthCalledWith(
-        1,
-        "Invalid create branch name: feat test/VALID-123"
-      );
+      expect(promptSpy).toHaveBeenCalledTimes(1);
+      expect(errorSpy).toHaveBeenNthCalledWith(1, error);
+      expect(existsSync(path.join(tempHome, "worktrees", ticket))).toBe(false);
     } finally {
       restoreTtyProperty(process.stdin, stdinDescriptor);
       restoreTtyProperty(process.stdout, stdoutDescriptor);
