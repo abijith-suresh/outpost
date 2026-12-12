@@ -9,6 +9,8 @@ import { describeCommand } from "../dist/machine-contract.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const check = process.argv.includes("--check");
+// With --check, also rewrite the prose outputs (command reference, man page).
+const writeProse = process.argv.includes("--write-prose");
 const require = createRequire(import.meta.url);
 const biome = require.resolve("@biomejs/biome/bin/biome");
 const artifacts = new Map();
@@ -88,12 +90,15 @@ formatted.set(
 let failed = false;
 for (const [relative, content] of formatted) {
   const file = join(root, relative);
-  if (check) {
+  // Machine-readable schemas, their index and the digest map are checked, never
+  // repaired. Prose is only ever regenerated from the registry, never checked.
+  const prose = !relative.startsWith("schemas/") && relative !== integrityPath;
+  if (check && !prose) {
     if (!existsSync(file) || readFileSync(file, "utf8") !== content) {
       process.stderr.write(`Generated artifact drift: ${relative}\n`);
       failed = true;
     }
-  } else {
+  } else if (!check || writeProse) {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, content);
   }

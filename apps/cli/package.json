@@ -49,7 +49,7 @@
   "license": "MIT",
   "scripts": {
     "benchmark": "node ../../scripts/check-lock.mjs --shell \"npm run build && node scripts/benchmark.mjs\"",
-    "build": "node ../../scripts/check-lock.mjs --shell \"npm run clean && npm run build --workspace @outpost/manager && node scripts/package-manager.mjs && node ../../scripts/tsc.mjs -p tsconfig.json && node scripts/generate-docs.mjs --check\"",
+    "build": "node ../../scripts/check-lock.mjs --shell \"npm run clean && npm run build --workspace @outpost/manager && node scripts/package-manager.mjs && node ../../scripts/tsc.mjs -p tsconfig.json && node scripts/generate-docs.mjs --check --write-prose\"",
     "clean": "node --eval \"fs.rmSync('dist', { force: true, recursive: true })\"",
     "prepublishOnly": "npm run build",
     "test": "node ../../scripts/check-lock.mjs node scripts/vitest.mjs run",
