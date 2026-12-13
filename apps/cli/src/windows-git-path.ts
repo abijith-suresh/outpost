@@ -1,11 +1,10 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
 import { invocationCwd } from "./application/context.js";
-import { ErrorDetailFields, reasonDetails } from "./error-details.js";
+import { reasonDetails } from "./error-reasons.js";
+import { OutpostError } from "./outpost-error.js";
 import { resolveCanonicalPath } from "./path-safety.js";
-import { isWindowsLocalPath, resolveLocalRemoteTransportPath } from "./remote-identity.js";
 
 // Git for Windows v2.56.0.windows.2 setup.c explicit GIT_DIR startup uses strlen(GIT_DIR) >
 // PATH_MAX - 40. MinGW's default PATH_MAX is 260 (crt/limits.h).
@@ -17,14 +16,6 @@ export const WINDOWS_GIT_CWD_UNITS = 258;
 // Linked-worktree bootstrap opens /HEAD, /commondir and optionally /config.worktree
 // before configuration enables long paths. Reserve the longest suffix (16) + NUL.
 export const WINDOWS_GIT_ADMIN_UNITS = 260 - 16 - 1;
-
-export class WindowsGitPathError extends Schema.TaggedError<WindowsGitPathError>()(
-  "WindowsGitPathError",
-  {
-    ...ErrorDetailFields,
-    message: Schema.String,
-  }
-) {}
 
 export type WindowsGitPathKind = "gitdir" | "cwd" | "administrative-directory";
 
@@ -41,7 +32,7 @@ export function validateWindowsGitPathLength(value: string, kind: WindowsGitPath
   return count <= budget
     ? Effect.void
     : Effect.fail(
-        new WindowsGitPathError({
+        new OutpostError({
           ...reasonDetails("invalid-arguments"),
           action:
             "Run from a shorter user-owned current directory, or choose a shorter user-owned Outpost home for new repositories or worktreesRoot for future workspaces. Preserve the original home and paths to inspect existing work; Outpost does not move them.",
@@ -71,49 +62,6 @@ export function validateWindowsGitPath(
 /** Git without -C inherits this cwd even when --git-dir is absolute. */
 export function validateWindowsInvocationCwd(platform: NodeJS.Platform = process.platform) {
   return Effect.flatMap(invocationCwd, (cwd) => validateWindowsGitPath(cwd, "cwd", platform));
-}
-
-export function validateWindowsManagedGitDir(
-  value: string,
-  platform: NodeJS.Platform = process.platform
-) {
-  return validateWindowsGitPath(value, "gitdir", platform);
-}
-
-/** Local transport launches upload-pack in the canonical source directory. */
-export function validateWindowsLocalTransport(
-  remoteUrl: string,
-  sourceRepoPath: string,
-  platform: NodeJS.Platform = process.platform
-) {
-  if (platform !== "win32") return Effect.void;
-  return resolveLocalRemoteTransportPath(remoteUrl, sourceRepoPath).pipe(
-    Effect.flatMap((local) =>
-      local === undefined ? Effect.void : validateWindowsGitPath(local, "cwd", platform)
-    )
-  );
-}
-
-/** Existing clone transports are Git configuration, not new repository import identities.
- * Only local syntax launches upload-pack from a user path that needs a cwd budget.
- */
-export function validateWindowsConfiguredTransport(
-  transport: string,
-  anchor: string,
-  platform: NodeJS.Platform = process.platform
-) {
-  if (platform !== "win32") return Effect.void;
-  if (/^file:\/\//i.test(transport))
-    return validateWindowsLocalTransport(transport, anchor, platform);
-  const drive = isWindowsLocalPath(transport, "win32");
-  const colon = transport.indexOf(":");
-  const separator = transport.search(/[\\/]/);
-  // URL, SCP and configured remote-helper syntax are non-local. Git validates their transport.
-  if (!drive && colon >= 0 && (separator < 0 || colon < separator)) return Effect.void;
-  return Effect.gen(function* () {
-    const path = yield* Path.Path;
-    yield* validateWindowsGitPath(path.resolve(anchor, transport), "cwd", platform);
-  });
 }
 
 /** Creation/removal children export the checkout's .git path, not its resolved admin directory. */
@@ -163,7 +111,7 @@ export function validateWindowsWorktreePlan(
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    yield* validateWindowsManagedGitDir(managed, platform);
+    yield* validateWindowsGitPath(managed, "gitdir", platform);
     yield* validateWindowsCheckout(checkout, platform);
     const adminRoot = path.join(managed, "worktrees");
     const parent = path.dirname(
@@ -181,32 +129,5 @@ export function validateWindowsWorktreePlan(
       "administrative-directory"
     );
     yield* validateWindowsGitPathLength(path.resolve(candidate), "administrative-directory");
-  });
-}
-
-/** Existing records remain readable; removal validates the actual Git back-pointer. */
-export function validateWindowsExistingWorktree(
-  managed: string,
-  checkout: string,
-  platform: NodeJS.Platform = process.platform,
-  gitfileContents?: string
-) {
-  if (platform !== "win32") return Effect.void;
-  return Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    yield* validateWindowsManagedGitDir(managed, platform);
-    yield* validateWindowsCheckout(checkout, platform);
-    const file = path.join(checkout, ".git");
-    if (gitfileContents !== undefined || (yield* fs.exists(file))) {
-      const text = gitfileContents ?? (yield* fs.readFileString(file));
-      const match = /^gitdir:\s*(.+)\s*$/m.exec(text);
-      if (match?.[1])
-        yield* validateWindowsGitPath(
-          path.resolve(checkout, match[1]),
-          "administrative-directory",
-          platform
-        );
-    }
   });
 }

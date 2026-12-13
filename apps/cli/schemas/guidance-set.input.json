@@ -11,7 +11,8 @@
         "file": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           },
           "minItems": 1,
           "maxItems": 1
@@ -22,8 +23,7 @@
     "options": {
       "type": "object",
       "additionalProperties": false,
-      "properties": {},
-      "required": []
+      "properties": {}
     }
   }
 }

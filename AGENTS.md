@@ -4,16 +4,20 @@ A local Git workspace CLI for coding agents.
 
 ## The Project
 
-Outpost creates deterministic ticket workspaces across repositories using Git worktrees. Coding agents use it to start, inspect, resume and remove ticket work. Outpost preserves state it cannot prove it owns. Humans can start a local manager UI explicitly.
+Outpost is an agent-first local wrapper for system Git. A user asks an agent to "Create TCK-1234 for pricing-service and user-service"; the agent uses the bundled skill to run one noninteractive command that creates a ticket folder with one new branch and worktree per repository, and the user opens that folder. Agents also check status and remove tickets. Outpost preserves state it cannot prove it owns. Humans can start a local manager UI explicitly.
 
 ## Non-negotiables
 
 - Prove ownership and check every member before mutating a workspace. Refuse to delete, overwrite or adopt unverified state.
-- Fetch during workspace creation only for an explicit fresh base. Dry runs never fetch or mutate state.
-- Refuse to remove dirty worktrees. Require explicit interactive approval before deleting modified or foreign workspace guidance.
+- Managed repositories only. Registration persists a credential-free remote URL, an id and settings; it never clones, fetches or depends on the source clone afterwards.
+- Every online create fetches the selected base first and never falls back silently. `--offline` uses cached bases only. Dry runs never fetch or mutate state. Outpost never pushes or deletes remote branches.
+- New branches never reset, adopt or track an existing branch.
+- Removal refuses uncommitted, untracked and ignored files and modified guidance unless the agent passes `--force` after the user approves. `--force` never overrides locked, foreign or unconfirmed worktrees, never deletes a folder recursively and never authorizes branch deletion.
+- Delete a ticket branch only when its exact tip is contained in a base fetched during that removal, or when the user approves that exact tip. Otherwise keep it and keep its record.
+- Outpost never prompts. The skill handles natural language, discovery and consent.
 - Unregistering a repository preserves its storage, branches and objects.
 - Settings apply to future workspaces. Existing roots, membership and guidance stay in place.
-- Version persisted state so older writers refuse formats they cannot safely update.
+- Version persisted state. Refuse unsupported formats without touching them; no migrations.
 - Keep ordinary CLI commands daemon-free. Start the manager only on explicit foreground invocation.
 - Use system Git. Ship no native dependencies.
 - Support native Windows with canonical path budgets checked before mutation.
@@ -23,13 +27,13 @@ Outpost creates deterministic ticket workspaces across repositories using Git wo
 
 ## Terms
 
-- **Repository**. An Outpost-owned managed mirror or a registered local clone whose storage is borrowed.
+- **Repository**. A registered remote with an Outpost-owned bare store, created lazily on first use and shared across tickets.
 - **Workspace / ticket**. A ticket names a workspace containing one Git worktree per selected repository.
 - **Member**. One repository's worktree and branch in a workspace.
-- **Base**. The starting commit for a new branch, selected from a local ref or commit, a cached remote branch, or an explicitly fetched remote branch.
-- **Manifest**. The versioned workspace record that freezes the root, member identities, paths and original base provenance.
+- **Base**. The remote branch a ticket branch starts from: an explicit `--base`, the repository default or the remote HEAD, fetched on create.
+- **Manifest**. The versioned ticket record of the root, branch, members, their bases and starting commits, and member state (pending, active, retained).
 - **Workspace AGENTS.md**. Generated per-workspace guidance with the ticket, member layout and an ownership marker. This repository's agent brief is maintained separately.
-- **Manager**. The foreground, loopback-only browser UI for recorded inventory, repository registration and settings.
+- **Manager**. The foreground, loopback-only browser UI for recorded inventory, repository registration, workspace creation and status checks, and settings. Removal stays in the CLI.
 
 ## Issues
 

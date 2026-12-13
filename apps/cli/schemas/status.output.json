@@ -1,0 +1,484 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "enum": [true]
+        },
+        "command": {
+          "type": "string",
+          "enum": ["status"]
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "ticket": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "branch": {
+              "type": "string"
+            },
+            "createdAt": {
+              "type": "string"
+            },
+            "ready": {
+              "type": "boolean"
+            },
+            "agents": {
+              "type": "string",
+              "enum": ["missing", "generated", "modified"]
+            },
+            "members": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": ["pending", "active", "retained"]
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "store": {
+                    "type": "string"
+                  },
+                  "worktree": {
+                    "type": "string",
+                    "enum": ["present", "missing", "foreign", "unknown", "none"]
+                  },
+                  "locked": {
+                    "type": "boolean"
+                  },
+                  "expectedBranch": {
+                    "type": "string"
+                  },
+                  "branch": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "head": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "branchTip": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "base": {
+                    "type": "object",
+                    "properties": {
+                      "branch": {
+                        "type": "string"
+                      },
+                      "commit": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["branch", "commit"],
+                    "additionalProperties": true
+                  },
+                  "changes": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "staged": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "unstaged": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "untracked": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "conflicted": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "ignored": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": ["staged", "unstaged", "untracked", "conflicted", "ignored"],
+                        "additionalProperties": true
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "blockers": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "unconfirmed",
+                            "missing",
+                            "foreign",
+                            "unknown",
+                            "detached",
+                            "wrong-branch",
+                            "worktree-removed",
+                            "untrusted"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["code", "message"],
+                      "additionalProperties": true
+                    }
+                  }
+                },
+                "required": [
+                  "id",
+                  "state",
+                  "path",
+                  "store",
+                  "worktree",
+                  "locked",
+                  "expectedBranch",
+                  "branch",
+                  "head",
+                  "branchTip",
+                  "base",
+                  "changes",
+                  "blockers"
+                ],
+                "additionalProperties": true
+              }
+            }
+          },
+          "required": ["ticket", "path", "branch", "createdAt", "ready", "agents", "members"],
+          "additionalProperties": true
+        },
+        "exitCode": {
+          "type": "number",
+          "enum": [0]
+        }
+      },
+      "required": ["ok", "command", "data", "exitCode"],
+      "additionalProperties": true
+    },
+    {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "enum": [false]
+        },
+        "command": {
+          "type": "string",
+          "enum": ["status"]
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "ticket": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "branch": {
+              "type": "string"
+            },
+            "createdAt": {
+              "type": "string"
+            },
+            "ready": {
+              "type": "boolean"
+            },
+            "agents": {
+              "type": "string",
+              "enum": ["missing", "generated", "modified"]
+            },
+            "members": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": ["pending", "active", "retained"]
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "store": {
+                    "type": "string"
+                  },
+                  "worktree": {
+                    "type": "string",
+                    "enum": ["present", "missing", "foreign", "unknown", "none"]
+                  },
+                  "locked": {
+                    "type": "boolean"
+                  },
+                  "expectedBranch": {
+                    "type": "string"
+                  },
+                  "branch": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "head": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "branchTip": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "base": {
+                    "type": "object",
+                    "properties": {
+                      "branch": {
+                        "type": "string"
+                      },
+                      "commit": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["branch", "commit"],
+                    "additionalProperties": true
+                  },
+                  "changes": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "staged": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "unstaged": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "untracked": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "conflicted": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "ignored": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": ["staged", "unstaged", "untracked", "conflicted", "ignored"],
+                        "additionalProperties": true
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "blockers": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "unconfirmed",
+                            "missing",
+                            "foreign",
+                            "unknown",
+                            "detached",
+                            "wrong-branch",
+                            "worktree-removed",
+                            "untrusted"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["code", "message"],
+                      "additionalProperties": true
+                    }
+                  }
+                },
+                "required": [
+                  "id",
+                  "state",
+                  "path",
+                  "store",
+                  "worktree",
+                  "locked",
+                  "expectedBranch",
+                  "branch",
+                  "head",
+                  "branchTip",
+                  "base",
+                  "changes",
+                  "blockers"
+                ],
+                "additionalProperties": true
+              }
+            }
+          },
+          "required": ["ticket", "path", "branch", "createdAt", "ready", "agents", "members"],
+          "additionalProperties": true
+        },
+        "exitCode": {
+          "type": "number",
+          "enum": [1]
+        }
+      },
+      "required": ["ok", "command", "data", "exitCode"],
+      "additionalProperties": true
+    },
+    {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "enum": [false]
+        },
+        "command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "enum": [
+                "INVALID_ARGUMENT",
+                "UNKNOWN_COMMAND",
+                "CREATE_FAILED",
+                "STATUS_FAILED",
+                "LIST_FAILED",
+                "REMOVE_FAILED",
+                "REPO_ADD_FAILED",
+                "REPO_LIST_FAILED",
+                "REPO_SET_FAILED",
+                "REPO_REMOVE_FAILED",
+                "CONFIG_FAILED",
+                "GUIDANCE_FAILED",
+                "DOCTOR_FAILED"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "lock-held",
+                "dirty-worktree",
+                "repo-missing",
+                "repo-exists",
+                "repo-in-use",
+                "ambiguous-remote",
+                "workspace-missing",
+                "workspace-exists",
+                "branch-exists",
+                "fetch-failed",
+                "base-missing",
+                "unsupported-state",
+                "invalid-arguments",
+                "invalid-state",
+                "operation-failed"
+              ]
+            },
+            "retryable": {
+              "type": "boolean"
+            },
+            "action": {
+              "type": "string"
+            }
+          },
+          "required": ["code", "message", "reason", "retryable", "action"],
+          "additionalProperties": true
+        },
+        "exitCode": {
+          "type": "number",
+          "enum": [1]
+        }
+      },
+      "required": ["ok", "command", "error", "exitCode"],
+      "additionalProperties": true
+    }
+  ]
+}

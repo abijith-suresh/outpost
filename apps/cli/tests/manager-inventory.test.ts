@@ -1,238 +1,163 @@
-import { link, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
+import { symlinkSync } from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
-import { afterEach, expect, it, vi } from "vitest";
-import { ApplicationInvocation } from "../src/application/context.js";
-import { RecordedFiles, RecordedInventory } from "../src/application/inventory.js";
-import { setInstructions } from "../src/application/settings.js";
-import { runInit } from "../src/commands/init.js";
+import { expect, it } from "vitest";
+import { ApplicationInvocation } from "../src/application/context.ts";
+import { RecordedInventory, setExtraInstructions } from "../src/application/inventory.ts";
+import {
+  createRemote,
+  createTempDir,
+  existsSync,
+  mkdirSync,
+  ok,
+  path,
+  preserved,
+  readFileSync,
+  readJson,
+  setupAfterEach,
+  snapshot,
+  useHome,
+  writeFileSync,
+} from "./helpers.ts";
 
-const homes: string[] = [];
-const run = <A, E, R>(effect: Effect.Effect<A, E, R>, home: string) =>
-  Effect.runPromise(
-    effect.pipe(
+setupAfterEach();
+
+const run = <A, E>(effect: Effect.Effect<A, E, never>) => Effect.runPromise(effect);
+const read = (inventory: RecordedInventory) =>
+  run(inventory.read().pipe(Effect.provide(NodeServices.layer)));
+const guarded = (home: string, inventory: RecordedInventory, revision: string, text: string) =>
+  run(
+    setExtraInstructions(text).pipe(
       Effect.provideService(ApplicationInvocation, {
         home,
-        cwd: home,
+        cwd: path.dirname(home),
         environment: { ...process.env },
+        beforeMutation: inventory.checkRevision(revision),
       }),
       Effect.provide(NodeServices.layer)
-    ) as Effect.Effect<A, E>
+    )
   );
-async function fixture() {
-  const home = await mkdtemp(path.join(tmpdir(), "om-"));
-  homes.push(home);
-  await run(runInit(), home);
-  return home;
-}
-afterEach(async () => {
-  for (const home of homes.splice(0)) await rm(home, { recursive: true, force: true });
+const manifest = (ticket: string, root: string) => ({
+  version: 9,
+  ticket,
+  branch: `feat/${ticket}`,
+  root,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  members: [
+    {
+      id: "api",
+      remoteUrl: "file:///nowhere/api.git",
+      base: "main",
+      baseCommit: "a".repeat(40),
+      state: "active",
+    },
+  ],
 });
-it("reads recorded metadata without changing source state or consulting an external root", async () => {
-  const home = await fixture();
-  const file = path.join(home, "config.json");
-  const before = await readFile(file);
-  const times = await stat(file, { bigint: true });
-  const inventory = new RecordedInventory(await RecordedFiles.open(home));
-  const first = await run(inventory.read(), home);
-  const second = await run(inventory.read(), home);
-  expect(first.state).toBe("ok");
+
+it("reads a missing home as uninitialized without creating it", async () => {
+  const home = useHome();
+  const view = await read(new RecordedInventory(home));
+  expect(view).toMatchObject({ state: "uninitialized", repositories: [], workspaces: [] });
+  expect(view.revision).toMatch(/^[0-9a-f]{64}$/);
+  expect(existsSync(home)).toBe(false);
+});
+
+it("lists recorded repositories and manifests without changing any file", async () => {
+  const home = useHome();
+  const remote = createRemote("api");
+  await ok("repo", "add", remote.url, "--tag", "backend");
+  mkdirSync(path.join(home, "workspaces"));
+  writeFileSync(
+    path.join(home, "workspaces", "T-1.json"),
+    JSON.stringify(manifest("T-1", path.join(home, "worktrees")))
+  );
+  writeFileSync(path.join(home, "workspaces", "OLD.json"), JSON.stringify({ version: 8 }));
+  const before = snapshot(home);
+  const inventory = new RecordedInventory(home);
+  const first = await read(inventory);
+  const second = await read(inventory);
   expect(second.revision).toBe(first.revision);
-  expect(first.revision).toMatch(/^[0-9a-f-]{36}$/);
-  expect(await readFile(file)).toEqual(before);
-  expect((await stat(file, { bigint: true })).mtimeNs).toBe(times.mtimeNs);
-});
-it("rejects stale revisions inside the existing home lock before a write", async () => {
-  const home = await fixture();
-  const inventory = new RecordedInventory(await RecordedFiles.open(home));
-  const old = await run(inventory.read(), home);
-  await run(setInstructions("newer CLI instructions"), home);
-  const preserved = await readFile(path.join(home, "config.json"));
-  const ctx = {
-    home,
-    cwd: home,
-    environment: { ...process.env },
-    beforeMutation: inventory.checkRevision(old.revision).pipe(Effect.asVoid),
-  };
-  await expect(
-    Effect.runPromise(
-      setInstructions("stale browser text").pipe(
-        Effect.provideService(ApplicationInvocation, ctx),
-        Effect.provide(NodeServices.layer)
-      )
-    )
-  ).rejects.toThrow("State changed");
-  expect(await readFile(path.join(home, "config.json"))).toEqual(preserved);
-});
-it("allows unchanged revisions while the operation owns the home lock", async () => {
-  const home = await fixture();
-  const inventory = new RecordedInventory(await RecordedFiles.open(home));
-  const old = await run(inventory.read(), home);
-  await Effect.runPromise(
-    setInstructions("valid browser text").pipe(
-      Effect.provideService(ApplicationInvocation, {
-        home,
-        cwd: home,
-        environment: { ...process.env },
-        beforeMutation: inventory.checkRevision(old.revision).pipe(Effect.asVoid),
-      }),
-      Effect.provide(NodeServices.layer)
-    )
-  );
-  expect(JSON.parse(await readFile(path.join(home, "config.json"), "utf8")).extraInstructions).toBe(
-    "valid browser text"
-  );
-});
-it("refuses redirected or hardlinked metadata instead of reading an external file", async () => {
-  const home = await fixture();
-  const outside = await mkdtemp(path.join(tmpdir(), "outside-"));
-  homes.push(outside);
-  const sentinel = path.join(outside, "sentinel");
-  await writeFile(sentinel, "private external bytes");
-  await rm(path.join(home, "repos.json"));
-  await symlink(sentinel, path.join(home, "repos.json"));
-  const files = await RecordedFiles.open(home);
-  await expect(files.capture()).rejects.toThrow();
-  await rm(path.join(home, "repos.json"));
-  await link(sentinel, path.join(home, "repos.json"));
-  await expect(files.capture()).rejects.toThrow();
-  expect(await readFile(sentinel, "utf8")).toBe("private external bytes");
-});
-it("opening a missing home does not initialize it", async () => {
-  const home = await mkdtemp(path.join(tmpdir(), "om-"));
-  homes.push(home);
-  const missing = path.join(home, "missing");
-  const files = await RecordedFiles.open(missing);
-  expect((await files.capture()).fingerprint).toBe("uninitialized");
-  await expect(stat(missing)).rejects.toThrow();
-});
-it("refuses an over-bound metadata file and a replaced pinned home without initialization or repair", async () => {
-  const home = await fixture();
-  const files = await RecordedFiles.open(home);
-  await writeFile(path.join(home, "repos.json"), " ".repeat(1048577));
-  await expect(files.capture()).rejects.toThrow();
-  const moved = home + "-moved";
-  homes.push(moved);
-  const fs = await import("node:fs/promises");
-  await fs.rename(home, moved);
-  await fs.mkdir(home);
-  await expect(files.capture()).rejects.toThrow();
+  expect(first.state).toBe("ok");
+  expect(first.repositories).toMatchObject([
+    {
+      id: "api",
+      remoteUrl: remote.url,
+      baseBranch: null,
+      tags: ["backend"],
+      storeInitialized: false,
+    },
+  ]);
+  expect(first.workspaces).toMatchObject([
+    { ticket: "OLD", state: "invalid", message: expect.stringContaining("version 8") },
+    {
+      ticket: "T-1",
+      state: "recorded",
+      branch: "feat/T-1",
+      path: path.join(home, "worktrees", "T-1"),
+      members: [{ id: "api", state: "active", base: "main" }],
+    },
+  ]);
+  const handle = first.repositories[0]?.handle ?? "";
+  expect(handle).toMatch(/^[0-9a-f-]{36}$/);
+  expect(inventory.resolve(handle, "repo")).toBe("api");
+  expect(inventory.resolve(handle, "workspace")).toBeUndefined();
+  preserved(before);
 });
 
-it("binds a submitted revision before a concurrent polling read changes the current fingerprint", async () => {
-  const home = await fixture();
-  const files = await RecordedFiles.open(home);
-  const inventory = new RecordedInventory(files);
-  const prior = await run(inventory.read(), home);
-  await run(setInstructions("completed concurrent CLI edit"), home);
-  let resume!: () => void;
-  let began!: () => void;
-  const started = new Promise<void>((resolve) => {
-    began = resolve;
-  });
-  const gate = new Promise<void>((resolve) => {
-    resume = resolve;
-  });
-  const capture = files.capture.bind(files);
-  const spy = vi.spyOn(files, "capture").mockImplementationOnce(async () => {
-    began();
-    await gate;
-    return capture();
-  });
-  const guarded = run(inventory.checkRevision(prior.revision), home);
-  const refused = expect(guarded).rejects.toThrow("State changed");
-  await started;
-  await run(inventory.read(), home);
-  resume();
-  await refused;
-  spy.mockRestore();
+it("changes the revision for config, registry and manifest bytes but not for the lock", async () => {
+  const home = useHome();
+  const inventory = new RecordedInventory(home);
+  const revisions = [(await read(inventory)).revision];
+  await ok("repo", "add", createRemote("api").url);
+  revisions.push((await read(inventory)).revision);
+  await ok("config", "set", "worktreesRoot", createTempDir());
+  revisions.push((await read(inventory)).revision);
+  mkdirSync(path.join(home, "workspaces"));
+  writeFileSync(path.join(home, "workspaces", "T-1.json"), JSON.stringify(manifest("T-1", home)));
+  revisions.push((await read(inventory)).revision);
+  expect(new Set(revisions).size).toBe(revisions.length);
+  writeFileSync(path.join(home, ".mutation.lock"), "{}\n");
+  expect((await read(inventory)).revision).toBe(revisions.at(-1));
 });
-it("surfaces unfinished and malformed journals without exposing raw recovery content", async () => {
-  const home = await fixture();
-  const fs = await import("node:fs/promises");
-  await fs.mkdir(path.join(home, "operations"), { recursive: true });
-  const inventory = new RecordedInventory(await RecordedFiles.open(home));
-  await writeFile(
-    path.join(home, "operations", "interrupted.json"),
-    JSON.stringify({ status: "interrupted-or-failed", privateMarker: "EXCLUDED_PRIVATE_MARKER" })
+
+it("refuses a stale revision inside the home lock and allows an unchanged one", async () => {
+  const home = useHome();
+  const inventory = new RecordedInventory(home);
+  const initial = await read(inventory);
+  await guarded(home, inventory, initial.revision, "browser text");
+  expect(readJson(path.join(home, "config.json")).extraInstructions).toBe("browser text");
+  const bytes = readFileSync(path.join(home, "config.json"));
+  await expect(guarded(home, inventory, initial.revision, "stale text")).rejects.toThrow(
+    "State changed"
   );
-  const interrupted = await run(inventory.read(), home);
-  expect(interrupted.state).toBe("partial");
-  expect(interrupted.notice).toContain("doctor");
-  expect(interrupted.notice).not.toContain("EXCLUDED_PRIVATE_MARKER");
-  await writeFile(path.join(home, "operations", "interrupted.json"), "not valid JSON");
-  expect((await run(inventory.read(), home)).state).toBe("partial");
+  expect(readFileSync(path.join(home, "config.json"))).toEqual(bytes);
+  expect(existsSync(path.join(home, ".mutation.lock"))).toBe(false);
 });
-it("quiet config interpretation refuses unknown home spellings without resolving external aliases", async () => {
-  const home = await fixture();
-  const configPath = path.join(home, "config.json");
-  const config = JSON.parse(await readFile(configPath, "utf8"));
-  config.outpostHome = path.join(home, "nonexistent-external-alias");
-  await writeFile(configPath, JSON.stringify(config));
-  const inventory = new RecordedInventory(await RecordedFiles.open(home));
-  await expect(run(inventory.read(), home)).rejects.toThrow("Recorded metadata");
-});
-it("refuses a torn read when registration metadata changes during capture", async () => {
-  const home = await fixture();
-  const files = await RecordedFiles.open(home);
-  const read = files.read.bind(files);
-  let changed = false;
-  const spy = vi.spyOn(files, "read").mockImplementation(async (relative, budget) => {
-    const content = await read(relative, budget);
-    if (relative === "config.json" && !changed) {
-      changed = true;
-      await writeFile(
-        path.join(home, "config.json"),
-        JSON.stringify({ ...JSON.parse(content!), extraInstructions: "later transaction" })
-      );
-    }
-    return content;
-  });
-  await expect(files.capture()).rejects.toThrow();
-  spy.mockRestore();
-});
-it("does not call surviving manifests an empty uninitialized home when config and registry are missing", async () => {
-  const home = await fixture();
-  const fs = await import("node:fs/promises");
-  await writeFile(
-    path.join(home, "workspaces", "ORPHAN.json"),
-    JSON.stringify({ untrusted: "retained" })
+
+it("reports old-release state as invalid without decoding or touching it", async () => {
+  const home = useHome();
+  mkdirSync(home, { recursive: true });
+  writeFileSync(
+    path.join(home, "config.json"),
+    JSON.stringify({ version: 3, worktreesRoot: path.join(home, "worktrees") })
   );
-  await fs.rm(path.join(home, "config.json"));
-  await fs.rm(path.join(home, "repos.json"));
-  const inventory = new RecordedInventory(await RecordedFiles.open(home));
-  const result = await run(inventory.read(), home);
-  expect(result.state).toBe("invalid");
-  expect(result.workspaces).toMatchObject([{ ticket: "ORPHAN", metadataState: "invalid" }]);
-  expect(result.notice).toContain("doctor");
+  const before = snapshot(home);
+  const view = await read(new RecordedInventory(home));
+  expect(view.state).toBe("invalid");
+  expect(view.notice).toContain("version 3");
+  expect(view.repositories).toEqual([]);
+  expect(view.settings).toBeUndefined();
+  preserved(before);
 });
-it("caches unchanged decoded metadata but detects in-place edits and keeps admission reads fresh", async () => {
-  const home = await fixture();
-  const files = await RecordedFiles.open(home);
-  const inventory = new RecordedInventory(files);
-  const first = await run(inventory.read(), home);
-  const reader = vi.spyOn(files, "read");
-  expect((await run(inventory.read(), home)).revision).toBe(first.revision);
-  expect(reader).not.toHaveBeenCalled();
-  const cfg = path.join(home, "config.json");
-  const content = JSON.parse(await readFile(cfg, "utf8"));
-  await writeFile(
-    cfg,
-    JSON.stringify({
-      ...content,
-      version: 2,
-      legacyWorktreesRoot: content.worktreesRoot,
-      trustedWorktreesRoots: [content.worktreesRoot],
-      extraInstructions: "new text",
-    })
-  );
-  const changed = await run(inventory.read(), home);
-  expect(changed.revision).not.toBe(first.revision);
-  expect(reader).toHaveBeenCalled();
-  reader.mockClear();
-  await run(inventory.checkRevision(changed.revision), home);
-  expect(reader).toHaveBeenCalled();
-  reader.mockRestore();
-});
+
+it.skipIf(process.platform === "win32")(
+  "refuses redirected metadata instead of reading it",
+  async () => {
+    const home = useHome();
+    mkdirSync(home, { recursive: true });
+    const sentinel = path.join(createTempDir(), "sentinel.json");
+    writeFileSync(sentinel, JSON.stringify({ version: 5, repositories: [] }));
+    symlinkSync(sentinel, path.join(home, "repos.json"));
+    await expect(read(new RecordedInventory(home))).rejects.toThrow("Recorded metadata");
+  }
+);

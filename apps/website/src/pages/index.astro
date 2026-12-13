@@ -21,8 +21,8 @@ const pains = [
 const steps = [
   {
     title: "Start",
-    command: "outpost new PROJ-123",
-    body: "Pick the repos. Each gets a worktree on feat/PROJ-123, in one folder.",
+    command: "outpost create PROJ-123 --repo api --repo web",
+    body: "Each repo gets a worktree on feat/PROJ-123 from its latest base, in one folder.",
   },
   {
     title: "Work",
@@ -31,13 +31,13 @@ const steps = [
   },
   {
     title: "Resume",
-    command: "outpost workspace resume PROJ-123",
+    command: "outpost status PROJ-123",
     body: "Read-only status for every repo before you pick the work back up.",
   },
   {
     title: "Clean up",
-    command: "outpost workspace remove PROJ-123",
-    body: "Remove the worktrees once the work has landed.",
+    command: "outpost remove PROJ-123",
+    body: "Remove the worktrees once the work has landed. Merged branches go too.",
   },
 ];
 
@@ -63,11 +63,11 @@ const promises = [
   },
   {
     title: "It only deletes what it made",
-    body: "If Outpost can't show it created something, it leaves it alone.",
+    body: "If Outpost can't show it created something, or a branch isn't merged, it leaves it alone.",
   },
   {
-    title: "No surprise network calls",
-    body: "New workspaces start from what you've already fetched, unless you ask for a fresh base.",
+    title: "Always the latest base",
+    body: "Every new workspace fetches its base first. If that fails, it stops instead of using stale refs.",
   },
   {
     title: "Nothing in the background",
@@ -92,18 +92,13 @@ const promises = [
 
       <figure class="showcase rise" style="--i:3">
         <figcaption class="visually-hidden">
-          Running outpost new PROJ-123 creates a folder with one worktree per selected repository.
+          Running outpost create PROJ-123 creates a folder with one worktree per selected repository.
         </figcaption>
-        <pre tabindex="0" aria-label="Terminal output"><span class="t-prompt">$</span> outpost new PROJ-123
-<span class="t-ok">?</span> Select repositories for this workspace: <span class="t-ok">api, web, shared</span>
-
-<span class="t-key">ticket:</span> PROJ-123
-<span class="t-key">branch:</span> feat/PROJ-123
-<span class="t-key">workspace directory:</span> ~/.outpost/worktrees/PROJ-123
-<span class="t-key">worktrees:</span> 3
-<span class="t-dim">-</span> api     <span class="t-dim">base: main</span>
-<span class="t-dim">-</span> web     <span class="t-dim">base: main</span>
-<span class="t-dim">-</span> shared  <span class="t-dim">base: main</span></pre>
+        <pre tabindex="0" aria-label="Terminal output"><span class="t-prompt">$</span> outpost create PROJ-123 --repo api --repo web --repo shared
+<span class="t-ok">Created</span> PROJ-123 at ~/.outpost/worktrees/PROJ-123 on <span class="t-key">feat/PROJ-123</span>
+  api     <span class="t-dim">from origin/main, fetched</span>
+  web     <span class="t-dim">from origin/main, fetched</span>
+  shared  <span class="t-dim">from origin/main, fetched</span></pre>
         <pre class="showcase-tree" tabindex="0" aria-label="Resulting folders">~/.outpost/worktrees/
 ├── PROJ-123/   <span class="t-key">feat/PROJ-123</span>
 │   ├── AGENTS.md
@@ -207,8 +202,9 @@ It is not a Git repository.
           ))
         }
       </ul>
-      <pre class="refusal" data-reveal tabindex="0"><span class="t-prompt">$</span> outpost workspace remove PROJ-123
-Worktree ~/.outpost/worktrees/PROJ-123/web has uncommitted changes. Refusing removal. Commit or discard changes first.</pre>
+      <pre class="refusal" data-reveal tabindex="0"><span class="t-prompt">$</span> outpost remove PROJ-123
+Blocked removing PROJ-123 at ~/.outpost/worktrees/PROJ-123
+  blocked (web): ~/.outpost/worktrees/PROJ-123/web has 2 unstaged entries. Removing them needs --force after the user approves.</pre>
     </div>
   </section>
 
@@ -243,12 +239,11 @@ Worktree ~/.outpost/worktrees/PROJ-123/web has uncommitted changes. Refusing rem
         <Install />
       </div>
       <pre class="quickstart" data-reveal style="--i:1" tabindex="0" aria-label="First-run commands"><span class="t-dim"># once</span>
-<span class="t-prompt">$</span> outpost init
 <span class="t-prompt">$</span> outpost repo add ~/code/api
 <span class="t-prompt">$</span> outpost repo add ~/code/web
 
 <span class="t-dim"># every ticket</span>
-<span class="t-prompt">$</span> outpost new PROJ-123</pre>
+<span class="t-prompt">$</span> outpost create PROJ-123 --repo api --repo web</pre>
     </div>
   </section>
 </SiteLayout>

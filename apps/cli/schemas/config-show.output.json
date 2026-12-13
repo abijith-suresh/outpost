@@ -16,57 +16,51 @@
           "type": "object",
           "properties": {
             "version": {
-              "type": "number",
-              "enum": [1, 2, 3]
-            },
-            "storedVersion": {
-              "type": "number",
-              "enum": [1, 2, 3]
-            },
-            "outpostHome": {
-              "type": "string"
-            },
-            "reposRoot": {
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": ["Infinity", "-Infinity", "NaN"]
+                }
+              ]
             },
             "worktreesRoot": {
               "type": "string"
             },
-            "legacyWorktreesRoot": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
             "trustedWorktreesRoots": {
-              "anyOf": [
-                {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
-                },
-                {
-                  "type": "null"
-                }
-              ]
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             },
             "extraInstructions": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ]
+              "type": "string"
+            },
+            "home": {
+              "type": "string"
+            },
+            "initialized": {
+              "type": "boolean"
+            },
+            "configFile": {
+              "type": "string"
+            },
+            "registryFile": {
+              "type": "string"
             }
           },
-          "required": ["version", "storedVersion", "outpostHome", "reposRoot", "worktreesRoot"],
+          "required": [
+            "version",
+            "worktreesRoot",
+            "trustedWorktreesRoots",
+            "extraInstructions",
+            "home",
+            "initialized",
+            "configFile",
+            "registryFile"
+          ],
           "additionalProperties": true
         },
         "exitCode": {
@@ -100,26 +94,19 @@
             "code": {
               "type": "string",
               "enum": [
-                "CONFIG_FAILED",
-                "REPO_TAG_FAILED",
-                "GUIDANCE_FAILED",
                 "INVALID_ARGUMENT",
                 "UNKNOWN_COMMAND",
                 "CREATE_FAILED",
-                "NEW_FAILED",
-                "DOCTOR_FAILED",
-                "INIT_FAILED",
+                "STATUS_FAILED",
+                "LIST_FAILED",
+                "REMOVE_FAILED",
                 "REPO_ADD_FAILED",
-                "REPO_REGISTER_FAILED",
-                "REPO_FETCH_FAILED",
                 "REPO_LIST_FAILED",
+                "REPO_SET_FAILED",
                 "REPO_REMOVE_FAILED",
-                "REPO_RESTORE_FAILED",
-                "REPO_SHOW_FAILED",
-                "WORKSPACE_LIST_FAILED",
-                "WORKSPACE_REMOVE_FAILED",
-                "WORKSPACE_SHOW_FAILED",
-                "WORKSPACE_RESUME_FAILED"
+                "CONFIG_FAILED",
+                "GUIDANCE_FAILED",
+                "DOCTOR_FAILED"
               ]
             },
             "message": {
@@ -130,12 +117,18 @@
               "enum": [
                 "lock-held",
                 "dirty-worktree",
-                "repo-in-use",
                 "repo-missing",
+                "repo-exists",
+                "repo-in-use",
+                "ambiguous-remote",
                 "workspace-missing",
+                "workspace-exists",
+                "branch-exists",
+                "fetch-failed",
+                "base-missing",
+                "unsupported-state",
                 "invalid-arguments",
                 "invalid-state",
-                "approval-needed",
                 "operation-failed"
               ]
             },
@@ -144,71 +137,6 @@
             },
             "action": {
               "type": "string"
-            },
-            "diagnostics": {
-              "anyOf": [
-                {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "stream": {
-                        "type": "string",
-                        "enum": ["stdout", "stderr"]
-                      },
-                      "line": {
-                        "type": "string"
-                      }
-                    },
-                    "required": ["stream", "line"],
-                    "additionalProperties": true
-                  }
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "diagnosticTruncation": {
-              "anyOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "truncated": {
-                      "type": "boolean"
-                    },
-                    "omittedLineCount": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "capturedOutputTruncated": {
-                      "type": "boolean"
-                    },
-                    "maxLines": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "maxCharacters": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    }
-                  },
-                  "required": [
-                    "truncated",
-                    "omittedLineCount",
-                    "capturedOutputTruncated",
-                    "maxLines",
-                    "maxCharacters"
-                  ],
-                  "additionalProperties": true
-                },
-                {
-                  "type": "null"
-                }
-              ]
             }
           },
           "required": ["code", "message", "reason", "retryable", "action"],

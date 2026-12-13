@@ -8,31 +8,61 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "path": {
+        "source": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           },
           "minItems": 1,
           "maxItems": 1
         }
       },
-      "required": ["path"]
+      "required": ["source"]
     },
     "options": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "--remote": {
+        "--id": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           },
           "minItems": 1,
           "maxItems": 1
+        },
+        "--remote": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "--base": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "--tag": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "--dry-run": {
+          "const": true
         }
-      },
-      "required": []
+      }
     }
   }
 }

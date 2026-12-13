@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { realpath } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
+import path from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import { ApplicationInvocation, type Invocation } from "../application/context.js";
-import { RecordedFiles, RecordedInventory } from "../application/inventory.js";
+import { RecordedInventory } from "../application/inventory.js";
 import { ManagerOperations } from "./operations.js";
 import {
   ManagerSession,
@@ -19,12 +21,10 @@ export async function createManager(
   assets: ReadonlyMap<string, Asset>,
   port = 0
 ) {
-  const inventory = new RecordedInventory(await RecordedFiles.open(context.home));
-  const pinned = {
-    ...context,
-    home: inventory.files.home,
-    environment: Object.freeze({ ...context.environment }),
-  };
+  // Pin one spelling of the selected home. A missing home stays missing until a first write.
+  const home = await realpath(context.home).catch(() => path.resolve(context.home));
+  const inventory = new RecordedInventory(home);
+  const pinned = { ...context, home, environment: Object.freeze({ ...context.environment }) };
   const operations = new ManagerOperations(inventory, pinned);
   let origin = "";
   let session: ManagerSession;
@@ -144,30 +144,25 @@ export async function createManager(
               workspaces:
                 section === "workspaces" ? data.workspaces.slice(offset, offset + 50) : [],
               nextCursor,
-              ...("notice" in data ? { notice: data.notice } : {}),
+              ...(data.notice ? { notice: data.notice } : {}),
             },
           });
           return;
         }
-        const workspace = /^workspaces\/([0-9a-f-]{36})$/.exec(suffix);
-        if (workspace && request.method === "GET") {
-          json(200, { ok: true, data: await run(inventory.detail(workspace[1]!)) });
-          return;
-        }
         if (suffix === "settings" && request.method === "GET") {
           const data = await run(inventory.read());
-          if (!data.config)
+          if (data.state === "invalid" || !data.settings)
             throw new RequestFailure(
               409,
-              "uninitialized",
-              "Initialize this home explicitly with the CLI."
+              "unsupported-state",
+              data.notice ?? "Recorded state cannot be used by this release."
             );
           json(200, {
             ok: true,
             data: {
               revision: data.revision,
-              worktreesRoot: data.config.worktreesRoot,
-              extraInstructions: data.config.extraInstructions ?? "",
+              worktreesRoot: data.settings.worktreesRoot,
+              extraInstructions: data.settings.extraInstructions,
             },
           });
           return;

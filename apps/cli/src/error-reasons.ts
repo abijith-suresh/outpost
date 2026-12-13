@@ -1,51 +1,76 @@
 export const ERROR_REASONS = [
   "lock-held",
   "dirty-worktree",
-  "repo-in-use",
   "repo-missing",
+  "repo-exists",
+  "repo-in-use",
+  "ambiguous-remote",
   "workspace-missing",
+  "workspace-exists",
+  "branch-exists",
+  "fetch-failed",
+  "base-missing",
+  "unsupported-state",
   "invalid-arguments",
   "invalid-state",
-  "approval-needed",
   "operation-failed",
 ] as const;
 export type ErrorReason = (typeof ERROR_REASONS)[number];
 export type ErrorDetails = { reason: ErrorReason; retryable: boolean; action: string };
 
+const RECOVERY: Record<ErrorReason, readonly [boolean, string]> = {
+  "lock-held": [
+    true,
+    "Wait for the other Outpost operation to finish. After a crash, inspect the lock owner reported by outpost doctor before removing the lock file.",
+  ],
+  "dirty-worktree": [
+    false,
+    "Commit, stash or copy the reported work. Only after the user approves discarding it, retry with --force.",
+  ],
+  "repo-missing": [false, "Run outpost repo list and use a registered repository id."],
+  "repo-exists": [
+    false,
+    "Run outpost repo list. Reuse the registered id, or pass a different --id.",
+  ],
+  "repo-in-use": [false, "Remove the workspaces that use this repository before unregistering it."],
+  "ambiguous-remote": [false, "Pass --remote <name> to choose one of the clone's remotes."],
+  "workspace-missing": [false, "Run outpost list and use an existing ticket."],
+  "workspace-exists": [
+    false,
+    "Run outpost status <ticket> to resume the existing workspace, or choose another ticket.",
+  ],
+  "branch-exists": [
+    false,
+    "Choose another branch with --branch or --type. Outpost never resets or attaches existing branches.",
+  ],
+  "fetch-failed": [
+    true,
+    "Check the network and remote access, then retry. Use --offline only to deliberately start from cached refs.",
+  ],
+  "base-missing": [
+    false,
+    "Check the base branch name. Offline creation needs a base fetched by an earlier online create.",
+  ],
+  "unsupported-state": [
+    false,
+    "Outpost left this data untouched. Finish it with the release that created it, or move it aside and start a new Outpost home.",
+  ],
+  "invalid-arguments": [
+    false,
+    "Run outpost describe <command> --json or outpost help <command> and correct the arguments.",
+  ],
+  "invalid-state": [
+    false,
+    "Run outpost doctor --json and inspect the reported paths and Git state before retrying.",
+  ],
+  "operation-failed": [
+    false,
+    "Inspect the message and outpost status before retrying; Outpost does not repair state automatically.",
+  ],
+};
+
 export function reasonDetails(reason: ErrorReason): ErrorDetails {
-  const recovery: Record<ErrorReason, readonly [boolean, string]> = {
-    "lock-held": [
-      true,
-      "Wait for the owner to finish. After a crash, run outpost doctor and inspect the owner and artifacts before manual recovery.",
-    ],
-    "dirty-worktree": [false, "Commit or preserve local changes before retrying removal."],
-    "repo-in-use": [
-      false,
-      "Inspect workspace manifests and git worktree list; remove owned workspaces before removing the repository.",
-    ],
-    "repo-missing": [
-      false,
-      "Inspect outpost repo list and restore or explicitly import the required repository.",
-    ],
-    "workspace-missing": [false, "Inspect outpost workspace list and use an existing ticket."],
-    "invalid-arguments": [
-      false,
-      "Use outpost describe <command> --json or outpost help <command> and correct the arguments.",
-    ],
-    "invalid-state": [
-      false,
-      "Run outpost doctor --json and inspect local metadata and Git state before retrying.",
-    ],
-    "approval-needed": [
-      false,
-      "Preserve the changed guidance and obtain explicit approval before deleting it; an interactive removal can request consent.",
-    ],
-    "operation-failed": [
-      false,
-      "Inspect diagnostics and local state before retrying; no automatic recovery is performed.",
-    ],
-  };
-  const [retryable, action] = recovery[reason];
+  const [retryable, action] = RECOVERY[reason];
   return { reason, retryable, action };
 }
 
@@ -70,10 +95,4 @@ export function domainDetails(
     };
   }
   return reasonDetails(fallback);
-}
-
-/** Re-raises a failure as `ErrorClass` with the same message and domain details. */
-export function rewrapAs<E>(ErrorClass: new (fields: { message: string } & ErrorDetails) => E) {
-  return (error: { readonly message: string }) =>
-    new ErrorClass({ message: error.message, ...domainDetails(error) });
 }

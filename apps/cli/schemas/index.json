@@ -1,25 +1,145 @@
 {
-  "contractVersion": "4.5.0",
+  "contractVersion": "5.0.0",
   "schemas": [
     {
-      "command": "manage",
+      "command": "create",
       "kind": "input",
-      "path": "manage.input.json"
+      "path": "create.input.json"
     },
     {
-      "command": "help",
-      "kind": "input",
-      "path": "help.input.json"
-    },
-    {
-      "command": "describe",
-      "kind": "input",
-      "path": "describe.input.json"
-    },
-    {
-      "command": "describe",
+      "command": "create",
       "kind": "output",
-      "path": "describe.output.json"
+      "path": "create.output.json"
+    },
+    {
+      "command": "status",
+      "kind": "input",
+      "path": "status.input.json"
+    },
+    {
+      "command": "status",
+      "kind": "output",
+      "path": "status.output.json"
+    },
+    {
+      "command": "list",
+      "kind": "input",
+      "path": "list.input.json"
+    },
+    {
+      "command": "list",
+      "kind": "output",
+      "path": "list.output.json"
+    },
+    {
+      "command": "remove",
+      "kind": "input",
+      "path": "remove.input.json"
+    },
+    {
+      "command": "remove",
+      "kind": "output",
+      "path": "remove.output.json"
+    },
+    {
+      "command": "repo add",
+      "kind": "input",
+      "path": "repo-add.input.json"
+    },
+    {
+      "command": "repo add",
+      "kind": "output",
+      "path": "repo-add.output.json"
+    },
+    {
+      "command": "repo list",
+      "kind": "input",
+      "path": "repo-list.input.json"
+    },
+    {
+      "command": "repo list",
+      "kind": "output",
+      "path": "repo-list.output.json"
+    },
+    {
+      "command": "repo set",
+      "kind": "input",
+      "path": "repo-set.input.json"
+    },
+    {
+      "command": "repo set",
+      "kind": "output",
+      "path": "repo-set.output.json"
+    },
+    {
+      "command": "repo remove",
+      "kind": "input",
+      "path": "repo-remove.input.json"
+    },
+    {
+      "command": "repo remove",
+      "kind": "output",
+      "path": "repo-remove.output.json"
+    },
+    {
+      "command": "config show",
+      "kind": "input",
+      "path": "config-show.input.json"
+    },
+    {
+      "command": "config show",
+      "kind": "output",
+      "path": "config-show.output.json"
+    },
+    {
+      "command": "config set",
+      "kind": "input",
+      "path": "config-set.input.json"
+    },
+    {
+      "command": "config set",
+      "kind": "output",
+      "path": "config-set.output.json"
+    },
+    {
+      "command": "guidance preview",
+      "kind": "input",
+      "path": "guidance-preview.input.json"
+    },
+    {
+      "command": "guidance preview",
+      "kind": "output",
+      "path": "guidance-preview.output.json"
+    },
+    {
+      "command": "guidance set",
+      "kind": "input",
+      "path": "guidance-set.input.json"
+    },
+    {
+      "command": "guidance set",
+      "kind": "output",
+      "path": "guidance-set.output.json"
+    },
+    {
+      "command": "guidance clear",
+      "kind": "input",
+      "path": "guidance-clear.input.json"
+    },
+    {
+      "command": "guidance clear",
+      "kind": "output",
+      "path": "guidance-clear.output.json"
+    },
+    {
+      "command": "doctor",
+      "kind": "input",
+      "path": "doctor.input.json"
+    },
+    {
+      "command": "doctor",
+      "kind": "output",
+      "path": "doctor.output.json"
     },
     {
       "command": "docs",
@@ -62,214 +182,24 @@
       "path": "skill-export.output.json"
     },
     {
-      "command": "new",
+      "command": "describe",
       "kind": "input",
-      "path": "new.input.json"
+      "path": "describe.input.json"
     },
     {
-      "command": "new",
+      "command": "describe",
       "kind": "output",
-      "path": "new.output.json"
+      "path": "describe.output.json"
     },
     {
-      "command": "create",
+      "command": "help",
       "kind": "input",
-      "path": "create.input.json"
+      "path": "help.input.json"
     },
     {
-      "command": "create",
-      "kind": "output",
-      "path": "create.output.json"
-    },
-    {
-      "command": "guidance preview",
+      "command": "manage",
       "kind": "input",
-      "path": "guidance-preview.input.json"
-    },
-    {
-      "command": "guidance preview",
-      "kind": "output",
-      "path": "guidance-preview.output.json"
-    },
-    {
-      "command": "config show",
-      "kind": "input",
-      "path": "config-show.input.json"
-    },
-    {
-      "command": "config show",
-      "kind": "output",
-      "path": "config-show.output.json"
-    },
-    {
-      "command": "config set",
-      "kind": "input",
-      "path": "config-set.input.json"
-    },
-    {
-      "command": "config set",
-      "kind": "output",
-      "path": "config-set.output.json"
-    },
-    {
-      "command": "guidance set",
-      "kind": "input",
-      "path": "guidance-set.input.json"
-    },
-    {
-      "command": "guidance set",
-      "kind": "output",
-      "path": "guidance-set.output.json"
-    },
-    {
-      "command": "guidance clear",
-      "kind": "input",
-      "path": "guidance-clear.input.json"
-    },
-    {
-      "command": "guidance clear",
-      "kind": "output",
-      "path": "guidance-clear.output.json"
-    },
-    {
-      "command": "repo tag",
-      "kind": "input",
-      "path": "repo-tag.input.json"
-    },
-    {
-      "command": "repo tag",
-      "kind": "output",
-      "path": "repo-tag.output.json"
-    },
-    {
-      "command": "doctor",
-      "kind": "input",
-      "path": "doctor.input.json"
-    },
-    {
-      "command": "doctor",
-      "kind": "output",
-      "path": "doctor.output.json"
-    },
-    {
-      "command": "init",
-      "kind": "input",
-      "path": "init.input.json"
-    },
-    {
-      "command": "init",
-      "kind": "output",
-      "path": "init.output.json"
-    },
-    {
-      "command": "repo register",
-      "kind": "input",
-      "path": "repo-register.input.json"
-    },
-    {
-      "command": "repo register",
-      "kind": "output",
-      "path": "repo-register.output.json"
-    },
-    {
-      "command": "repo add",
-      "kind": "input",
-      "path": "repo-add.input.json"
-    },
-    {
-      "command": "repo add",
-      "kind": "output",
-      "path": "repo-add.output.json"
-    },
-    {
-      "command": "repo fetch",
-      "kind": "input",
-      "path": "repo-fetch.input.json"
-    },
-    {
-      "command": "repo fetch",
-      "kind": "output",
-      "path": "repo-fetch.output.json"
-    },
-    {
-      "command": "repo list",
-      "kind": "input",
-      "path": "repo-list.input.json"
-    },
-    {
-      "command": "repo list",
-      "kind": "output",
-      "path": "repo-list.output.json"
-    },
-    {
-      "command": "repo remove",
-      "kind": "input",
-      "path": "repo-remove.input.json"
-    },
-    {
-      "command": "repo remove",
-      "kind": "output",
-      "path": "repo-remove.output.json"
-    },
-    {
-      "command": "repo show",
-      "kind": "input",
-      "path": "repo-show.input.json"
-    },
-    {
-      "command": "repo show",
-      "kind": "output",
-      "path": "repo-show.output.json"
-    },
-    {
-      "command": "repo restore",
-      "kind": "input",
-      "path": "repo-restore.input.json"
-    },
-    {
-      "command": "repo restore",
-      "kind": "output",
-      "path": "repo-restore.output.json"
-    },
-    {
-      "command": "workspace list",
-      "kind": "input",
-      "path": "workspace-list.input.json"
-    },
-    {
-      "command": "workspace list",
-      "kind": "output",
-      "path": "workspace-list.output.json"
-    },
-    {
-      "command": "workspace remove",
-      "kind": "input",
-      "path": "workspace-remove.input.json"
-    },
-    {
-      "command": "workspace remove",
-      "kind": "output",
-      "path": "workspace-remove.output.json"
-    },
-    {
-      "command": "workspace resume",
-      "kind": "input",
-      "path": "workspace-resume.input.json"
-    },
-    {
-      "command": "workspace resume",
-      "kind": "output",
-      "path": "workspace-resume.output.json"
-    },
-    {
-      "command": "workspace show",
-      "kind": "input",
-      "path": "workspace-show.input.json"
-    },
-    {
-      "command": "workspace show",
-      "kind": "output",
-      "path": "workspace-show.output.json"
+      "path": "manage.input.json"
     }
   ]
 }

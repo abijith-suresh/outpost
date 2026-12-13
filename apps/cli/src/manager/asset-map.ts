@@ -3,7 +3,7 @@ export const ASSET_FILES: ReadonlyArray<{ path: string; type: string; sha256: st
   {
     path: "index.html",
     type: "text/html; charset=utf-8",
-    sha256: "4b7715127915709cbbb2fa0df45e2730460ce5afcfd6640c3ae3d6e171a8e1ce",
+    sha256: "5153a32a1836ec173de46d20253bf3fbdb3c76bab2796770e4d18c809c53294c",
   },
   {
     path: "assets/IBMPlexMono-Regular-Du0PCiXT.woff2",
@@ -31,8 +31,8 @@ export const ASSET_FILES: ReadonlyArray<{ path: string; type: string; sha256: st
     sha256: "5f23f994758bed51aee19233b8b6bbab190bddb0348dd0c771d5114275b36db4",
   },
   {
-    path: "assets/index-DfzysSXZ.js",
+    path: "assets/index-DP68reKn.js",
     type: "text/javascript; charset=utf-8",
-    sha256: "276681d05e148076a19418d1721cdc3957baf81a2ba37b4723eb56ff6d777a06",
+    sha256: "a3530026252c8ef79dce06172f3e375568858cb61913a4778f894df66ec37270",
   },
 ];

@@ -109,14 +109,15 @@ jobs:
           npm ci --ignore-scripts
       - name: Build CLI
         run: npm run build --workspace @abijith-suresh/outpost
+      # Every portable suite. Signal and POSIX-shim suites (child-process, process-shutdown,
+      # lifecycle-process) run on Linux in cli-quality.
       - name: Settings and path regressions on native Windows
         run: >-
           npm run test --workspace @abijith-suresh/outpost --
-          tests/settings.test.ts tests/path-safety.test.ts tests/windows-git-path.test.ts
-          tests/repo-retain.test.ts tests/repo-remove.test.ts tests/create-bases.test.ts
-          tests/workspace-resume.test.ts tests/create-reuse-branch.test.ts
-          tests/reuse-object-storage.test.ts tests/repo-register.test.ts
-          tests/borrowed-workspace.test.ts tests/cached-base.test.ts tests/fresh-borrowed.test.ts
+          tests/repositories.test.ts tests/create.test.ts tests/status.test.ts
+          tests/remove.test.ts tests/state.test.ts tests/settings.test.ts
+          tests/workspace-agents.test.ts tests/path-safety.test.ts tests/windows-git-path.test.ts
+          tests/store.test.ts tests/help.test.ts tests/guidance.test.ts tests/agent-contract.test.ts
           tests/manager-inventory.test.ts tests/manager-security.test.ts tests/manager-http.test.ts
           --testTimeout=30000
 

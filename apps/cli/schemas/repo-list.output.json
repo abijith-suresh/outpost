@@ -15,249 +15,56 @@
         "data": {
           "type": "object",
           "properties": {
-            "missingRepoCount": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "repos": {
+            "repositories": {
               "type": "array",
               "items": {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "id": {
-                        "type": "string"
-                      },
-                      "name": {
-                        "type": "string"
-                      },
-                      "managedRepoPath": {
-                        "type": "string"
-                      },
-                      "remoteName": {
-                        "type": "string"
-                      },
-                      "remoteUrl": {
-                        "type": "string"
-                      },
-                      "sourceRepoPath": {
-                        "type": "string"
-                      },
-                      "importedAt": {
-                        "type": "string"
-                      },
-                      "lastFetchedAt": {
-                        "type": "string"
-                      },
-                      "tags": {
-                        "anyOf": [
-                          {
-                            "type": "array",
-                            "items": {
-                              "type": "string"
-                            }
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "status": {
-                        "type": "string",
-                        "enum": ["ok", "missing"]
-                      },
-                      "retainedAt": {
-                        "anyOf": [
-                          {
-                            "type": "string"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "inspection": {
-                        "anyOf": [
-                          {
-                            "type": "object",
-                            "properties": {
-                              "status": {
-                                "type": "string",
-                                "enum": ["ok", "unavailable"]
-                              },
-                              "refs": {
-                                "type": "array",
-                                "items": {
-                                  "type": "object",
-                                  "properties": {
-                                    "name": {
-                                      "type": "string"
-                                    },
-                                    "objectId": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": ["name", "objectId"],
-                                  "additionalProperties": true
-                                }
-                              },
-                              "diagnostics": {
-                                "type": "array",
-                                "items": {
-                                  "type": "string"
-                                }
-                              }
-                            },
-                            "required": ["status", "refs", "diagnostics"],
-                            "additionalProperties": true
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      }
-                    },
-                    "required": [
-                      "id",
-                      "name",
-                      "managedRepoPath",
-                      "remoteName",
-                      "remoteUrl",
-                      "sourceRepoPath",
-                      "importedAt",
-                      "lastFetchedAt",
-                      "status"
-                    ],
-                    "additionalProperties": true
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
                   },
-                  {
+                  "remoteUrl": {
+                    "type": "string"
+                  },
+                  "baseBranch": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "tags": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "addedAt": {
+                    "type": "string"
+                  },
+                  "store": {
                     "type": "object",
                     "properties": {
-                      "kind": {
-                        "type": "string",
-                        "enum": ["borrowed"]
-                      },
-                      "id": {
+                      "path": {
                         "type": "string"
                       },
-                      "name": {
-                        "type": "string"
-                      },
-                      "registeredAt": {
-                        "type": "string"
-                      },
-                      "tags": {
-                        "anyOf": [
-                          {
-                            "type": "array",
-                            "items": {
-                              "type": "string"
-                            }
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "anchor": {
-                        "type": "object",
-                        "properties": {
-                          "path": {
-                            "type": "string"
-                          },
-                          "device": {
-                            "type": "string"
-                          },
-                          "inode": {
-                            "type": "string"
-                          }
-                        },
-                        "required": ["path", "device", "inode"],
-                        "additionalProperties": true
-                      },
-                      "privateGit": {
-                        "type": "object",
-                        "properties": {
-                          "path": {
-                            "type": "string"
-                          },
-                          "device": {
-                            "type": "string"
-                          },
-                          "inode": {
-                            "type": "string"
-                          }
-                        },
-                        "required": ["path", "device", "inode"],
-                        "additionalProperties": true
-                      },
-                      "common": {
-                        "type": "object",
-                        "properties": {
-                          "path": {
-                            "type": "string"
-                          },
-                          "device": {
-                            "type": "string"
-                          },
-                          "inode": {
-                            "type": "string"
-                          }
-                        },
-                        "required": ["path", "device", "inode"],
-                        "additionalProperties": true
-                      },
-                      "checkoutKind": {
-                        "type": "string",
-                        "enum": ["main", "linked"]
-                      },
-                      "retainedAt": {
-                        "anyOf": [
-                          {
-                            "type": "string"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "status": {
-                        "type": "string",
-                        "enum": ["ok", "unavailable"]
-                      },
-                      "storage": {
-                        "type": "string",
-                        "enum": ["external-unchanged"]
-                      },
-                      "diagnostics": {
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        }
+                      "initialized": {
+                        "type": "boolean"
                       }
                     },
-                    "required": [
-                      "kind",
-                      "id",
-                      "name",
-                      "registeredAt",
-                      "anchor",
-                      "privateGit",
-                      "common",
-                      "checkoutKind",
-                      "status",
-                      "storage",
-                      "diagnostics"
-                    ],
+                    "required": ["path", "initialized"],
                     "additionalProperties": true
                   }
-                ]
+                },
+                "required": ["id", "remoteUrl", "tags", "addedAt", "store"],
+                "additionalProperties": true
               }
             }
           },
-          "required": ["missingRepoCount", "repos"],
+          "required": ["repositories"],
           "additionalProperties": true
         },
         "exitCode": {
@@ -291,26 +98,19 @@
             "code": {
               "type": "string",
               "enum": [
-                "CONFIG_FAILED",
-                "REPO_TAG_FAILED",
-                "GUIDANCE_FAILED",
                 "INVALID_ARGUMENT",
                 "UNKNOWN_COMMAND",
                 "CREATE_FAILED",
-                "NEW_FAILED",
-                "DOCTOR_FAILED",
-                "INIT_FAILED",
+                "STATUS_FAILED",
+                "LIST_FAILED",
+                "REMOVE_FAILED",
                 "REPO_ADD_FAILED",
-                "REPO_REGISTER_FAILED",
-                "REPO_FETCH_FAILED",
                 "REPO_LIST_FAILED",
+                "REPO_SET_FAILED",
                 "REPO_REMOVE_FAILED",
-                "REPO_RESTORE_FAILED",
-                "REPO_SHOW_FAILED",
-                "WORKSPACE_LIST_FAILED",
-                "WORKSPACE_REMOVE_FAILED",
-                "WORKSPACE_SHOW_FAILED",
-                "WORKSPACE_RESUME_FAILED"
+                "CONFIG_FAILED",
+                "GUIDANCE_FAILED",
+                "DOCTOR_FAILED"
               ]
             },
             "message": {
@@ -321,12 +121,18 @@
               "enum": [
                 "lock-held",
                 "dirty-worktree",
-                "repo-in-use",
                 "repo-missing",
+                "repo-exists",
+                "repo-in-use",
+                "ambiguous-remote",
                 "workspace-missing",
+                "workspace-exists",
+                "branch-exists",
+                "fetch-failed",
+                "base-missing",
+                "unsupported-state",
                 "invalid-arguments",
                 "invalid-state",
-                "approval-needed",
                 "operation-failed"
               ]
             },
@@ -335,71 +141,6 @@
             },
             "action": {
               "type": "string"
-            },
-            "diagnostics": {
-              "anyOf": [
-                {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "stream": {
-                        "type": "string",
-                        "enum": ["stdout", "stderr"]
-                      },
-                      "line": {
-                        "type": "string"
-                      }
-                    },
-                    "required": ["stream", "line"],
-                    "additionalProperties": true
-                  }
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "diagnosticTruncation": {
-              "anyOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "truncated": {
-                      "type": "boolean"
-                    },
-                    "omittedLineCount": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "capturedOutputTruncated": {
-                      "type": "boolean"
-                    },
-                    "maxLines": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "maxCharacters": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    }
-                  },
-                  "required": [
-                    "truncated",
-                    "omittedLineCount",
-                    "capturedOutputTruncated",
-                    "maxLines",
-                    "maxCharacters"
-                  ],
-                  "additionalProperties": true
-                },
-                {
-                  "type": "null"
-                }
-              ]
             }
           },
           "required": ["code", "message", "reason", "retryable", "action"],

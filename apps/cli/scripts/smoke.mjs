@@ -16,16 +16,9 @@ import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { parseNpmPackOutput } from "../../../scripts/npm-command.mjs";
-import { verifyBaseWorkflow } from "./bases-smoke.mjs";
-import { verifyBorrowedLocalWorkflow } from "./borrowed-local-smoke.mjs";
-import { verifyCachedBaseWorkflow } from "./cached-base-smoke.mjs";
-import { verifyFreshBaseWorkflow } from "./fresh-base-smoke.mjs";
+import { verifyManagedWorkflow } from "./managed-smoke.mjs";
 import { ManagerFixtureCleanupError, verifyManagerWorkflow } from "./manager-smoke.mjs";
-import { verifyRegisterWorkflow } from "./register-smoke.mjs";
-import { verifyResumeWorkflow } from "./resume-smoke.mjs";
-import { verifyReuseWorkflow } from "./reuse-smoke.mjs";
 import { verifyInstalledRuntime } from "./runtime-dependencies.mjs";
-import { verifySettingsWorkflow } from "./settings-smoke.mjs";
 
 const require = createRequire(import.meta.url);
 const { engines, version } = require("../package.json");
@@ -227,7 +220,7 @@ try {
     readFileSync(join(installedPackage, "package.json"), "utf8")
   );
   assert.deepEqual(installedManifest.engines, engines);
-  assert.equal(Object.keys(installedManifest.dependencies).length, 4);
+  assert.equal(Object.keys(installedManifest.dependencies).length, 3);
   assert.equal(installedManifest.dependencies.ajv, undefined);
   const locations = runInstalled(["skill", "path", "--json"]);
   assertSuccess(locations, "installed guidance paths");
@@ -245,22 +238,14 @@ try {
   const createInput = new Ajv2020({ strict: true }).compile(
     JSON.parse(readFileSync(join(assets.schemasPath, "create.input.json"), "utf8"))
   );
-  const createOptions = { "--ticket": ["SCHEMA-REUSE"], "--type": ["feat"], "--repo": ["id"] };
-  for (const [options, expected] of [
-    [createOptions, true],
-    [{ ...createOptions, "--reuse-branch": ["existing/work"] }, true],
-    [{ ...createOptions, "--base": ["main"], "--base-source": ["local"] }, true],
-    [{ ...createOptions, "--reuse-branch": ["existing/work"], "--base": ["main"] }, false],
+  for (const [input, expected] of [
+    [{ arguments: { ticket: ["TCK-1"] }, options: { "--repo": ["id"] } }, true],
     [
-      { ...createOptions, "--reuse-branch": ["existing/work"], "--base-source": ["fresh-remote"] },
+      { arguments: { ticket: ["TCK-1"] }, options: { "--repo": ["id"], "--reuse-branch": ["x"] } },
       false,
     ],
   ]) {
-    assert.equal(
-      createInput({ arguments: {}, options }),
-      expected,
-      JSON.stringify(createInput.errors)
-    );
+    assert.equal(createInput(input), expected, JSON.stringify(createInput.errors));
   }
   const validateInstalled = (command, output) => {
     const schema = JSON.parse(
@@ -365,152 +350,69 @@ try {
   const unknownResult = runInstalled(["wat"]);
   assert.equal(unknownResult.status, 1);
   assert.equal(unknownResult.stdout, "");
-  assert.equal(
-    unknownResult.stderr,
-    "Unknown command: wat\nRun `outpost --help` to see available commands.\n"
-  );
+  assert.match(unknownResult.stderr, /^Unknown command: wat/);
 
   console.log("Test: outpost wat --json (unknown command)");
   const unknownJsonResult = runInstalled(["wat", "--json"]);
   assert.equal(unknownJsonResult.status, 1);
   assert.equal(unknownJsonResult.stdout, "");
-  assert.deepEqual(JSON.parse(unknownJsonResult.stderr), {
-    ok: false,
-    command: null,
-    error: {
-      reason: "invalid-arguments",
-      retryable: false,
-      action:
-        "Use outpost describe <command> --json or outpost help <command> and correct the arguments.",
-      code: "UNKNOWN_COMMAND",
-      message: "Unknown command: wat",
-    },
-    exitCode: 1,
-  });
+  const unknownJson = JSON.parse(unknownJsonResult.stderr);
+  assert.equal(unknownJson.command, null);
+  assert.equal(unknownJson.error.code, "UNKNOWN_COMMAND");
+  assert.equal(unknownJson.error.reason, "invalid-arguments");
 
   console.log("Test: installed command contract");
   const discovery = runInstalled(["describe", "create", "--json"]);
   assertSuccess(discovery, "installed describe");
   const contract = JSON.parse(discovery.stdout).data;
   assert.equal(contract.cliVersion, version);
-  assert.equal(contract.contractVersion, "4.5.0");
-  assert.equal(contract.network, "explicit");
-  assert.ok(contract.inputSchema.properties.options.properties["--ticket"]);
+  assert.equal(contract.contractVersion, "5.0.0");
+  assert.equal(contract.network, "fetch");
+  assert.ok(contract.inputSchema.properties.options.properties["--offline"]);
   assert.ok(contract.outputSchema.anyOf.length >= 2);
 
   console.log("Test: duplicate --json");
   const duplicateJsonResult = runInstalled(["doctor", "--json", "--json"]);
   assert.equal(duplicateJsonResult.status, 1);
   assert.equal(duplicateJsonResult.stdout, "");
-  assert.deepEqual(JSON.parse(duplicateJsonResult.stderr), {
-    ok: false,
-    command: "doctor",
-    error: {
-      reason: "invalid-arguments",
-      retryable: false,
-      action:
-        "Use outpost describe <command> --json or outpost help <command> and correct the arguments.",
-      code: "INVALID_ARGUMENT",
-      message: "Usage: outpost <command> [options]\n--json may only be provided once.",
-    },
-    exitCode: 1,
-  });
+  const duplicateJson = JSON.parse(duplicateJsonResult.stderr);
+  assert.equal(duplicateJson.command, "doctor");
+  assert.equal(duplicateJson.error.code, "INVALID_ARGUMENT");
 
-  console.log("Test: outpost create --json (missing args)");
-  const createResult = runInstalled(["create", "--json"]);
+  console.log("Test: outpost create --json (missing selection)");
+  const createResult = runInstalled(["create", "TCK-1", "--json"]);
   assert.equal(createResult.status, 1);
   assert.equal(createResult.stdout, "");
   const createError = JSON.parse(createResult.stderr);
-  assert.equal(createError.ok, false);
-  assert.equal(createError.exitCode, 1);
   assert.equal(createError.command, "create");
-  assert.equal(createError.error.code, "CREATE_FAILED");
-  assert.ok(createError.error.message.includes("Usage: outpost create"));
-  assert.ok(createError.error.message.includes("--ticket is required."));
-  assert.ok(createError.error.message.includes("--type is required."));
-  assert.ok(createError.error.message.includes("At least one --repo or --tag is required."));
+  assert.equal(createError.error.reason, "invalid-arguments");
+  validateInstalled("create", createError);
 
-  console.log("Test: structured partial and doctor health results");
+  console.log("Test: doctor health and refused earlier state");
   const commandEnv = { OUTPOST_HOME: outpostHome };
-  const uninitializedDoctorResult = runInstalled(["doctor", "--json"], commandEnv);
-  assert.equal(uninitializedDoctorResult.status, 1);
-  assert.equal(uninitializedDoctorResult.stderr, "");
-  const uninitializedDoctor = JSON.parse(uninitializedDoctorResult.stdout);
-  assert.equal(uninitializedDoctor.ok, false);
-  assert.equal(uninitializedDoctor.command, "doctor");
-  assert.equal(uninitializedDoctor.exitCode, 1);
-  assert.equal(uninitializedDoctor.data.status, "not-initialized");
-  validateInstalled("doctor", uninitializedDoctor);
-
-  const initResult = runInstalled(["init", "--json"], commandEnv);
-  assert.equal(initResult.status, 0);
-  assert.equal(initResult.stderr, "");
-
   const healthyDoctorResult = runInstalled(["doctor", "--json"], commandEnv);
-  assert.equal(healthyDoctorResult.status, 0);
-  assert.equal(healthyDoctorResult.stderr, "");
+  assert.equal(healthyDoctorResult.status, 0, healthyDoctorResult.stdout);
   const healthyDoctor = JSON.parse(healthyDoctorResult.stdout);
-  assert.equal(healthyDoctor.ok, true);
-  assert.equal(healthyDoctor.command, "doctor");
-  assert.equal(healthyDoctor.exitCode, 0);
   assert.equal(healthyDoctor.data.status, "ok");
   validateInstalled("doctor", healthyDoctor);
-
-  const now = new Date(0).toISOString();
-  const missingRemote = pathToFileURL(join(smokeRoot, "missing-repo")).href;
-  writeFileSync(
-    join(outpostHome, "repos.json"),
-    `${JSON.stringify(
-      {
-        repos: [
-          {
-            id: missingRemote,
-            importedAt: now,
-            lastFetchedAt: now,
-            managedRepoPath: join(outpostHome, "repos", "missing.git"),
-            name: "repo",
-            remoteName: "origin",
-            remoteUrl: missingRemote,
-            sourceRepoPath: join(smokeRoot, "missing-source"),
-          },
-        ],
-      },
-      null,
-      2
-    )}\n`
+  mkdirSync(outpostHome, { recursive: true });
+  const oldRegistry = `${JSON.stringify({ repos: [] }, null, 2)}\n`;
+  writeFileSync(join(outpostHome, "repos.json"), oldRegistry);
+  const unsupportedDoctorResult = runInstalled(["doctor", "--json"], commandEnv);
+  assert.equal(unsupportedDoctorResult.status, 1);
+  const unsupportedDoctor = JSON.parse(unsupportedDoctorResult.stdout);
+  assert.equal(unsupportedDoctor.data.status, "unsupported");
+  validateInstalled("doctor", unsupportedDoctor);
+  const refusedAdd = runInstalled(
+    ["repo", "add", "https://example.invalid/a.git", "--json"],
+    commandEnv
   );
+  assert.equal(refusedAdd.status, 1);
+  assert.equal(JSON.parse(refusedAdd.stderr).error.reason, "unsupported-state");
+  assert.equal(readFileSync(join(outpostHome, "repos.json"), "utf8"), oldRegistry);
 
-  const degradedDoctorResult = runInstalled(["doctor", "--json"], commandEnv);
-  assert.equal(degradedDoctorResult.status, 1);
-  assert.equal(degradedDoctorResult.stderr, "");
-  const degradedDoctor = JSON.parse(degradedDoctorResult.stdout);
-  assert.equal(degradedDoctor.ok, false);
-  assert.equal(degradedDoctor.command, "doctor");
-  assert.equal(degradedDoctor.exitCode, 1);
-  assert.equal(degradedDoctor.data.status, "degraded");
-  assert.equal(degradedDoctor.data.missingRepoCount, 1);
-  validateInstalled("doctor", degradedDoctor);
-
-  const partialResult = runInstalled(["repo", "fetch", "--all", "--json"], commandEnv);
-  assert.equal(partialResult.status, 1);
-  assert.equal(partialResult.stderr, "");
-  const partialOutput = JSON.parse(partialResult.stdout);
-  assert.equal(partialOutput.ok, false);
-  assert.equal(partialOutput.command, "repo fetch");
-  assert.equal(partialOutput.exitCode, 1);
-  assert.equal(partialOutput.data.failedCount, 1);
-  assert.equal(partialOutput.data.results[0].fetchStatus, "failed");
-  validateInstalled("repo fetch", partialOutput);
-
-  console.log("Test: installed settings, tags, guidance and old-workspace preservation");
-  verifySettingsWorkflow({ runInstalled, validateInstalled, smokeRoot });
-  verifyBaseWorkflow({ runInstalled, validateInstalled, smokeRoot });
-  verifyResumeWorkflow({ runInstalled, validateInstalled, smokeRoot });
-  verifyReuseWorkflow({ runInstalled, validateInstalled, smokeRoot });
-  verifyRegisterWorkflow({ runInstalled, validateInstalled, smokeRoot });
-  verifyBorrowedLocalWorkflow({ runInstalled, validateInstalled, smokeRoot });
-  verifyCachedBaseWorkflow({ runInstalled, validateInstalled, smokeRoot });
-  verifyFreshBaseWorkflow({ runInstalled, validateInstalled, smokeRoot });
+  console.log("Test: installed managed ticket workflow");
+  verifyManagedWorkflow({ runInstalled, validateInstalled, smokeRoot });
 
   await verifyManagerWorkflow({
     launcher: getInstalledBinPath(),

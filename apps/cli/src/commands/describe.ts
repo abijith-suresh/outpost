@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Schema from "effect/Schema";
 import {
   ALL_COMMANDS,
   CONTRACT_VERSION,
@@ -10,15 +9,10 @@ import {
   describeCommandMetadata,
   findCommand,
 } from "../command-spec.js";
-import { ErrorDetailFields, reasonDetails, rewrapAs } from "../error-details.js";
 import type { CommandDescriptionSchema } from "../machine-contract.js";
+import { asOutpostError, outpostError } from "../outpost-error.js";
 import { SCHEMA_ASSET_SHA256 } from "../schema-integrity.js";
 import type { CommandOutput } from "../types.js";
-
-export class DescribeError extends Schema.TaggedError<DescribeError>()("DescribeError", {
-  ...ErrorDetailFields,
-  message: Schema.String,
-}) {}
 
 function describeInstalledCommand(spec: CommandSpec) {
   return Effect.gen(function* () {
@@ -28,7 +22,9 @@ function describeInstalledCommand(spec: CommandSpec) {
       const asset = fileURLToPath(
         new URL(`../../schemas/${spec.path.join("-")}.output.json`, import.meta.url)
       );
-      const content = yield* fs.readFile(asset).pipe(Effect.mapError(rewrapAs(DescribeError)));
+      const content = yield* fs
+        .readFile(asset)
+        .pipe(Effect.mapError(asOutpostError("invalid-state")));
       outputSchema = yield* Effect.try({
         try: () => {
           const name = `${spec.path.join("-")}.output.json`;
@@ -47,10 +43,7 @@ function describeInstalledCommand(spec: CommandSpec) {
           return verified;
         },
         catch: (error) =>
-          new DescribeError({
-            message: `Invalid installed schema ${asset}: ${String(error)}`,
-            ...reasonDetails("invalid-state"),
-          }),
+          outpostError("invalid-state", `Invalid installed schema ${asset}: ${String(error)}`),
       });
     }
     return { ...describeCommandMetadata(spec), outputSchema };
@@ -60,7 +53,11 @@ function describeInstalledCommand(spec: CommandSpec) {
 export function runDescribe(
   args: readonly string[],
   cliVersion: string
-): Effect.Effect<CommandOutput<"describe">, DescribeError, FileSystem.FileSystem> {
+): Effect.Effect<
+  CommandOutput<"describe">,
+  import("../outpost-error.js").OutpostError,
+  FileSystem.FileSystem
+> {
   return Effect.gen(function* () {
     if (args.length === 0)
       return {
@@ -74,10 +71,7 @@ export function runDescribe(
     const spec = findCommand(args);
     if (!spec)
       return yield* Effect.fail(
-        new DescribeError({
-          message: `Unknown command: ${args.join(" ")}`,
-          ...reasonDetails("invalid-arguments"),
-        })
+        outpostError("invalid-arguments", `Unknown command: ${args.join(" ")}`)
       );
     return {
       command: "describe",
