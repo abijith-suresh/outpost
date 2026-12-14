@@ -22,8 +22,8 @@ Arguments:
   <ticket>  Ticket identifier, also the folder name (required)
 
 Options:
-  --repo <id>  Repository id (repeatable) (repeatable)
-  --tag <tag>  Select repositories carrying every tag (repeatable); filters --repo (repeatable)
+  --repo <id>  Repository id (repeatable)
+  --tag <tag>  Select repositories carrying every tag, filtering --repo (repeatable)
   --type <type>  Branch prefix for <type>/<ticket> (default feat)
   --branch <name>  Exact name for the new branch instead of <type>/<ticket>
   --base <branch>  Base branch for every member (default: repo setting, else remote HEAD)
@@ -94,7 +94,7 @@ Arguments:
 
 Options:
   --force  Discard uncommitted, untracked and ignored files and a modified AGENTS.md
-  --discard-branch <repo=commit>  Delete this member's unmerged branch only while it is at this exact tip (repeatable) (repeatable)
+  --discard-branch <repo=commit>  Delete this member's unmerged branch only while it is at this exact tip (repeatable)
   --offline  Do not fetch; keep every branch that is not explicitly discarded
   --dry-run  Report what would happen without network access or writes
   --json  Output as JSON
@@ -123,7 +123,7 @@ Options:
   --id <id>  Repository id (default: lowercase name from the URL)
   --remote <name>  Remote to read when the clone has several
   --base <branch>  Default base branch (default: follow the remote HEAD)
-  --tag <tag>  Tag (repeatable) (repeatable)
+  --tag <tag>  Tag (repeatable)
   --dry-run  Report what would happen without network access or writes
   --json  Output as JSON
 ```
@@ -144,7 +144,7 @@ List registered repositories
   json output: yes
 
 Options:
-  --tag <tag>  Only repositories carrying every tag (repeatable) (repeatable)
+  --tag <tag>  Only repositories carrying every tag (repeatable)
   --json  Output as JSON
 ```
 
@@ -169,8 +169,8 @@ Arguments:
 Options:
   --base <branch>  Default base branch
   --clear-base  Follow the remote HEAD again
-  --add-tag <tag>  Tag to add (repeatable) (repeatable)
-  --remove-tag <tag>  Tag to remove (repeatable) (repeatable)
+  --add-tag <tag>  Tag to add (repeatable)
+  --remove-tag <tag>  Tag to remove (repeatable)
   --json  Output as JSON
 ```
 
@@ -259,8 +259,8 @@ Arguments:
   <ticket>  Ticket identifier (required)
 
 Options:
-  --repo <id>  Repository id (repeatable) (repeatable)
-  --tag <tag>  Select repositories carrying every tag (repeatable); filters --repo (repeatable)
+  --repo <id>  Repository id (repeatable)
+  --tag <tag>  Select repositories carrying every tag, filtering --repo (repeatable)
   --type <type>  Branch prefix for <type>/<ticket> (default feat)
   --branch <name>  Exact name for the new branch instead of <type>/<ticket>
   --base <branch>  Base branch for every member (default: repo setting, else remote HEAD)
