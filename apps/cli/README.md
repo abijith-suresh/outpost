@@ -1,121 +1,39 @@
-# outpost
+# Outpost
 
-Create a ticket folder holding one new Git branch and worktree per repository.
-Outpost wraps system Git for coding agents: an agent hears "Create TCK-1234 for
-pricing-service and user-service", runs one command, and the user opens the folder.
+Give your coding agent one folder per ticket, even when the change spans several Git repositories.
 
-## Install
+> Create a workspace for TCK-1234 using pricing-service and user-service. Tell me which folder to open.
 
-Until `1.0.0` is published to `latest`, install `@dev`:
+Open **TCK-1234** in your editor. Inside, each service has its own Git worktree on
+`feat/TCK-1234`. A shared `AGENTS.md` explains the layout. Your existing checkouts
+stay on their current branches.
 
-```bash
+## Get started
+
+Install Node.js 24.19.0 or later and Git 2.31 or later. Use the dev build for
+this workflow. Older releases on `latest` use a different workspace format.
+
+```sh
 npm install -g @abijith-suresh/outpost@dev
 ```
 
-On Windows PowerShell, use `npm.cmd` and `outpost.cmd` if execution policy blocks `.ps1` shims.
+If PowerShell blocks script shims, use `npm.cmd` and `outpost.cmd`.
 
-**Requirements:** Node.js >= 24.19.0 and Git >= 2.31 on PATH.
+Give your agent the example above with your ticket and repository names. On the
+first request, add this instruction.
 
-## Quick start
+> Read the skill at the path returned by `outpost skill path --json`. Check for
+> an existing ticket first. Ask me for any missing repository URLs.
 
-```bash
-outpost repo add git@github.com:acme/pricing-service.git
-outpost repo add ~/code/user-service        # reads the clone's remote URL
-outpost create TCK-1234 --repo pricing-service --repo user-service
-outpost status TCK-1234
-outpost remove TCK-1234 --dry-run
-outpost remove TCK-1234
-```
+You can also register repositories in the local manager with `outpost manage --open`.
+Outpost saves each remote URL and fetches the base branch when you create a
+workspace. It shares one local Git store per repository across tickets. It never pushes.
 
-`create` fetches the latest base of every repository, then makes
-`<worktreesRoot>/TCK-1234/` with `pricing-service/` and `user-service/` worktrees
-on branch `feat/TCK-1234`, plus an `AGENTS.md` describing the layout.
+If you used an older build and see `unsupported-state`, keep the old folder.
+Set `OUTPOST_HOME` to a fresh directory and register your repositories there.
 
-## Commands
+For a reusable copy, `outpost skill export <directory>` creates an `outpost`
+folder inside your agent’s skills directory. It refuses to overwrite a copy.
+The installed skill follows CLI upgrades automatically. Exported copies do not.
 
-| Command | Purpose |
-| --- | --- |
-| `create <ticket> --repo <id>... [--tag <tag>...]` | New ticket folder. `--type fix`, `--branch <name>`, `--base <branch>`, `--offline`, `--dry-run`. |
-| `status <ticket>` | Per-member paths, expected and actual branch, base, HEAD, change counts and blockers. |
-| `list` | Recorded tickets, without running Git. |
-| `remove <ticket>` | Remove worktrees and the folder. `--dry-run`, `--force`, `--discard-branch <repo>=<tip>`, `--offline`. |
-| `repo add <url-or-clone-path>` | Register a repository. `--id`, `--remote`, `--base`, `--tag`, `--dry-run`. |
-| `repo list`, `repo set <id>`, `repo remove <id>` | Inspect, change defaults and tags, or unregister. |
-| `config show`, `config set worktreesRoot <path>` | Settings for future workspaces. |
-| `guidance preview|set|clear` | Extra instructions for future workspace `AGENTS.md` files. |
-| `doctor` | Git, lock, state, store and record health. |
-| `docs`, `skill show|path|export`, `describe`, `help` | Offline guidance and the machine contract. |
-| `manage [--port <port>] [--open]` | Foreground local browser manager for humans. |
-
-Use `outpost help <command>` for syntax and `outpost describe <command> --json`
-for input and output JSON schemas.
-
-## How it works
-
-- **Registration** stores the repository id, a credential-free remote URL, an
-  optional default base and tags. It never clones or fetches, and a clone path
-  is only read once to find its remote. Id and URL collisions are refused.
-- **Stores.** The first create makes a bare store at `$OUTPOST_HOME/repos/<id>.git`,
-  shared by every ticket. Outpost fetches only the base branch it needs into
-  `refs/remotes/origin/<base>`, without tags. It never pushes.
-- **Bases.** `--base` overrides the repository's default base, which overrides
-  the remote's default branch. Every online create fetches first. A failed fetch
-  is an error, never a silent fallback; `--offline` uses cached bases only and
-  fails when one is missing. Dry runs never fetch or write.
-- **Branches.** New branches are `feat/<ticket>` by default and do not track
-  their base. An existing branch or ticket is refused, never reset or adopted.
-- **Removal** refuses uncommitted, untracked or ignored files and an edited
-  `AGENTS.md` unless `--force` is passed. A detached or switched checkout, a
-  locked, foreign or unconfirmed worktree, or a store whose remote no longer
-  matches the ticket always blocks every member; everything is checked again
-  after fetching and before each removal. A branch is deleted only if its exact tip is in the
-  base fetched during that removal, or if `--discard-branch` approves that exact
-  tip; otherwise it is kept in the store and recorded until handled. The folder
-  is removed with `rmdir`, never recursively.
-- **Interruption.** Create records intent first and rolls back only the
-  worktrees and branches it created and can still verify are untouched. One
-  home lock serializes mutations; a hard kill can leave the lock and
-  unconfirmed members for manual inspection, never automatic adoption.
-
-## State
-
-```
-$OUTPOST_HOME (default ~/.outpost)
-  config.json         # version 4: worktreesRoot, extra instructions
-  repos.json          # version 5: registered repositories
-  repos/<id>.git      # bare stores
-  workspaces/<ticket>.json  # version 9 ticket records
-  worktrees/<ticket>/ # default worktreesRoot
-```
-
-Earlier formats are refused with `unsupported-state` and left untouched. To start
-over, point `OUTPOST_HOME` at a new directory and register repositories again.
-`OUTPOST_GIT_TIMEOUT_MS` changes the 120-second Git timeout.
-
-## JSON output
-
-`--json` prints one envelope:
-
-- Success: `{ "ok": true, "command", "data", "exitCode": 0 }` on stdout.
-- Not-ready `status`, blocked or partial `remove`, unhealthy `doctor`:
-  `{ "ok": false, "command", "data", "exitCode": 1 }` on stdout.
-- Error: `{ "ok": false, "command", "error": { "code", "reason", "retryable", "action", "message" }, "exitCode": 1 }` on stderr.
-
-`reason` is the stable contract; see
-[recovery](skills/outpost/references/recovery.md). Outpost never prompts.
-
-## Windows
-
-Outpost passes `-c core.longpaths=true` to Git and checks canonical path budgets
-before creating stores or worktrees. Git directories must fit 220 UTF-8 bytes,
-working directories 258 UTF-16 units and worktree administrative directories
-243. A refusal names the path, count and budget; choose a shorter
-`OUTPOST_HOME` or `worktreesRoot`. See
-[the path-budget derivation](../../CONTRIBUTING.md#windows-git-path-budgets).
-
-## Agent skill and manager
-
-`outpost skill show` prints the bundled agent skill, and `outpost skill export <dir>`
-copies it. `outpost manage` starts a foreground, loopback-only browser UI for
-adding and editing repositories, creating and checking workspaces and changing
-settings. Removal stays in the CLI. Ordinary commands never start a daemon.
+[Agent skill](https://github.com/abijith-suresh/outpost/blob/main/apps/cli/skills/outpost/SKILL.md) · [Command reference](https://github.com/abijith-suresh/outpost/blob/main/apps/cli/skills/outpost/references/commands.md) · [Storage and recovery](https://github.com/abijith-suresh/outpost/blob/main/apps/cli/workspaces.md) · [Contributing](https://github.com/abijith-suresh/outpost/blob/main/CONTRIBUTING.md)
