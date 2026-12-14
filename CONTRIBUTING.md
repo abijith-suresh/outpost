@@ -142,8 +142,10 @@ form before mutation.
 
 ## Documentation
 
-Update [the CLI README](apps/cli/README.md) when commands or user-facing safety
-rules change. Update [the agent brief](AGENTS.md) when the project promise or a
+Keep the [project](README.md) and [npm](apps/cli/README.md) introductions focused
+on the ticket, setup and agent handoff. Update the [skill](apps/cli/skills/outpost/SKILL.md)
+when decisions change and the [workspace guide](apps/cli/workspaces.md) for storage
+and recovery rules. Update [the agent brief](AGENTS.md) when the project promise or a
 non-negotiable changes. Keep contributor workflow details here. When editing
 the command registry or result schemas, run
 `npm run docs:generate -w @abijith-suresh/outpost` and commit the generated
@@ -152,5 +154,5 @@ reference, man page, schemas and digest map together.
 The command registry is the source of truth. The CLI build regenerates the
 command reference and man page from it before packaging. It also checks the
 generated schemas, their index and the digest map, and fails rather than repairing
-them. `docs:check`, `verify` and tests never write or compare documentation prose.
+them. `docs:check` and tests do not compare prose.
 Handwritten READMEs and guides are maintained by hand and are not tested.
