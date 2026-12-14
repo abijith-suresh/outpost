@@ -19,15 +19,19 @@ output schemas. Read [commands](references/commands.md) for syntax and
 
 For "Create TCK-1234 for pricing-service and user-service":
 
-1. Map each name to an id from `outpost repo list --json`. If one is missing,
-   register it (below) or ask the user. Do not guess between similar ids.
-2. If `outpost list --json` already has the ticket, run
-   `outpost status TCK-1234 --json` instead. Never recreate an existing ticket.
-3. Run `outpost create TCK-1234 --repo pricing-service --repo user-service --json`.
-   It fetches the latest base for every repository before it changes anything,
-   then creates the folder, branch `feat/TCK-1234` in each repository and an
-   `AGENTS.md` describing the layout.
-4. Tell the user the folder path from `data.path`. They open that folder.
+1. Run `outpost list --json` first. If the ticket exists, inspect it with
+   `outpost status TCK-1234 --json`. Compare the members with the request.
+   Report any mismatch or blocker before working. Never recreate the ticket.
+2. For a new ticket, resolve each name with `outpost repo list --json`. Ask
+   about ambiguous names. Register missing repositories only with a known
+   remote or clone path the user intends to use.
+3. Preview with
+   `outpost create TCK-1234 --repo pricing-service --repo user-service --dry-run --json`.
+   Check the selected members, paths and branch. A preview cannot confirm
+   network access. If the plan matches the request, repeat without `--dry-run`.
+4. Check `outpost status TCK-1234 --json` after creation. Give the user the
+   ticket folder from the create result's `data.path` and each member's path
+   and branch. If the command fails, inspect the ticket before any retry.
 
 Options:
 

@@ -231,6 +231,19 @@ pre {
 
 /* ---------- Install command ---------- */
 
+.install-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-2);
+}
+.install-note {
+  font-size: 0.875rem;
+  color: var(--ink-muted);
+}
+.install-note code {
+  font-size: 0.875em;
+}
 .install {
   display: inline-flex;
   align-items: center;
