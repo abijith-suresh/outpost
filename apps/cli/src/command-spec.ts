@@ -44,13 +44,8 @@ const argument = (name: string, description: string, required = true): CommandAr
 
 const DRY_RUN = option("--dry-run", "Report what would happen without network access or writes");
 const SELECTION = [
-  valued("--repo", "id", "Repository id (repeatable)", true),
-  valued(
-    "--tag",
-    "tag",
-    "Select repositories carrying every tag (repeatable); filters --repo",
-    true
-  ),
+  valued("--repo", "id", "Repository id", true),
+  valued("--tag", "tag", "Select repositories carrying every tag, filtering --repo", true),
 ];
 const BRANCH = [
   valued("--type", "type", "Branch prefix for <type>/<ticket> (default feat)"),
@@ -119,7 +114,7 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
       valued(
         "--discard-branch",
         "repo=commit",
-        "Delete this member's unmerged branch only while it is at this exact tip (repeatable)",
+        "Delete this member's unmerged branch only while it is at this exact tip",
         true
       ),
       option("--offline", "Do not fetch; keep every branch that is not explicitly discarded"),
@@ -140,7 +135,7 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
       valued("--id", "id", "Repository id (default: lowercase name from the URL)"),
       valued("--remote", "name", "Remote to read when the clone has several"),
       valued("--base", "branch", "Default base branch (default: follow the remote HEAD)"),
-      valued("--tag", "tag", "Tag (repeatable)", true),
+      valued("--tag", "tag", "Tag", true),
       DRY_RUN,
     ],
     mutation: true,
@@ -151,7 +146,7 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
     ...base,
     path: ["repo", "list"],
     description: "List registered repositories",
-    options: [valued("--tag", "tag", "Only repositories carrying every tag (repeatable)", true)],
+    options: [valued("--tag", "tag", "Only repositories carrying every tag", true)],
   },
   {
     ...base,
@@ -161,8 +156,8 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
     options: [
       valued("--base", "branch", "Default base branch"),
       option("--clear-base", "Follow the remote HEAD again"),
-      valued("--add-tag", "tag", "Tag to add (repeatable)", true),
-      valued("--remove-tag", "tag", "Tag to remove (repeatable)", true),
+      valued("--add-tag", "tag", "Tag to add", true),
+      valued("--remove-tag", "tag", "Tag to remove", true),
     ],
     mutation: true,
     sideEffects: ["registry"],

@@ -1,44 +1,35 @@
 # Outpost
 
-Outpost creates a local folder for a ticket across Git repositories. Each
-repository gets a new ticket branch and worktree from its freshly fetched base,
-and the folder includes a generated `AGENTS.md` with the layout. Coding agents
-drive it through a bundled skill; you open the folder.
+Give your coding agent one folder per ticket, even when the change spans several Git repositories.
 
-## Install
+> Create a workspace for TCK-1234 using pricing-service and user-service. Tell me which folder to open.
 
-Use Node.js 24.19.0 or newer and system Git on your PATH.
+Open **TCK-1234** in your editor. Inside, each service has its own Git worktree on
+`feat/TCK-1234`. A shared `AGENTS.md` explains the layout. Your existing checkouts
+stay on their current branches.
 
-Until `1.0.0` is published to `latest`, install `@dev`. The Quick start and
-manager workflows below require `@dev` (or `1.0.0+`); pre-1.0 (`0.0.x`) builds on
-`latest` use an older command set and state format.
+## Get started
+
+Install Node.js 24.19.0 or later and Git 2.31 or later. Use the dev build for
+this workflow. Older releases on `latest` use a different workspace format.
 
 ```sh
 npm install -g @abijith-suresh/outpost@dev
 ```
 
-On Windows PowerShell, use `npm.cmd` and `outpost.cmd` if execution policy
-blocks `.ps1` shims:
+If PowerShell blocks script shims, use `npm.cmd` and `outpost.cmd`.
 
-```powershell
-npm.cmd install -g @abijith-suresh/outpost@dev
-```
+Give your agent the example above with your ticket and repository names. On the
+first request, add this instruction.
 
-## Quick start
+> Read the skill at the path returned by `outpost skill path --json`. Check for
+> an existing ticket first. Ask me for any missing repository URLs.
 
-Register repositories by remote URL, or by a local clone whose remote is read.
-Registration never clones or fetches.
+You can also register repositories in the local manager with `outpost manage --open`.
+Outpost saves each remote URL and fetches the base branch when you create a
+workspace. It shares one local Git store per repository across tickets. It never pushes.
 
-```sh
-outpost repo add git@github.com:acme/pricing-service.git
-outpost repo add ~/code/user-service
-outpost create TCK-1234 --repo pricing-service --repo user-service
-outpost status TCK-1234
-outpost remove TCK-1234 --dry-run
-```
+If you used an older build and see `unsupported-state`, keep the old folder.
+Set `OUTPOST_HOME` to a fresh directory and register your repositories there.
 
-Run `outpost manage` to start the optional local manager in the foreground.
-Use `--open` to open its pairing link in your browser.
-
-See [CLI usage](apps/cli/README.md) for commands and safety rules, and
-[Contributing](CONTRIBUTING.md) for development and releases.
+[Agent skill](apps/cli/skills/outpost/SKILL.md) · [Command reference](apps/cli/skills/outpost/references/commands.md) · [Storage and recovery](apps/cli/workspaces.md) · [Contributing](CONTRIBUTING.md)
