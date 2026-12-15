@@ -51,7 +51,7 @@ function describeRepository(state: State, repo: Repository) {
   });
 }
 
-export type AddRepositoryRequest = {
+type AddRepositoryRequest = {
   source: string;
   id?: string;
   remote?: string;
@@ -199,7 +199,7 @@ export function listRepositories(tags: readonly string[]) {
   });
 }
 
-export type SetRepositoryRequest = {
+type SetRepositoryRequest = {
   id: string;
   base?: string;
   clearBase: boolean;

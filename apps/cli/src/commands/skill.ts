@@ -264,7 +264,7 @@ function operationFailed(verb: "install" | "remove", detail: string) {
 }
 
 /** Lock files larger than this are treated as unreadable (fail closed). */
-export const SKILL_LOCK_MAX_BYTES = 1024 * 1024;
+const SKILL_LOCK_MAX_BYTES = 1024 * 1024;
 
 const EMPTY_LOCK_SNAPSHOT: SkillLockSnapshot = { agentsJson: "null", agents: [], entryJson: null };
 
@@ -279,7 +279,7 @@ function readLockSnapshot(
 ): Effect.Effect<SkillLockSnapshot> {
   return Effect.gen(function* () {
     const info = yield* fs.stat(lockFile).pipe(Effect.catch(() => Effect.succeed(null)));
-    if (!info || info.type !== "File" || info.size > BigInt(SKILL_LOCK_MAX_BYTES))
+    if (info?.type !== "File" || info.size > BigInt(SKILL_LOCK_MAX_BYTES))
       return EMPTY_LOCK_SNAPSHOT;
     const text = yield* fs.readFileString(lockFile).pipe(Effect.catch(() => Effect.succeed("")));
     if (Buffer.byteLength(text, "utf8") > SKILL_LOCK_MAX_BYTES) return EMPTY_LOCK_SNAPSHOT;

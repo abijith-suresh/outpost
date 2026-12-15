@@ -1,5 +1,4 @@
 import * as Schema from "effect/Schema";
-import { ERROR_REASONS } from "./error-reasons.js";
 
 const strings = Schema.Array(Schema.String);
 const nullableString = Schema.NullOr(Schema.String);
@@ -289,5 +288,3 @@ export const ResultSchemas = {
 export const PARTIAL_RESULT_COMMANDS = ["status", "remove", "doctor", "update"] as const;
 
 export type ResultData = { [K in keyof typeof ResultSchemas]: (typeof ResultSchemas)[K]["Type"] };
-
-export const ErrorReasonSchema = Schema.Literals(ERROR_REASONS);

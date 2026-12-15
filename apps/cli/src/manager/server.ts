@@ -443,20 +443,13 @@ export async function createManager(
           json(202, { ok: true, data: await operations.submit(body) });
           return;
         }
-        const operation = /^operations\/([0-9a-f-]{36})(\/cancel)?$/.exec(suffix);
-        if (
-          operation &&
-          ((!operation[2] && request.method === "GET") ||
-            (operation[2] && request.method === "POST"))
-        ) {
-          if (operation[2]) {
+        const [, id, cancel] = /^operations\/([0-9a-f-]{36})(\/cancel)?$/.exec(suffix) ?? [];
+        if (id && request.method === (cancel ? "POST" : "GET")) {
+          if (cancel) {
             touch();
             requireEmpty(await readJson(request));
           }
-          json(200, {
-            ok: true,
-            data: operation[2] ? operations.cancel(operation[1]!) : operations.get(operation[1]!),
-          });
+          json(200, { ok: true, data: cancel ? operations.cancel(id) : operations.get(id) });
           return;
         }
         if ((suffix === "sign-out" || suffix === "stop") && request.method === "POST") {

@@ -91,7 +91,7 @@ export function setExtraInstructions(text: string) {
   });
 }
 
-export type PreviewRequest = {
+type PreviewRequest = {
   ticket: string;
   repos: readonly string[];
   tags: readonly string[];

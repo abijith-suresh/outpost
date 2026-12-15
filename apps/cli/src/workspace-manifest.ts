@@ -25,7 +25,6 @@ export const CommitSchema = Schema.String.check(Schema.isPattern(COMMIT_HASH));
  * - retained: its worktree was removed and its branch kept, awaiting merge or approval.
  */
 export const MemberStateSchema = Schema.Literals(["pending", "active", "retained"]);
-export type MemberState = typeof MemberStateSchema.Type;
 
 export const MemberSchema = Schema.Struct({
   id: RepositoryIdSchema,

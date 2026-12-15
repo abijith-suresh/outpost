@@ -14,7 +14,7 @@ import { sendCliControl, sendControl } from "./manager/control.js";
 import { readState, runtimeDirectory, type UiState } from "./manager/runtime.js";
 import { ensureManager } from "./manager/ui.js";
 
-export function isDaemonDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
+function isDaemonDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
   const raw = env.OUTPOST_NO_DAEMON?.trim().toLowerCase();
   return raw !== undefined && raw !== "" && raw !== "0" && raw !== "false";
 }

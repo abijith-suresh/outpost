@@ -19,7 +19,7 @@ import { runCli } from "../src/index.ts";
 
 const require = createRequire(import.meta.url);
 export const { version } = require("../package.json") as { version: string };
-export const ORIGINAL_ENV = { ...process.env };
+const ORIGINAL_ENV = { ...process.env };
 
 export { existsSync, mkdirSync, os, path, readFileSync, runCli, writeFileSync };
 

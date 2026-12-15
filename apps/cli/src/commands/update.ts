@@ -20,7 +20,7 @@ import type { ResultData } from "../result-schemas.js";
 import { compareVersions } from "../version.js";
 
 export const PACKAGE_NAME = "@abijith-suresh/outpost";
-export const BINARY_NAME = "outpost";
+const BINARY_NAME = "outpost";
 
 export type UpdateChannel = "dev" | "stable";
 type UpdateData = ResultData["update"];
@@ -41,7 +41,7 @@ export function isPlaceholderVersion(version: string): boolean {
 }
 
 /** Strict semver (no `v` prefix, no build metadata) for untrusted registry output. */
-export const STRICT_SEMVER =
+const STRICT_SEMVER =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?$/;
 
 export function isValidVersion(version: string): boolean {

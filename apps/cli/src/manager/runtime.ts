@@ -50,7 +50,7 @@ export class UiError extends Error {}
 const STATE = "state.json";
 const LOCK = "launch.lock";
 /** A launch finishes or fails well inside this. Older locks belong to interrupted starts. */
-export const LAUNCH_LOCK_STALE_MS = 30_000;
+const LAUNCH_LOCK_STALE_MS = 30_000;
 const posix = process.platform !== "win32";
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
 const unsafe = (where: string) =>
