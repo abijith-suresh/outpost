@@ -49,7 +49,7 @@ const CONFIRM: Record<string, readonly [string, string]> = {
   clear: ["Remove guidance", "Removing…"],
   stop: ["Stop manager", "Stop manager"],
 };
-const NEW_LINK = "Get a fresh link from the CLI.";
+const NEW_LINK = "Run outpost ui for a new link.";
 
 function App() {
   const [session, setSession] = createSignal(false),
