@@ -19,6 +19,7 @@ import {
   takeExit,
   UiError,
   type UiState,
+  WARM_RUNTIME_ENV,
 } from "./runtime.js";
 
 export { selectedHome };
@@ -86,7 +87,8 @@ const WINDOWS_LAUNCH = [
 ].join("\n");
 
 function launch(home: string, args: string[]) {
-  const env = { ...process.env, OUTPOST_HOME: home };
+  const env: NodeJS.ProcessEnv = { ...process.env, OUTPOST_HOME: home };
+  delete env[WARM_RUNTIME_ENV];
   if (process.platform !== "win32")
     return spawn(process.execPath, args, {
       cwd: home,
@@ -286,9 +288,12 @@ function openBrowser(url: string) {
         ? ["open", [url]]
         : ["xdg-open", [url]];
   return new Promise<boolean>((resolve) => {
+    const env = { ...process.env };
+    delete env[WARM_RUNTIME_ENV];
     const opener = spawn(command as string, args as string[], {
       stdio: "ignore",
       windowsHide: true,
+      env,
       // Keep a browser started directly by xdg-open out of this terminal's session.
       detached: process.platform !== "win32",
     });

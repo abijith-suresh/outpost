@@ -4,10 +4,20 @@ import { createServer as createHttpServer } from "node:http";
 import { createRequire } from "node:module";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Effect from "effect/Effect";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { getCliBuildInfo } from "../src/build-info.ts";
-import { controlProof, newControlKey, sendControl, verifyControl } from "../src/manager/control.ts";
-import { readState, statePath } from "../src/manager/runtime.ts";
+import { ALL_COMMANDS, type CommandSpec } from "../src/command-spec.ts";
+import { PACKAGE_NAME, runUpdate } from "../src/commands/update.ts";
+import {
+  controlProof,
+  newControlKey,
+  sendCliControl,
+  sendControl,
+  verifyControl,
+} from "../src/manager/control.ts";
+import { readState, statePath, WARM_RUNTIME_ENV } from "../src/manager/runtime.ts";
 import { createManager } from "../src/manager/server.ts";
 import { ensureManager, stopManager } from "../src/manager/ui.ts";
 import { runWarm } from "../src/warm-client.ts";
@@ -23,6 +33,7 @@ import {
   readJson,
   setupAfterEach,
   storeOf,
+  version,
   writeFileSync,
 } from "./helpers.ts";
 
@@ -165,7 +176,80 @@ async function waitPaused(file: string) {
   pausedPids.add(Number(readFileSync(file, "utf8")));
 }
 
+function argsForColdSpec(spec: CommandSpec): string[] {
+  const name = spec.path.join(" ");
+  if (name === "skill export") return ["skill", "export", path.join(createTempDir(), "exported")];
+  if (name === "docs") return ["docs", "overview"];
+  if (name === "describe") return ["describe", "--json"];
+  if (name === "help") return ["help", "create"];
+  return [...spec.path];
+}
+
 describe("warm daemon CLI runtime", () => {
+  it("never routes any execution:cold command (or --help/--version) warm and refuses them on /control/v1/cli", async () => {
+    const home = warmHome();
+    const env = { ...process.env, OUTPOST_HOME: home };
+    const coldSpecs = ALL_COMMANDS.filter((spec) => spec.execution === "cold");
+    expect(coldSpecs.map((spec) => spec.path.join(" "))).toEqual(
+      expect.arrayContaining([
+        "docs",
+        "skill show",
+        "skill path",
+        "skill export",
+        "skill install",
+        "skill remove",
+        "skill status",
+        "update",
+        "describe",
+        "help",
+        "ui",
+        "ui stop",
+      ])
+    );
+
+    // Home missing -> cold commands stay cold without creating home.
+    for (const spec of coldSpecs) {
+      expect(
+        await runWarm(argsForColdSpec(spec), { env, child }),
+        spec.path.join(" ")
+      ).toBeUndefined();
+    }
+    expect(existsSync(home)).toBe(false);
+
+    // Home exists and daemon is running -> still never routed warm.
+    mkdirSync(home, { recursive: true });
+    const state = await ensureManager(home, 0, child);
+    pids.add(state.pid);
+    for (const args of [["--help"], ["--version"], ...coldSpecs.map(argsForColdSpec)]) {
+      expect(await runWarm(args, { env, child }), args.join(" ")).toBeUndefined();
+    }
+
+    // Even a direct /control/v1/cli request for a cold-only command is refused by the daemon.
+    const buildInfo = getCliBuildInfo();
+    for (const args of [
+      ["update", "--check"],
+      ["skill", "status"],
+      ["docs", "overview"],
+      ["--version"],
+    ]) {
+      const outcome = await sendCliControl(
+        state.port,
+        { secret: state.secret },
+        {
+          version: buildInfo.version,
+          buildId: buildInfo.buildId,
+          requestId: "55555555-5555-5555-5555-555555555555",
+          argv: args,
+          cwd: home,
+          env: { OUTPOST_HOME: home },
+          tty: { stdoutIsTTY: false, stderrIsTTY: false, stdinIsTTY: false },
+        },
+        { onStdout: () => {}, onStderr: () => {} }
+      );
+      expect(outcome.kind, args.join(" ")).toBe("busy");
+    }
+  });
+
   it("keeps cold commands, missing homes, and OUTPOST_NO_DAEMON=1 off the daemon", async () => {
     const home = warmHome();
     const env = { ...process.env, OUTPOST_HOME: home };
@@ -648,4 +732,191 @@ describe("warm daemon CLI runtime", () => {
     await closed;
     expect(manager.server.listening).toBe(false);
   });
+
+  it("strips OUTPOST_WARM_RUNTIME from forwarded caller env, warm child processes, and fresh cold CLIs", async () => {
+    const home = warmHome();
+    mkdirSync(home, { recursive: true });
+    const env = { ...process.env, OUTPOST_HOME: home };
+
+    // Build a child script identical to child.ts (setting OUTPOST_WARM_RUNTIME=1).
+    const warmChild = path.join(fixtures, "warm-child.mjs");
+    const serveUrl = pathToFileURL(path.join(cliRoot, "dist", "manager", "serve.js")).href;
+    writeFileSync(
+      warmChild,
+      `import { childMain } from ${JSON.stringify(serveUrl)};
+process.env.${WARM_RUNTIME_ENV} = "1";
+const page = { bytes: Buffer.from("<!doctype html><title>Outpost</title>"), type: "text/html" };
+process.exit(await childMain(async () => new Map([["/", page]])).catch(() => 1));
+`
+    );
+
+    const state = await ensureManager(home, 0, warmChild);
+    pids.add(state.pid);
+
+    // Install a git shim that records OUTPOST_WARM_RUNTIME seen by spawned git processes.
+    const shimDir = createTempDir("outpost-warm-env-shim-");
+    const seenLog = path.join(shimDir, "seen.ndjson");
+    const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    writeFileSync(
+      path.join(shimDir, "git"),
+      `#!${process.execPath}
+const fs = require("node:fs");
+const val = process.env.${WARM_RUNTIME_ENV};
+fs.appendFileSync(${JSON.stringify(seenLog)}, JSON.stringify(val === undefined ? null : val) + "\\n");
+const result = require("node:child_process").spawnSync(${JSON.stringify(realGit)}, process.argv.slice(2), { stdio: "inherit" });
+process.exit(result.status ?? 1);
+`
+    );
+    chmodSync(path.join(shimDir, "git"), 0o755);
+
+    const remote = createRemote("envstrip");
+    // Forwarded caller env contains OUTPOST_WARM_RUNTIME=1, and daemon process itself has OUTPOST_WARM_RUNTIME=1.
+    let stdout = "";
+    const warmAdd = await runWarm(["repo", "add", remote.url, "--base", "main", "--json"], {
+      env: {
+        ...env,
+        PATH: `${shimDir}:${process.env.PATH ?? ""}`,
+        [WARM_RUNTIME_ENV]: "1",
+      },
+      cwd: cliRoot,
+      child: warmChild,
+      onStdout: (c) => {
+        stdout += c;
+      },
+    });
+    expect(warmAdd).toBe(0);
+    expect(JSON.parse(stdout).ok).toBe(true);
+    const seenValues = readFileSync(seenLog, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(seenValues.length).toBeGreaterThan(0);
+    expect(seenValues.every((v) => v === null)).toBe(true);
+
+    // Fresh cold CLI process clears inherited OUTPOST_WARM_RUNTIME=1 so cold commands and their children run cleanly.
+    const freshCold = await new Promise<{ code: number | null; stdout: string; stderr: string }>(
+      (resolve, reject) => {
+        const proc = spawn(process.execPath, [cliEntry, "skill", "path", "--json"], {
+          cwd: cliRoot,
+          env: { ...env, [WARM_RUNTIME_ENV]: "1" },
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        children.add(proc);
+        let out = "";
+        let err = "";
+        proc.stdout.on("data", (d) => (out += d.toString("utf8")));
+        proc.stderr.on("data", (d) => (err += d.toString("utf8")));
+        proc.once("error", reject);
+        proc.once("close", (code) => {
+          children.delete(proc);
+          resolve({ code, stdout: out, stderr: err });
+        });
+      }
+    );
+    expect(freshCold.code, freshCold.stderr).toBe(0);
+    expect(JSON.parse(freshCold.stdout).ok).toBe(true);
+
+    const coldGit = await new Promise<{ code: number | null; stderr: string }>(
+      (resolve, reject) => {
+        const proc = spawn(
+          process.execPath,
+          [cliEntry, "create", "ENV-1", "--repo", "envstrip", "--json"],
+          {
+            cwd: cliRoot,
+            env: {
+              ...env,
+              PATH: `${shimDir}:${process.env.PATH ?? ""}`,
+              OUTPOST_NO_DAEMON: "1",
+              [WARM_RUNTIME_ENV]: "1",
+            },
+            stdio: ["ignore", "pipe", "pipe"],
+          }
+        );
+        children.add(proc);
+        let err = "";
+        proc.stderr.on("data", (d) => (err += d.toString("utf8")));
+        proc.once("error", reject);
+        proc.once("close", (code) => {
+          children.delete(proc);
+          resolve({ code, stderr: err });
+        });
+      }
+    );
+    expect(coldGit.code, coldGit.stderr).toBe(0);
+    const allSeen = readFileSync(seenLog, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(allSeen.every((v) => v === null)).toBe(true);
+  }, 30_000);
+
+  it("stops the running warm daemon during outpost update before installing", async () => {
+    const home = warmHome();
+    mkdirSync(home, { recursive: true });
+    const env = { ...process.env, OUTPOST_HOME: home };
+
+    // Start a warm daemon on this home via a normal warm command.
+    const warmList = await runWarmCaptured(["list", "--json"], env);
+    expect(warmList.code).toBe(0);
+    const stateBefore = await readState(path.join(home, ".ui"));
+    expect(typeof stateBefore).toBe("object");
+    if (typeof stateBefore !== "object") return;
+    expect(alive(stateBefore.pid)).toBe(true);
+
+    // Fake global npm prefix + fake npm shim that checks the daemon is already stopped at install time.
+    const root = createTempDir("outpost-update-warm-");
+    const prefix = path.join(root, "prefix");
+    const globalRoot = path.join(prefix, "lib", "node_modules");
+    const packageRoot = path.join(globalRoot, "@abijith-suresh", "outpost");
+    mkdirSync(packageRoot, { recursive: true });
+    const binDir = path.join(root, "bin");
+    mkdirSync(binDir, { recursive: true });
+    const installedEntry = path.join(packageRoot, "dist", "cli.js");
+    const installedBin = path.join(prefix, "bin", "outpost");
+    const installSawState = path.join(root, "saw-state.txt");
+
+    const fakeScript = path.join(binDir, "fake-npm.mjs");
+    writeFileSync(
+      fakeScript,
+      `import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+const args = process.argv.slice(2);
+if (args[0] === "view") { console.log("9.9.9"); process.exit(0); }
+if (args[0] === "root") { console.log(${JSON.stringify(globalRoot)}); process.exit(0); }
+if (args[0] === "install") {
+  writeFileSync(${JSON.stringify(installSawState)}, String(existsSync(${JSON.stringify(statePath(path.join(home, ".ui")))})));
+  mkdirSync(path.dirname(${JSON.stringify(installedEntry)}), { recursive: true });
+  writeFileSync(${JSON.stringify(installedEntry)}, 'if (process.argv.includes("--version")) console.log("9.9.9");');
+  mkdirSync(path.dirname(${JSON.stringify(installedBin)}), { recursive: true });
+  writeFileSync(${JSON.stringify(installedBin)}, '#!/bin/sh\\necho "9.9.9"\\n', { mode: 0o755 });
+  process.exit(0);
+}
+process.exit(1);
+`
+    );
+    const npmShim = path.join(binDir, "npm");
+    writeFileSync(
+      npmShim,
+      `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(fakeScript)} "$@"\n`
+    );
+    chmodSync(npmShim, 0o755);
+
+    process.env.PATH = `${binDir}:${process.env.PATH ?? ""}`;
+    process.env.OUTPOST_HOME = home;
+    const data = await Effect.runPromise(
+      runUpdate({ version, asJson: true, packageRoot, home }).pipe(
+        Effect.provide(NodeServices.layer)
+      )
+    );
+    expect(data).toMatchObject({
+      to: "9.9.9",
+      updated: true,
+      managerStopped: true,
+    });
+    expect(readFileSync(installSawState, "utf8")).toBe("false");
+    expect(existsSync(statePath(path.join(home, ".ui")))).toBe(false);
+    expect(await sendControl(stateBefore.port, { secret: stateBefore.secret }, "ping")).toEqual({
+      kind: "gone",
+    });
+  }, 30_000);
 });

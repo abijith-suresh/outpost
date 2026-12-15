@@ -340,6 +340,7 @@ Read bundled offline guidance
 
   mutation: false
   network: none
+  execution: cold
   json output: yes
 
 Arguments:
@@ -362,6 +363,7 @@ Read the bundled Outpost agent skill
 
   mutation: false
   network: none
+  execution: cold
   json output: yes
 
 Options:
@@ -381,6 +383,7 @@ Locate installed skill, reference, man and schema assets
 
   mutation: false
   network: none
+  execution: cold
   json output: yes
 
 Options:
@@ -400,6 +403,7 @@ Copy the skill to a new outpost folder in a directory, without overwriting
 
   mutation: true
   network: none
+  execution: cold
   json output: yes
 
 Arguments:
@@ -504,6 +508,7 @@ Show machine-readable command specifications
 
   mutation: false
   network: none
+  execution: cold
   json output: yes
 
 Arguments:
@@ -526,6 +531,7 @@ Show this help output
 
   mutation: false
   network: none
+  execution: cold
 
 Arguments:
   <command>  Command path to show help for (repeatable)
@@ -544,6 +550,7 @@ Start or reconnect to the local manager UI for humans, give a one-time private l
 
   mutation: false
   network: none
+  execution: cold
 
 Options:
   --port <port>  Loopback port for a new UI (0 chooses an available port)
@@ -563,6 +570,7 @@ Stop the local manager UI after its active action finishes
 
   mutation: false
   network: none
+  execution: cold
 ```
 
 Network: none.

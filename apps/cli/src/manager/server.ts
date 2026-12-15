@@ -23,7 +23,7 @@ import {
 } from "./control.js";
 import { ManagerOperations } from "./operations.js";
 import { RemoteBranchListings } from "./remote-branches.js";
-import { selectedHome } from "./runtime.js";
+import { selectedHome, WARM_RUNTIME_ENV } from "./runtime.js";
 import {
   ManagerSession,
   RequestFailure,
@@ -64,6 +64,7 @@ function parseCliControlRequest(raw: unknown): CliStreamRequest {
     throw new RequestFailure(400, "invalid-input", "Invalid CLI request.");
   const env: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(value.env as Record<string, unknown>)) {
+    if (k === WARM_RUNTIME_ENV) continue;
     if (typeof v === "string") env[k] = v;
     else if (v !== undefined)
       throw new RequestFailure(400, "invalid-input", "Invalid CLI environment.");
@@ -100,7 +101,9 @@ export async function createManager(
   const home = await realpath(context.home).catch(() => path.resolve(context.home));
   const cliInfo = options.cliInfo ?? getCliBuildInfo();
   const inventory = new RecordedInventory(home);
-  const pinned = { ...context, home, environment: Object.freeze({ ...context.environment }) };
+  const pinnedEnv = { ...context.environment };
+  delete pinnedEnv[WARM_RUNTIME_ENV];
+  const pinned = { ...context, home, environment: Object.freeze(pinnedEnv) };
   const operations = new ManagerOperations(inventory, pinned);
   const branchListings = new RemoteBranchListings(inventory, pinned);
   const activeCli = new Map<string, { abort: AbortController; done: Promise<void> }>();
@@ -171,11 +174,9 @@ export async function createManager(
             const tokens = commandTokens(payload.argv);
             const spec = findCommandPrefix(tokens);
             if (
-              tokens[0] === "update" ||
-              tokens[0] === "skill" ||
-              (spec &&
-                "execution" in spec &&
-                (spec as { execution?: unknown }).execution === "cold")
+              payload.argv.includes("--help") ||
+              payload.argv.includes("--version") ||
+              spec?.execution === "cold"
             )
               throw new RequestFailure(
                 400,

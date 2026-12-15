@@ -604,7 +604,9 @@ export async function verifyManagerWorkflow({
     await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
     await page.getByRole("button", { name: "Repositories", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Repositories", exact: true })).toBeVisible();
-    assert.ok((await page.locator("aside").boundingBox()).width < 80);
+    await expect
+      .poll(async () => (await page.locator("aside").boundingBox())?.width ?? 999)
+      .toBeLessThan(80);
     await page.getByRole("button", { name: "Expand sidebar", exact: true }).click();
 
     // Narrow screens: a keyboard-operable menu and no horizontal scrolling.

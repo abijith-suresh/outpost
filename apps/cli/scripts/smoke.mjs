@@ -464,6 +464,7 @@ try {
     const skillStatusAfterResult = runInstalled(["skill", "status", "--json"], skillEnv);
     assertSuccess(skillStatusAfterResult, "installed skill status after remove");
     assert.equal(JSON.parse(skillStatusAfterResult.stdout).data.installed, false);
+    assert.equal(existsSync(join(skillHome, ".ui")), false);
   }
 
   console.log("Test: installed update --check with stubbed npm");
@@ -521,6 +522,7 @@ try {
       stubCalls.some((args) => args[0] === "root"),
       JSON.stringify(stubCalls)
     );
+    assert.equal(existsSync(join(smokeRoot, "update-home")), false);
   }
 
   console.log("Test: installed managed ticket workflow");

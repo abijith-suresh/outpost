@@ -5,6 +5,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 import { invocation } from "./application/context.js";
+import { WARM_RUNTIME_ENV } from "./manager/runtime.js";
 
 /** Git must inherit PATH/HOME while refusing interactive credential prompts. */
 export function gitCommand(...args: ReadonlyArray<string>): ChildProcess.Command {
@@ -34,10 +35,12 @@ function pinCommandEnvironment(
       pinCommandEnvironment(command.right, environment),
       command.options
     );
+  const env = { ...environment, ...command.options.env };
+  delete env[WARM_RUNTIME_ENV];
   return ChildProcess.make(command.command, command.args, {
     ...command.options,
     extendEnv: false,
-    env: { ...environment, ...command.options.env },
+    env,
   });
 }
 
@@ -121,9 +124,10 @@ export function commandResult(command: ChildProcess.Command, options: CommandOpt
     return yield* Effect.scoped(
       Effect.gen(function* () {
         const selected = yield* invocation;
-        const pinned = Option.isSome(selected)
-          ? pinCommandEnvironment(command, selected.value.environment)
-          : command;
+        const pinned = pinCommandEnvironment(
+          command,
+          Option.isSome(selected) ? selected.value.environment : process.env
+        );
         const child = yield* withTerminationPolicy(pinned);
         const [stdout, stderr, exitCode] = yield* Effect.all(
           [

@@ -23,6 +23,8 @@ import { setTimeout as delay } from "node:timers/promises";
 export const IDLE_MS = 30 * 60_000;
 export const INSTANCE_ARGUMENT = "--outpost-ui-instance=";
 export const PORT_ARGUMENT = "--outpost-ui-port=";
+/** Set by warm manager/runtime children; cold-only commands refuse under it. */
+export const WARM_RUNTIME_ENV = "OUTPOST_WARM_RUNTIME";
 /** Child exit codes. Each names a startup stage, so failures are diagnosable without output. */
 export const EXIT = {
   failed: 1,

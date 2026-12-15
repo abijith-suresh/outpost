@@ -11,29 +11,14 @@ import {
   sendCliControl,
   sendControl,
 } from "./manager/control.js";
-import { readState, runtimeDirectory, selectedHome, type UiState } from "./manager/runtime.js";
+import {
+  readState,
+  runtimeDirectory,
+  selectedHome,
+  type UiState,
+  WARM_RUNTIME_ENV,
+} from "./manager/runtime.js";
 import { ensureManager } from "./manager/ui.js";
-
-const COLD_COMMANDS = new Set([
-  "help",
-  "ui",
-  "ui stop",
-  "describe",
-  "docs",
-  "update",
-  "skill show",
-  "skill path",
-  "skill export",
-]);
-
-function isColdCommand(
-  spec: { path: readonly string[]; execution?: unknown },
-  tokens: readonly string[]
-): boolean {
-  if (spec.execution === "cold") return true;
-  if (tokens[0] === "skill" || tokens[0] === "update") return true;
-  return COLD_COMMANDS.has(spec.path.join(" "));
-}
 
 export function isDaemonDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
   const raw = env.OUTPOST_NO_DAEMON?.trim().toLowerCase();
@@ -101,7 +86,7 @@ export async function runWarm(
   const spec = findCommandPrefix(tokens);
   if (!spec) return undefined;
   const commandName = spec.path.join(" ");
-  if (isColdCommand(spec, tokens)) return undefined;
+  if (spec.execution === "cold") return undefined;
 
   try {
     parseCommandInput(requireCommand(spec.path), tokens.slice(spec.path.length));
@@ -148,7 +133,7 @@ export async function runWarm(
     const requestId = randomUUID();
     const requestEnv: Record<string, string | undefined> = {};
     for (const [k, v] of Object.entries(env)) {
-      if (v !== undefined) requestEnv[k] = v;
+      if (v !== undefined && k !== WARM_RUNTIME_ENV) requestEnv[k] = v;
     }
     const payload: CliStreamRequest = {
       version: buildInfo.version,
