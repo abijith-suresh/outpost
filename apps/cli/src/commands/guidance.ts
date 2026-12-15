@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import { invocationCwd } from "../application/context.js";
 import { asOutpostError, outpostError } from "../outpost-error.js";
 import type { CommandOutput } from "../types.js";
 
@@ -60,7 +61,8 @@ export function runSkillExport(directory: string) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const selected = path.resolve(directory);
+    const cwd = yield* invocationCwd;
+    const selected = path.resolve(cwd, directory);
     const destination = path.join(selected, "outpost");
     if (yield* fs.exists(destination))
       return yield* Effect.fail(

@@ -18,7 +18,7 @@ Outpost is an agent-first local wrapper for system Git. A user asks an agent to 
 - Unregistering a repository preserves its storage, branches and objects.
 - Settings apply to future workspaces. Existing roots, membership and guidance stay in place.
 - Version persisted state. Refuse unsupported formats without touching them; no migrations.
-- Keep ordinary CLI commands daemon-free. Only an explicit `outpost ui` starts the manager: one on-demand, loopback-only child per home that the CLI returns from once it is ready. It stops on `outpost ui stop` or after idling, never cancels active work to do so, and installs no services or persistent system changes.
+- Serve both `outpost ui` and ordinary home CLI commands from one on-demand, loopback-only child per home (auto-spawned once a home exists, with cold fallback and `OUTPOST_NO_DAEMON=1`). Keep `--help`, `--version`, `ui`, `ui stop`, `describe`, guidance commands, and missing-home invocations cold. It stops on `outpost ui stop` or after idling, never cancels active work to do so, and installs no services or persistent system changes.
 - Keep manager pairing links private and single-use. Never log them, and never trust a recorded PID or port without proof from the running manager.
 - Use system Git. Ship no native dependencies.
 - Support native Windows with canonical path budgets checked before mutation.

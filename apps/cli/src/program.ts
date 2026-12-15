@@ -27,12 +27,12 @@ import { installSkill, removeSkill, skillStatus } from "./commands/skill.js";
 import { runUpdate, updateExitCode } from "./commands/update.js";
 import { commandTokens } from "./early-output.js";
 import { domainDetails, reasonDetails } from "./error-reasons.js";
+import { WARM_RUNTIME_ENV } from "./manager/runtime.js";
 import { asOutpostError } from "./outpost-error.js";
 import { jsonErrorEnvelope, printCommandOutput } from "./renderer.js";
 import type { CliErrorCode, CommandOutput } from "./types.js";
 
-/** Set by warm manager/runtime children; cold-only commands refuse under it. */
-export const WARM_RUNTIME_ENV = "OUTPOST_WARM_RUNTIME";
+export { WARM_RUNTIME_ENV };
 
 type Services = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner;
 type Failure = { code: CliErrorCode; error: { message: string } };

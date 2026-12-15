@@ -155,10 +155,12 @@ blindly. A dry run is a snapshot; execution checks everything again.
   `outpost skill install|remove|status --json` manages the user-wide installed
   copy described under "Install, check or update".
 
-Do not edit the generated workspace `AGENTS.md`. Agents use the CLI. When the user
-asks for the browser view of repositories, tickets and settings, run
-`outpost ui --open`: it opens their browser without printing the private link and
-returns. If no browser opens, ask the user to run `outpost ui` in their own
-terminal. Never run plain `outpost ui` yourself, because it prints a single-use
-pairing link. `outpost ui stop` stops the manager after any active action
-finishes. `outpost manage` was replaced by `outpost ui`.
+Do not edit the generated workspace `AGENTS.md`. Agents use the CLI. Once a home
+exists, ordinary CLI commands share an on-demand per-home background process with
+`outpost ui` (bypass with `OUTPOST_NO_DAEMON=1`). When the user asks for the
+browser view of repositories, tickets and settings, run `outpost ui --open`: it
+opens their browser without printing the private link and returns. If no browser
+opens, ask the user to run `outpost ui` in their own terminal. Never run plain
+`outpost ui` yourself, because it prints a single-use pairing link. `outpost ui stop`
+stops the shared background process after any active action finishes. `outpost manage`
+was replaced by `outpost ui`.
