@@ -94,16 +94,13 @@ body {
 }
 button,
 input,
-select,
 textarea {
   font: inherit;
   color: inherit;
 }
-a,
 button,
 input,
 label,
-select,
 summary,
 textarea {
   touch-action: manipulation;
@@ -122,11 +119,6 @@ h2 {
   font-size: var(--text-h2);
   font-weight: 600;
   line-height: 1.4;
-}
-h3 {
-  margin: var(--s-5) 0 var(--s-2);
-  font-size: var(--text-body);
-  font-weight: 600;
 }
 p {
   margin: var(--s-2) 0 var(--s-4);
@@ -176,7 +168,6 @@ summary:hover {
 }
 
 /* Recorded names and confirmation targets remain fully readable at narrow widths. */
-main,
 .row > div,
 .actions,
 .title {
@@ -239,7 +230,6 @@ button[aria-pressed="true"] {
   outline-offset: 2px;
 }
 input:focus-visible,
-select:focus-visible,
 textarea:focus-visible {
   outline-offset: 0;
   border-color: var(--focus);
@@ -336,7 +326,6 @@ label {
   font-weight: 500;
 }
 input,
-select,
 textarea {
   display: block;
   width: 100%;
@@ -1045,7 +1034,6 @@ section {
 section h2 {
   margin-top: 0;
 }
-section > button,
 section .actions {
   margin-top: var(--s-4);
 }

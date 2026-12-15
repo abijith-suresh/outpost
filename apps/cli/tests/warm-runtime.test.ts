@@ -9,7 +9,8 @@ import * as Effect from "effect/Effect";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { getCliBuildInfo } from "../src/build-info.ts";
 import { ALL_COMMANDS, type CommandSpec } from "../src/command-spec.ts";
-import { PACKAGE_NAME, runUpdate } from "../src/commands/update.ts";
+import { runUpdate } from "../src/commands/update.ts";
+import { selectedHome } from "../src/home.ts";
 import {
   controlProof,
   newControlKey,
@@ -26,7 +27,6 @@ import {
   createRemote,
   createTempDir,
   existsSync,
-  git,
   mkdirSync,
   os,
   path,
@@ -36,10 +36,11 @@ import {
   storeOf,
   version,
   writeFileSync,
+  writeStubManagerChild,
 } from "./helpers.ts";
 
 setupAfterEach();
-const require = createRequire(import.meta.url);
+const _require = createRequire(import.meta.url);
 const cliRoot = fileURLToPath(new URL("..", import.meta.url));
 const cliEntry = path.join(cliRoot, "dist", "cli.js");
 const fixtures = mkdtempSync(path.join(os.tmpdir(), "outpost-warm-child-"));
@@ -51,25 +52,7 @@ const children = new Set<ChildProcess>();
 const pausedPids = new Set<number>();
 const cleanups: Array<() => Promise<unknown>> = [];
 
-beforeAll(() => {
-  execFileSync(
-    process.execPath,
-    [
-      path.join(path.dirname(require.resolve("typescript/package.json")), "bin", "tsc"),
-      "-p",
-      path.join(cliRoot, "tsconfig.json"),
-    ],
-    { cwd: cliRoot, stdio: "pipe" }
-  );
-  const serve = pathToFileURL(path.join(cliRoot, "dist", "manager", "serve.js")).href;
-  writeFileSync(
-    child,
-    `import { childMain } from ${JSON.stringify(serve)};
-const page = { bytes: Buffer.from("<!doctype html><title>Outpost</title>"), type: "text/html" };
-process.exit(await childMain(async () => new Map([["/", page]])).catch(() => 1));
-`
-  );
-}, 120_000);
+beforeAll(() => writeStubManagerChild(child));
 
 afterAll(() => rmSync(fixtures, { recursive: true, force: true }));
 
@@ -945,6 +928,13 @@ process.exit(1);
     expect(typeof state).toBe("object");
     if (typeof state === "object") pids.add(state.pid);
   }, 30_000);
+
+  it("treats an empty OUTPOST_HOME as unset on every path", () => {
+    const user = path.join(os.tmpdir(), "user");
+    expect(selectedHome({ OUTPOST_HOME: "", HOME: user }, "/caller")).toBe(
+      path.join(user, ".outpost")
+    );
+  });
 
   it("gives identical first-run skill prompt behaviour on warm and cold runs", async () => {
     // Spawn the real binary entry point behind a faked TTY (stdin/stdout are

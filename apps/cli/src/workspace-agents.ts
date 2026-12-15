@@ -8,7 +8,7 @@ import type { Manifest } from "./workspace-manifest.js";
 export const AGENTS_MARKER_PREFIX = "<!-- outpost:workspace-agents sha256=";
 const MARKER = /^<!-- outpost:workspace-agents sha256=([a-f0-9]{64}) -->\r?\n/;
 
-export type AgentsManifest = Pick<Manifest, "ticket" | "branch"> & {
+type AgentsManifest = Pick<Manifest, "ticket" | "branch"> & {
   members: ReadonlyArray<{ id: string; base: string; baseCommit?: string }>;
 };
 

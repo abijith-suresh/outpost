@@ -28,6 +28,6 @@ export type CliErrorCode = (typeof CLI_ERROR_CODES)[number];
 export interface JsonErrorEnvelope {
   ok: false;
   command: string | null;
-  error: Partial<ErrorDetails> & { code: CliErrorCode; message: string };
+  error: ErrorDetails & { code: CliErrorCode; message: string };
   exitCode: 1;
 }

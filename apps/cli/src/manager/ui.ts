@@ -3,8 +3,8 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { getCliBuildInfo } from "../build-info.js";
-import { parseCommandInput, requireCommand } from "../command-spec.js";
-import { commandTokens } from "../early-output.js";
+import { type CommandSpec, parseCommandInput } from "../command-spec.js";
+import { selectedHome } from "../home.js";
 import { type ControlReply, sendControl } from "./control.js";
 import {
   acquireLaunchLock,
@@ -14,15 +14,11 @@ import {
   readState,
   removeState,
   runtimeDirectory,
-  selectedHome,
   statePath,
   takeExit,
   UiError,
   type UiState,
-  WARM_RUNTIME_ENV,
 } from "./runtime.js";
-
-export { selectedHome };
 
 const CHILD = fileURLToPath(new URL("./child.js", import.meta.url));
 const READY_MS = 15_000;
@@ -88,7 +84,6 @@ const WINDOWS_LAUNCH = [
 
 function launch(home: string, args: string[]) {
   const env: NodeJS.ProcessEnv = { ...process.env, OUTPOST_HOME: home };
-  delete env[WARM_RUNTIME_ENV];
   if (process.platform !== "win32")
     return spawn(process.execPath, args, {
       cwd: home,
@@ -157,17 +152,16 @@ async function spawnManager(
           return state;
         }
       }
-      const recorded = await takeExit(runtime, instance);
-      const failure =
-        recorded !== undefined
-          ? `child exit ${recorded}`
-          : direct && launcherExit !== undefined
-            ? `child exit ${launcherExit}`
-            : !direct && launcherExit
-              ? `launcher exit ${launcherExit}`
-              : undefined;
-      if ((recorded ?? (direct ? launcherExit : undefined)) === EXIT.portUnavailable)
+      // On POSIX the launcher's exit is the manager's; the Windows launcher exits 0 on success.
+      const childExit = (await takeExit(runtime, instance)) ?? (direct ? launcherExit : undefined);
+      if (childExit === EXIT.portUnavailable)
         throw new UiError(`Port ${port} is unavailable on 127.0.0.1. Choose another --port.`);
+      const failure =
+        childExit !== undefined
+          ? `child exit ${childExit}`
+          : launcherExit
+            ? `launcher exit ${launcherExit}`
+            : undefined;
       // An instance that lost the publish race exits; the winner was checked above.
       if (failure)
         throw new UiError(
@@ -260,8 +254,7 @@ export async function requestLink(state: UiState) {
   return `http://127.0.0.1:${state.port}/#pair=${proof[2]}`;
 }
 
-export type StopOutcome = "not-running" | "stopped" | "finishing";
-export async function stopManager(home: string): Promise<StopOutcome> {
+export async function stopManager(home: string): Promise<"not-running" | "stopped" | "finishing"> {
   const selected = await runtimeDirectory(home, false);
   if (!selected) return "not-running";
   const { runtime } = selected;
@@ -288,12 +281,9 @@ function openBrowser(url: string) {
         ? ["open", [url]]
         : ["xdg-open", [url]];
   return new Promise<boolean>((resolve) => {
-    const env = { ...process.env };
-    delete env[WARM_RUNTIME_ENV];
     const opener = spawn(command as string, args as string[], {
       stdio: "ignore",
       windowsHide: true,
-      env,
       // Keep a browser started directly by xdg-open out of this terminal's session.
       detached: process.platform !== "win32",
     });
@@ -310,16 +300,17 @@ function openBrowser(url: string) {
   });
 }
 
-export async function runUi(argv: readonly string[]): Promise<number> {
-  const positional = commandTokens(argv);
-  const stopping = positional[1] === "stop";
+export async function runUi(
+  spec: CommandSpec,
+  args: readonly string[],
+  asJson: boolean
+): Promise<number> {
+  const stopping = spec.path[1] === "stop";
   try {
-    if (argv.includes("--json")) throw new UiError("outpost ui does not support JSON output.");
-    const tokens = [...argv];
-    for (const word of stopping ? ["ui", "stop"] : ["ui"]) tokens.splice(tokens.indexOf(word), 1);
+    if (asJson) throw new UiError("outpost ui does not support JSON output.");
     let parsed: ReturnType<typeof parseCommandInput>;
     try {
-      parsed = parseCommandInput(requireCommand(stopping ? ["ui", "stop"] : ["ui"]), tokens);
+      parsed = parseCommandInput(spec, args);
     } catch {
       throw new UiError(
         `Usage: outpost ${stopping ? "ui stop" : "ui [--open] [--port <port>]"}. Run outpost help ui.`

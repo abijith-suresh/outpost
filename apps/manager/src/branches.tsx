@@ -160,7 +160,7 @@ export function BranchPicker(props: {
   };
 
   return (
-    <div class="branch-picker">
+    <div>
       <label for={props.id}>{props.label}</label>
       <div class="branch-input">
         <input
@@ -229,12 +229,7 @@ export function BranchPicker(props: {
           {/* An overlay, so opening or closing it never moves the controls below. Pointer
             presses keep focus in the text box, which owns the keyboard. */}
           <div class="branch-list" onPointerDown={(event) => event.preventDefault()}>
-            <div
-              id={`${props.id}-list`}
-              role="listbox"
-              aria-label="Remote branches"
-              class="branch-options"
-            >
+            <div id={`${props.id}-list`} role="listbox" aria-label="Remote branches">
               <For each={options()}>
                 {(option, index) => (
                   <div

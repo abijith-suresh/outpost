@@ -52,7 +52,7 @@ export type MemberInspection = {
   branchTip: string | null;
   base: { branch: string; commit: string };
   changes: WorkingChanges | null;
-  blockers: Blocker[];
+  blocker: Blocker | null;
 };
 
 function sameWorktree(entry: WorktreeEntry, key: string) {
@@ -116,9 +116,11 @@ export function inspectMember(state: State, manifest: Manifest, member: Member) 
       branchTip: null,
       base: { branch: member.base, commit: member.baseCommit },
       changes: null,
-      blockers: [],
+      blocker: null,
     };
-    const block = (code: BlockerCode, message: string) => result.blockers.push({ code, message });
+    const block = (code: BlockerCode, message: string) => {
+      result.blocker = { code, message };
+    };
     const exists = yield* fs.exists(path);
     const untrusted = yield* untrustedStore(state, member);
     if (untrusted !== null) {
@@ -129,6 +131,8 @@ export function inspectMember(state: State, manifest: Manifest, member: Member) 
     const storeExists = yield* fs.exists(store);
     if (storeExists)
       result.branchTip = yield* resolveCommit(store, `refs/heads/${manifest.branch}`);
+    // Registration and locks are reported for every state; a missing folder can still be a
+    // registered, locked worktree (say on an unmounted drive), and removal must see that lock.
     const key = yield* getCanonicalPortablePathKey(path);
     const entries = storeExists
       ? yield* listWorktrees(store).pipe(Effect.orElseSucceed(() => []))
@@ -251,8 +255,11 @@ export function inspectWorkspace(state: State, ticket: string) {
       manifest,
       path,
       agents: yield* inspectAgents(path),
-      members: yield* Effect.forEach(manifest.members, (member) =>
-        inspectMember(state, manifest, member)
+      members: yield* Effect.forEach(
+        manifest.members,
+        (member) => inspectMember(state, manifest, member),
+        // Each member runs several Git children; a few at a time keeps large tickets bounded.
+        { concurrency: 4 }
       ),
     } satisfies WorkspaceInspection;
   });
@@ -272,7 +279,7 @@ function presentMember(member: MemberInspection) {
     branchTip: member.branchTip,
     base: member.base,
     changes: member.changes,
-    blockers: member.blockers,
+    blockers: member.blocker ? [member.blocker] : [],
   };
 }
 
@@ -287,7 +294,7 @@ export function workspaceStatus(ticket: string) {
       path: inspection.path,
       branch: inspection.manifest.branch,
       createdAt: inspection.manifest.createdAt,
-      ready: members.every((member) => member.blockers.length === 0),
+      ready: inspection.members.every((member) => member.blocker === null),
       agents: inspection.agents,
       members,
     };

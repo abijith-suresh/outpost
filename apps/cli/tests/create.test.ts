@@ -238,6 +238,18 @@ describe("create", () => {
     });
   });
 
+  it("refuses a repository id that would collide with the generated AGENTS.md", async () => {
+    const home = useHome();
+    const remote = createRemote("svc");
+    await ok("repo", "add", remote.url, "--id", "agents.md");
+    expect(await fail("create", "I-1", "--repo", "agents.md")).toMatchObject({
+      reason: "invalid-state",
+      message: expect.stringContaining("collides with reserved generated path AGENTS.md"),
+    });
+    expect(existsSync(path.join(home, "worktrees", "I-1"))).toBe(false);
+    expect(existsSync(path.join(home, "workspaces", "I-1.json"))).toBe(false);
+  });
+
   it("rolls back every member when a late step fails", async () => {
     const { home } = await registered("a", "b");
     vi.spyOn(Agents, "writeAgents").mockImplementation(() =>

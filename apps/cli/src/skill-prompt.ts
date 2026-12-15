@@ -1,87 +1,67 @@
-import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
-import * as Console from "effect/Console";
-import * as Effect from "effect/Effect";
-import type * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
-import type * as Path from "effect/Path";
-import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { findCommandPrefix } from "./command-spec.js";
-import { installSkill } from "./commands/skill.js";
-import { readSkillPreference, writeSkillPreference } from "./config.js";
-import { commandTokens } from "./early-output.js";
+import { commandTokens, findCommandPrefix } from "./command-spec.js";
 
-export const SKILL_PROMPT_ENV = "OUTPOST_NO_SKILL_PROMPT";
-export const SKILL_PROMPT_TIMEOUT_MS = 60_000;
 export const SKILL_PROMPT = `Install the outpost agent skill so your coding agents know how to use outpost? You'll choose which agents next. [Y/n]`;
 
-const EXCLUDED_COMMANDS = new Set(["skill", "update", "ui", "manage", "describe", "help"]);
-
-/**
- * Environments that show the command is running inside a coding agent
- * harness (possibly behind a PTY), where a human cannot answer.
- */
-export function isAgentEnvironment(environment: NodeJS.ProcessEnv): boolean {
-  if (environment.CURSOR_EXTENSION_HOST_ROLE === "agent-exec") return true;
-  for (const key of Object.keys(environment)) {
-    if (
-      key === "AI_AGENT" ||
-      key === "CLAUDECODE" ||
-      key === "CLAUDE_CODE" ||
-      key.startsWith("CLAUDE_CODE_") ||
-      key === "CODEX" ||
-      key.startsWith("CODEX_") ||
+/** Agents the Skills CLI can install for, keyed by its agent ids. */
+const SKILLS_AGENTS: ReadonlyArray<
+  readonly [id: string, matches: (key: string, environment: NodeJS.ProcessEnv) => boolean]
+> = [
+  ["claude-code", (key) => key === "CLAUDECODE" || key.startsWith("CLAUDE_CODE")],
+  ["codex", (key) => key === "CODEX" || key.startsWith("CODEX_")],
+  [
+    "opencode",
+    (key, environment) =>
       key.startsWith("OPENCODE") ||
-      key === "GEMINI_CLI" ||
-      key.startsWith("GEMINI_CLI_") ||
-      key === "CURSOR_AGENT" ||
-      key.startsWith("CURSOR_AGENT_") ||
-      key === "CURSOR_TRACE_ID" ||
-      key === "ANTIGRAVITY_AGENT" ||
-      key === "AUGMENT_AGENT" ||
-      key === "REPL_ID" ||
-      key.startsWith("COPILOT_") ||
-      key.startsWith("AIDER_") ||
-      key === "AIDER"
-    )
-      return true;
-  }
-  return false;
+      (key === "AI_AGENT" && environment.AI_AGENT?.trim().toLowerCase() === "opencode"),
+  ],
+  ["github-copilot", (key) => key.startsWith("COPILOT_")],
+];
+
+const OTHER_AGENT_KEYS =
+  /^(AI_AGENT|GEMINI_CLI(_.*)?|CURSOR_AGENT(_.*)?|CURSOR_TRACE_ID|ANTIGRAVITY_AGENT|AUGMENT_AGENT|REPL_ID|AIDER(_.*)?)$/;
+
+/** The coding agent running this process, as a Skills CLI agent id. */
+export function hostAgentId(environment: NodeJS.ProcessEnv): string | undefined {
+  const keys = Object.keys(environment);
+  return SKILLS_AGENTS.find(([, matches]) => keys.some((key) => matches(key, environment)))?.[0];
 }
 
-export function skillPromptOptedOut(environment: NodeJS.ProcessEnv): boolean {
-  const value = environment[SKILL_PROMPT_ENV]?.trim().toLowerCase();
-  return value === "1" || value === "true" || value === "yes";
+/** A coding agent harness runs this process (possibly behind a PTY), so no human can answer. */
+export function isAgentEnvironment(environment: NodeJS.ProcessEnv): boolean {
+  return (
+    environment.CURSOR_EXTENSION_HOST_ROLE === "agent-exec" ||
+    hostAgentId(environment) !== undefined ||
+    Object.keys(environment).some((key) => OTHER_AGENT_KEYS.test(key))
+  );
 }
 
-export type PromptIo = { stdinTTY: boolean; stdoutTTY: boolean };
+const NEVER_OFFERED = new Set(["skill", "update", "ui", "describe", "help"]);
 
 /**
- * Ask at most once an explicit answer is given: only for an interactive
- * human run with no stored choice. Agents (TTY or not), scripts, failed
- * commands, `stop`-type commands and unknown commands are never prompted.
+ * Whether a successful command may offer the agent skill: only to a person at an interactive
+ * terminal, never to agents, CI, scripts, JSON output or the skill, update and UI commands.
+ * Pure and import-light, so the warm path can decide without loading the runtime.
  */
-export function shouldPromptForSkill(
+export function shouldOfferSkill(
   argv: readonly string[],
-  environment: NodeJS.ProcessEnv,
-  io: PromptIo,
-  hasStoredPreference: boolean,
-  commandExitCode = 0
+  environment: NodeJS.ProcessEnv = process.env,
+  io = { stdinTTY: process.stdin.isTTY === true, stdoutTTY: process.stdout.isTTY === true }
 ): boolean {
-  if (hasStoredPreference) return false;
-  if (commandExitCode !== 0) return false;
-  if (!io.stdinTTY || !io.stdoutTTY) return false;
-  if (environment.CI) return false;
-  if (isAgentEnvironment(environment)) return false;
-  if (skillPromptOptedOut(environment)) return false;
-  if (argv.includes("--json") || argv.includes("--help") || argv.includes("--version"))
+  const optOut = environment.OUTPOST_NO_SKILL_PROMPT?.trim().toLowerCase();
+  if (
+    !io.stdinTTY ||
+    !io.stdoutTTY ||
+    environment.CI ||
+    isAgentEnvironment(environment) ||
+    optOut === "1" ||
+    optOut === "true" ||
+    optOut === "yes" ||
+    argv.some((arg) => arg === "--json" || arg === "--help" || arg === "--version")
+  )
     return false;
-  const tokens = commandTokens(argv);
-  if (tokens.length === 0) return false;
-  if (tokens[1] === "stop") return false;
-  if (EXCLUDED_COMMANDS.has(tokens[0] as string)) return false;
-  if (!findCommandPrefix(tokens)) return false;
-  return true;
+  const spec = findCommandPrefix(commandTokens(argv));
+  return spec !== undefined && !NEVER_OFFERED.has(spec.path[0] as string);
 }
 
 /** Only an explicit Enter, `y` or `yes` means yes; anything else typed is a no. */
@@ -90,17 +70,15 @@ export function parseSkillPromptAnswer(answer: string): boolean {
   return normalized === "" || normalized === "y" || normalized === "yes";
 }
 
-/**
- * Read one line, or null for no answer: EOF/Ctrl-D before a line, a read
- * error, or the timeout all mean no answer (store nothing, install nothing).
- */
-export function readPromptLine(
-  timeoutMs: number = SKILL_PROMPT_TIMEOUT_MS,
+/** One line, or null for no answer: EOF, a read error or the timeout. */
+export async function readPromptLine(
+  timeoutMs = 60_000,
   input: Readable = process.stdin
 ): Promise<string | null> {
+  const { createInterface } = await import("node:readline");
   return new Promise((resolve) => {
-    let settled = false;
     const readline = createInterface({ input, terminal: false });
+    let settled = false;
     const finish = (value: string | null) => {
       if (settled) return;
       settled = true;
@@ -109,50 +87,8 @@ export function readPromptLine(
       resolve(value);
     };
     const timer = setTimeout(() => finish(null), timeoutMs);
-    timer.unref?.();
-    readline.once("line", (line) => finish(line));
+    timer.unref();
+    readline.once("line", finish);
     readline.once("close", () => finish(null));
   });
-}
-
-/**
- * After a successful command in the binary entry point, offer the agent
- * skill once. A failed install stores nothing, prints a one-line hint, and
- * never changes the exit code. No answer (EOF/timeout) stores nothing.
- */
-export function maybePromptForSkill(
-  argv: readonly string[],
-  version: string,
-  commandExitCode = 0,
-  timeoutMs: number = SKILL_PROMPT_TIMEOUT_MS
-): Effect.Effect<
-  void,
-  never,
-  FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
-> {
-  return Effect.gen(function* () {
-    if (commandExitCode !== 0) return;
-    const state = yield* Effect.option(readSkillPreference());
-    if (Option.isNone(state)) return;
-    const io = {
-      stdinTTY: process.stdin.isTTY === true,
-      stdoutTTY: process.stdout.isTTY === true,
-    };
-    if (!shouldPromptForSkill(argv, process.env, io, state.value !== null, commandExitCode)) return;
-    yield* Effect.sync(() => process.stdout.write(`${SKILL_PROMPT} `));
-    const answer = yield* Effect.tryPromise({
-      try: () => readPromptLine(timeoutMs),
-      catch: () => new Error("prompt read failed"),
-    }).pipe(Effect.catch(() => Effect.succeed(null)));
-    if (answer === null) return;
-    if (!parseSkillPromptAnswer(answer)) {
-      yield* writeSkillPreference("declined", version).pipe(Effect.ignore);
-      return;
-    }
-    yield* installSkill(version).pipe(
-      Effect.catch(() =>
-        Console.error("Could not install the outpost agent skill. Run outpost skill install later.")
-      )
-    );
-  }).pipe(Effect.ignore);
 }

@@ -7,7 +7,6 @@ import { describe, expect, it, vi } from "vitest";
 import { GUIDANCE_PATHS } from "../src/commands/guidance.ts";
 import {
   boundedSkillAgents,
-  hostAgentId,
   installSkill,
   parseSkillLockSnapshot,
   SKILL_INSTALL_BASE_FLAGS,
@@ -21,7 +20,6 @@ import {
   UNIVERSAL_AGENT_ID,
 } from "../src/commands/skill.ts";
 import {
-  compareVersions,
   distTag,
   inferChannel,
   isGlobalNpmInstall,
@@ -32,19 +30,14 @@ import {
   runUpdate,
   updateExitCode,
 } from "../src/commands/update.ts";
+import { binaryInvocation, isSafeShellArgument, toolchainInvocation } from "../src/npm-process.ts";
 import {
-  assertSafeShellArguments,
-  binaryInvocation,
-  isSafeShellArgument,
-  toolchainInvocation,
-} from "../src/npm-process.ts";
-import {
-  isAgentEnvironment,
+  hostAgentId,
   parseSkillPromptAnswer,
   readPromptLine,
-  SKILL_PROMPT,
-  shouldPromptForSkill,
+  shouldOfferSkill,
 } from "../src/skill-prompt.ts";
+import { compareVersions } from "../src/version.ts";
 import {
   createTempDir,
   existsSync,
@@ -128,7 +121,7 @@ const fakeScriptLines = [
 function installFakes(root: string) {
   const bin = path.join(root, "fake-bin");
   mkdirSync(bin, { recursive: true });
-  writeFileSync(path.join(bin, "fake-toolchain.mjs"), fakeScriptLines.join("\n") + "\n");
+  writeFileSync(path.join(bin, "fake-toolchain.mjs"), `${fakeScriptLines.join("\n")}\n`);
   if (process.platform === "win32") {
     writeFileSync(
       path.join(bin, "npm.cmd"),
@@ -201,31 +194,21 @@ function validateAgainstSchema(command: string, envelope: unknown) {
 
 describe("first-run prompt gating", () => {
   const tty = { stdinTTY: true, stdoutTTY: true };
-  it("prompts only an interactive human run with no stored choice", () => {
-    expect(shouldPromptForSkill(["list"], {}, tty, false)).toBe(true);
-    expect(shouldPromptForSkill(["create", "T-1"], {}, tty, false)).toBe(true);
-  });
+  const offered = (args: string[], env: NodeJS.ProcessEnv = {}, io = tty) =>
+    shouldOfferSkill(args, env, io);
 
-  it("never prompts with a stored preference, without a TTY, or in CI", () => {
-    expect(shouldPromptForSkill(["list"], {}, tty, true)).toBe(false);
-    expect(shouldPromptForSkill(["list"], {}, { stdinTTY: false, stdoutTTY: true }, false)).toBe(
-      false
-    );
-    expect(shouldPromptForSkill(["list"], {}, { stdinTTY: true, stdoutTTY: false }, false)).toBe(
-      false
-    );
-    expect(shouldPromptForSkill(["list"], { CI: "true" }, tty, false)).toBe(false);
-  });
-
-  it("honors OUTPOST_NO_SKILL_PROMPT=1/true/yes", () => {
+  it("offers only to a person at an interactive terminal", () => {
+    expect(offered(["list"])).toBe(true);
+    expect(offered(["create", "T-1"])).toBe(true);
+    expect(offered(["list"], {}, { stdinTTY: false, stdoutTTY: true })).toBe(false);
+    expect(offered(["list"], {}, { stdinTTY: true, stdoutTTY: false })).toBe(false);
+    expect(offered(["list"], { CI: "true" })).toBe(false);
     for (const value of ["1", "true", "yes", "YES"])
-      expect(shouldPromptForSkill(["list"], { OUTPOST_NO_SKILL_PROMPT: value }, tty, false)).toBe(
-        false
-      );
-    expect(shouldPromptForSkill(["list"], { OUTPOST_NO_SKILL_PROMPT: "0" }, tty, false)).toBe(true);
+      expect(offered(["list"], { OUTPOST_NO_SKILL_PROMPT: value })).toBe(false);
+    expect(offered(["list"], { OUTPOST_NO_SKILL_PROMPT: "0" })).toBe(true);
   });
 
-  it("skips the prompt inside coding-agent environments, even behind a PTY", () => {
+  it("never offers inside coding-agent environments, even behind a PTY", () => {
     for (const env of [
       { CLAUDECODE: "1" },
       { CLAUDE_CODE: "1" },
@@ -244,39 +227,12 @@ describe("first-run prompt gating", () => {
       { AUGMENT_AGENT: "1" },
       { REPL_ID: "x" },
       { AIDER_MODEL: "x" },
-    ]) {
-      expect(isAgentEnvironment(env), JSON.stringify(env)).toBe(true);
-      expect(shouldPromptForSkill(["list"], env, tty, false)).toBe(false);
-    }
-    expect(isAgentEnvironment({})).toBe(false);
-    expect(isAgentEnvironment({ CURSOR_EXTENSION_HOST_ROLE: "extension-host" })).toBe(false);
-    expect(
-      shouldPromptForSkill(["list"], { CURSOR_EXTENSION_HOST_ROLE: "extension-host" }, tty, false)
-    ).toBe(true);
+    ])
+      expect(offered(["list"], env), JSON.stringify(env)).toBe(false);
+    expect(offered(["list"], { CURSOR_EXTENSION_HOST_ROLE: "extension-host" })).toBe(true);
   });
 
-  it("never prompts after a failed command, a stop command, or an unknown command", () => {
-    expect(shouldPromptForSkill(["list"], {}, tty, false, 1)).toBe(false);
-    expect(shouldPromptForSkill(["ui", "stop"], {}, tty, false)).toBe(false);
-    expect(shouldPromptForSkill(["wat"], {}, tty, false)).toBe(false);
-    expect(shouldPromptForSkill(["list"], {}, tty, false, 0)).toBe(true);
-  });
-
-  it("treats EOF and timeout as no answer, and Enter/y/yes as yes", async () => {
-    const eof = new PassThrough();
-    eof.end();
-    await expect(readPromptLine(1_000, eof)).resolves.toBeNull();
-    const silent = new PassThrough();
-    await expect(readPromptLine(20, silent)).resolves.toBeNull();
-    const answered = new PassThrough();
-    answered.end("y\n");
-    await expect(readPromptLine(1_000, answered)).resolves.toBe("y");
-    expect(SKILL_PROMPT).toBe(
-      "Install the outpost agent skill so your coding agents know how to use outpost? You'll choose which agents next. [Y/n]"
-    );
-  });
-
-  it("excludes --json/--help/--version and skill, update and internal commands", () => {
+  it("excludes JSON, help, version, unknown, skill, update and UI commands", () => {
     for (const args of [
       ["list", "--json"],
       ["list", "--help"],
@@ -288,17 +244,22 @@ describe("first-run prompt gating", () => {
       ["ui", "stop"],
       ["describe"],
       ["manage"],
+      ["wat"],
       [],
     ])
-      expect(shouldPromptForSkill(args, {}, tty, false), args.join(" ")).toBe(false);
+      expect(offered(args), args.join(" ")).toBe(false);
   });
 
-  it("defaults empty answers to yes and accepts y/yes", () => {
-    expect(parseSkillPromptAnswer("")).toBe(true);
-    expect(parseSkillPromptAnswer("y")).toBe(true);
-    expect(parseSkillPromptAnswer("Yes")).toBe(true);
-    expect(parseSkillPromptAnswer("n")).toBe(false);
-    expect(parseSkillPromptAnswer("no")).toBe(false);
+  it("treats EOF and timeout as no answer, and only Enter, y or yes as yes", async () => {
+    const eof = new PassThrough();
+    eof.end();
+    await expect(readPromptLine(1_000, eof)).resolves.toBeNull();
+    await expect(readPromptLine(20, new PassThrough())).resolves.toBeNull();
+    const answered = new PassThrough();
+    answered.end("y\n");
+    await expect(readPromptLine(1_000, answered)).resolves.toBe("y");
+    for (const answer of ["", "y", "Yes"]) expect(parseSkillPromptAnswer(answer)).toBe(true);
+    for (const answer of ["n", "no"]) expect(parseSkillPromptAnswer(answer)).toBe(false);
   });
 });
 
@@ -369,7 +330,7 @@ describe("version, channel and install-detection helpers", () => {
         exists: noCli,
       })
     ).toThrow("unsafe argument");
-    expect(() => assertSafeShellArguments("npx", ["a&b"])).toThrow("unsafe argument");
+    expect(isSafeShellArgument("a&b")).toBe(false);
     expect(
       toolchainInvocation("npm", ["view", "x"], {
         platform: "linux",
@@ -398,9 +359,11 @@ describe("version, channel and install-detection helpers", () => {
   });
 
   it("resolves the Skills CLI lock path like skills@1.11.0", () => {
-    expect(skillLockPath({ HOME: "/home/u" })).toBe("/home/u/.agents/.skill-lock.json");
+    expect(skillLockPath({ HOME: "/home/u" })).toBe(
+      path.join("/home/u", ".agents/.skill-lock.json")
+    );
     expect(skillLockPath({ HOME: "/home/u", XDG_STATE_HOME: "/state" })).toBe(
-      "/state/skills/.skill-lock.json"
+      path.join("/state", "skills/.skill-lock.json")
     );
   });
 

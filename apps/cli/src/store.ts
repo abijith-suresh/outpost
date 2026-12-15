@@ -11,7 +11,7 @@ export class StoreError extends Schema.TaggedError<StoreError>()("StoreError", {
   message: Schema.String,
 }) {}
 
-export function writeTextFileAtomic(
+function writeTextFileAtomic(
   filePath: string,
   contents: string
 ): Effect.Effect<void, PlatformError, FileSystem.FileSystem | Path.Path> {
@@ -36,25 +36,9 @@ export function writeTextFileAtomic(
 
 export function writeJsonFileAtomic(
   filePath: string,
-  value: unknown
-): Effect.Effect<void, StoreError | PlatformError, FileSystem.FileSystem | Path.Path> {
-  return Effect.gen(function* () {
-    const contents = yield* Effect.try({
-      try: () => {
-        const serialized = JSON.stringify(value, null, 2);
-        if (serialized === undefined) {
-          throw new TypeError("Value is not JSON serializable");
-        }
-        return `${serialized}\n`;
-      },
-      catch: (error) =>
-        new StoreError({
-          message: `Failed to serialize JSON for ${filePath}: ${String(error)}`,
-        }),
-    });
-
-    yield* writeTextFileAtomic(filePath, contents);
-  });
+  value: object
+): Effect.Effect<void, PlatformError, FileSystem.FileSystem | Path.Path> {
+  return writeTextFileAtomic(filePath, `${JSON.stringify(value, null, 2)}\n`);
 }
 
 /** Removes a directory only if it is empty. Never recursive. */

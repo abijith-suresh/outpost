@@ -8,8 +8,8 @@ const MAX_TAGS = 128;
 export type TagField = ReturnType<typeof createTagField>;
 
 /** Chosen tags plus the text still being typed. Nothing here talks to the manager. */
-export function createTagField() {
-  const [tags, setTags] = createSignal<string[]>([]);
+export function createTagField(initial: readonly string[] = []) {
+  const [tags, setTags] = createSignal<string[]>([...initial]);
   const [draft, setDraft] = createSignal("");
   const [error, setError] = createSignal("");
   /** Adds every complete tag in `text`. Returns false and keeps the rest when one is invalid. */
@@ -43,11 +43,6 @@ export function createTagField() {
     remove: (tag: string) => setTags(tags().filter((item) => item !== tag)),
     /** Adds the pending text so Save never drops a tag the user typed but did not confirm. */
     commit: () => add(draft()),
-    reset: (initial: readonly string[] = []) => {
-      setTags([...initial]);
-      setDraft("");
-      setError("");
-    },
   };
 }
 
@@ -66,7 +61,7 @@ export function TagInput(props: { id: string; label: string; field: TagField; hi
     });
   };
   return (
-    <div class="tag-field">
+    <div>
       <label for={props.id}>{props.label}</label>
       <div class="tag-box" classList={{ invalid: !!props.field.error() }}>
         <Show when={props.field.tags().length > 0}>

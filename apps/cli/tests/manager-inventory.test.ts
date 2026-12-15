@@ -3,7 +3,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import { expect, it } from "vitest";
 import { ApplicationInvocation } from "../src/application/context.ts";
-import { RecordedInventory, setExtraInstructions } from "../src/application/inventory.ts";
+import { RecordedInventory } from "../src/application/inventory.ts";
+import { setExtraInstructions } from "../src/application/settings.ts";
 import {
   createRemote,
   createTempDir,

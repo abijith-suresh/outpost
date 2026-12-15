@@ -10,6 +10,9 @@ import { containsAsciiControlCharacter } from "./path-safety.js";
 const ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(\.|$)/i;
 
+/** A complete SHA-1 or SHA-256 object name, never an abbreviation. */
+export const COMMIT_HASH = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
 export function isRepositoryId(id: string) {
   return (
     ID_PATTERN.test(id) &&
@@ -45,7 +48,7 @@ export function isBranchName(name: string) {
 }
 
 /** Persisted roots are absolute and already normalized, so joining a ticket cannot escape. */
-export function isNormalizedAbsolutePath(value: string) {
+function isNormalizedAbsolutePath(value: string) {
   return (
     value.length > 0 &&
     !value.includes("\0") &&

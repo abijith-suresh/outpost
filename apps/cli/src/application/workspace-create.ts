@@ -13,6 +13,7 @@ import {
 } from "../git.js";
 import { acquireHomeLock } from "../mutation-lock.js";
 import { asOutpostError, outpostError } from "../outpost-error.js";
+import { validateWorktreeGuidancePath } from "../path-safety.js";
 import { cachedBase, inspectStore, selectBase, storePath } from "../repository-store.js";
 import { removeEmptyDirectory } from "../store.js";
 import { validateWindowsWorktreePlan } from "../windows-git-path.js";
@@ -114,6 +115,7 @@ function preflight(state: State, request: CreateRequest, branch: string) {
       Effect.gen(function* () {
         const store = yield* storePath(state.home, repo.id);
         const path = yield* memberPath(location, repo.id);
+        yield* validateWorktreeGuidancePath(folder, path);
         yield* validateWindowsWorktreePlan(store, path);
         if ((yield* inspectStore(state.home, repo)) === "ready")
           yield* requireBranchAbsent(store, repo, branch);

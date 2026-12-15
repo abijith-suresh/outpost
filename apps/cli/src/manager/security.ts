@@ -68,7 +68,7 @@ export function validateRequest(request: IncomingMessage, origin: string) {
   const expected = new URL(origin).host;
   const seen = new Set<string>();
   for (let i = 0; i < request.rawHeaders.length; i += 2) {
-    const name = request.rawHeaders[i]!.toLowerCase();
+    const name = String(request.rawHeaders[i]).toLowerCase();
     if (seen.has(name))
       throw new RequestFailure(400, "invalid-request", "Duplicate headers are unsupported.");
     seen.add(name);
@@ -90,12 +90,7 @@ export function validateRequest(request: IncomingMessage, origin: string) {
     /%(?:2f|5c|2e|00)/i.test(target)
   )
     throw new RequestFailure(400, "invalid-target", "Invalid request target.");
-  if (
-    target
-      .split("?")[0]!
-      .split("/")
-      .some((part) => part === "." || part === "..")
-  )
+  if ((target.split("?")[0] ?? "").split("/").some((part) => part === "." || part === ".."))
     throw new RequestFailure(400, "invalid-target", "Invalid request target.");
   let url: URL;
   try {
@@ -104,8 +99,6 @@ export function validateRequest(request: IncomingMessage, origin: string) {
   } catch {
     throw new RequestFailure(400, "invalid-target", "Invalid request target.");
   }
-  if (url.pathname.split("/").some((part) => part === ".." || part === "."))
-    throw new RequestFailure(400, "invalid-target", "Invalid request target.");
   const api = url.pathname.startsWith("/api/");
   if (request.method !== "GET" && request.method !== "POST")
     throw new RequestFailure(405, "invalid-method", "Unsupported request method.");
@@ -141,22 +134,17 @@ export async function readBodyBytes(request: IncomingMessage, limit = 8192): Pro
     throw new RequestFailure(415, "invalid-body", "JSON UTF-8 is required.");
   if (Number(request.headers["content-length"] ?? 0) > limit)
     throw new RequestFailure(413, "body-limit", "Request exceeds its byte limit.");
+  // The server's requestTimeout bounds how long a body may take.
   const chunks: Buffer[] = [];
   let size = 0;
-  const timeout = setTimeout(() => request.destroy(), 5000);
-  timeout.unref();
-  try {
-    for await (const chunk of request) {
-      const bytes = Buffer.from(chunk);
-      size += bytes.length;
-      if (size > limit)
-        throw new RequestFailure(413, "body-limit", "Request exceeds its byte limit.");
-      chunks.push(bytes);
-    }
-    return Buffer.concat(chunks);
-  } finally {
-    clearTimeout(timeout);
+  for await (const chunk of request) {
+    const bytes = Buffer.from(chunk);
+    size += bytes.length;
+    if (size > limit)
+      throw new RequestFailure(413, "body-limit", "Request exceeds its byte limit.");
+    chunks.push(bytes);
   }
+  return Buffer.concat(chunks);
 }
 
 export function parseJsonBytes(bytes: Buffer): unknown {
@@ -169,6 +157,12 @@ export function parseJsonBytes(bytes: Buffer): unknown {
 
 export async function readJson(request: IncomingMessage, limit = 8192): Promise<unknown> {
   return parseJsonBytes(await readBodyBytes(request, limit));
+}
+
+/** Actions without input take exactly `{}`. */
+export function requireEmpty(body: unknown): void {
+  if (JSON.stringify(body) !== "{}")
+    throw new RequestFailure(400, "invalid-input", "Empty input required.");
 }
 export const SECURITY_HEADERS = {
   "Cache-Control": "no-store",

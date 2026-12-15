@@ -50,20 +50,13 @@ export class UiError extends Error {}
 const STATE = "state.json";
 const LOCK = "launch.lock";
 /** A launch finishes or fails well inside this. Older locks belong to interrupted starts. */
-export const LAUNCH_LOCK_STALE_MS = 30_000;
+const LAUNCH_LOCK_STALE_MS = 30_000;
 const posix = process.platform !== "win32";
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
 const unsafe = (where: string) =>
   new UiError(`Outpost UI runtime files at ${where} are not a private directory owned by you.`);
 
 export const statePath = (runtime: string) => path.join(runtime, STATE);
-
-export function selectedHome(environment: NodeJS.ProcessEnv = process.env) {
-  return path.resolve(
-    environment.OUTPOST_HOME ??
-      path.join(environment.HOME ?? environment.USERPROFILE ?? process.cwd(), ".outpost")
-  );
-}
 
 /** Resolves `<home>/.ui`, creating it (and the home) only when asked. */
 export async function runtimeDirectory(home: string, create: boolean) {
@@ -152,7 +145,7 @@ export async function publishState(runtime: string, state: UiState) {
     }
     // A hard link publishes the complete file atomically and fails if one already exists.
     await link(temporary, statePath(runtime)).catch(async (error: NodeJS.ErrnoException) => {
-      if (!["EPERM", "ENOTSUP", "ENOSYS", "EXDEV"].includes(error.code ?? "")) throw error;
+      if (!["EPERM", "ENOTSUP", "ENOSYS"].includes(error.code ?? "")) throw error;
       // File systems without hard links: still exclusive; readers retry a partial file.
       await writeFile(statePath(runtime), JSON.stringify(state), { flag: "wx", mode: 0o600 });
     });
@@ -208,14 +201,14 @@ function processGone(pid: unknown) {
  * recoverable once its owner has exited or it is older than any launch can take. A PID that
  * looks alive (possibly reused) only makes us wait for the age limit, never act on it.
  */
-export async function acquireLaunchLock(runtime: string, waitMs = 20_000) {
+export async function acquireLaunchLock(runtime: string) {
   const lock = path.join(runtime, LOCK);
   const contents = JSON.stringify({
     pid: process.pid,
     token: randomUUID(),
     startedAt: new Date().toISOString(),
   });
-  const deadline = Date.now() + waitMs;
+  const deadline = Date.now() + 20_000;
   for (;;) {
     try {
       const file = await open(lock, "wx", 0o600);

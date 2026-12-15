@@ -3,11 +3,11 @@ import { homedir } from "node:os";
 import nodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
 import { readSkillPreference, type SkillPreference, writeSkillPreference } from "../config.js";
-import { runToolchain, runToolchainInherited } from "../npm-process.js";
-import { asOutpostError, outpostError } from "../outpost-error.js";
+import { runToolchain } from "../npm-process.js";
+import { outpostError } from "../outpost-error.js";
 import type { ResultData } from "../result-schemas.js";
+import { hostAgentId } from "../skill-prompt.js";
 import { GUIDANCE_PATHS } from "./guidance.js";
 
 /** Pinned Vercel Skills CLI version; keep identical across the sibling CLIs. */
@@ -30,21 +30,6 @@ export function sanitizeAgentIds(ids: readonly string[]): string[] {
     result.push(id);
   }
   return result;
-}
-
-/** The host coding agent, from the environment the Skills CLI was launched in. */
-export function hostAgentId(environment: NodeJS.ProcessEnv): string | undefined {
-  const keys = Object.keys(environment);
-  if (keys.some((key) => key === "CLAUDECODE" || key.startsWith("CLAUDE_CODE")))
-    return "claude-code";
-  if (keys.some((key) => key === "CODEX" || key.startsWith("CODEX_"))) return "codex";
-  if (
-    keys.some((key) => key.startsWith("OPENCODE")) ||
-    environment.AI_AGENT?.trim().toLowerCase() === "opencode"
-  )
-    return "opencode";
-  if (keys.some((key) => key.startsWith("COPILOT_"))) return "github-copilot";
-  return undefined;
 }
 
 /**
@@ -104,40 +89,25 @@ export function skillRemoveArgs() {
   ] as const;
 }
 
-export function userHomeDirectory(environment: NodeJS.ProcessEnv = process.env): string {
+function userHomeDirectory(environment: NodeJS.ProcessEnv = process.env): string {
   return environment.HOME ?? environment.USERPROFILE ?? homedir();
 }
 
-/** The canonical Agent Skills location (`~/.agents/skills/<name>`). */
-export function installedSkillDirectory(
-  environment: NodeJS.ProcessEnv = process.env,
-  join: (...parts: string[]) => string = (...parts) => parts.join("/")
-): string {
-  return join(userHomeDirectory(environment), ".agents", "skills", SKILL_NAME);
-}
-
-export function installedSkillPath(
-  environment: NodeJS.ProcessEnv = process.env,
-  join: (...parts: string[]) => string = (...parts) => parts.join("/")
-): string {
-  return join(installedSkillDirectory(environment, join), "SKILL.md");
-}
+/** The canonical Agent Skills copy, `~/.agents/skills/outpost`. */
+const installedDir = () => nodePath.join(userHomeDirectory(), ".agents", "skills", SKILL_NAME);
 
 /**
  * The Skills CLI global lock path, resolved exactly as skills@1.11.0 does
  * in `getSkillLockPath`: `$XDG_STATE_HOME/skills/.skill-lock.json` when
  * XDG_STATE_HOME is set, else `~/.agents/.skill-lock.json`.
  */
-export function skillLockPath(
-  environment: NodeJS.ProcessEnv = process.env,
-  join: (...parts: string[]) => string = (...parts) => parts.join("/")
-): string {
+export function skillLockPath(environment: NodeJS.ProcessEnv = process.env): string {
   const xdg = environment.XDG_STATE_HOME;
-  if (xdg) return join(xdg, "skills", ".skill-lock.json");
-  return join(userHomeDirectory(environment), ".agents", ".skill-lock.json");
+  if (xdg) return nodePath.join(xdg, "skills", ".skill-lock.json");
+  return nodePath.join(userHomeDirectory(environment), ".agents", ".skill-lock.json");
 }
 
-export function parseLastSelectedAgents(text: string): string[] {
+function parseLastSelectedAgents(text: string): string[] {
   try {
     const raw = JSON.parse(text) as { lastSelectedAgents?: unknown };
     if (!Array.isArray(raw.lastSelectedAgents)) return [];
@@ -208,26 +178,6 @@ export function skillLockEntryChanged(
   return after.entryJson !== null && after.entryJson !== before.entryJson;
 }
 
-type SkillStatus = ResultData["skill status"];
-
-function statusData(
-  preference: SkillPreference | null,
-  physicallyInstalled: boolean,
-  matchesBundled: boolean,
-  cliVersion: string
-): SkillStatus {
-  return {
-    installed: physicallyInstalled,
-    installedVersion:
-      physicallyInstalled && preference?.choice === "installed" ? preference.version : null,
-    cliVersion,
-    choice: preference?.choice ?? null,
-    agents: preference?.agents ?? [],
-    matchesBundled,
-    preference,
-  };
-}
-
 async function listFiles(root: string): Promise<Map<string, Uint8Array>> {
   const files = new Map<string, Uint8Array>();
   const walk = async (dir: string): Promise<void> => {
@@ -258,22 +208,49 @@ export async function directoriesMatch(left: string, right: string): Promise<boo
   }
 }
 
-function installedDir(join: (...parts: string[]) => string): string {
-  return join(userHomeDirectory(), ".agents", "skills", SKILL_NAME);
+/** Whether the canonical copy exists and matches the bundled skill, with the preference. */
+function canonicalStatus(preference: SkillPreference | null, cliVersion: string) {
+  return Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const canonical = installedDir();
+    const installed = yield* fs.exists(nodePath.join(canonical, "SKILL.md"));
+    const matchesBundled = installed
+      ? yield* Effect.promise(() => directoriesMatch(canonical, GUIDANCE_PATHS.skillDirectory))
+      : false;
+    return {
+      installed,
+      installedVersion: installed && preference?.choice === "installed" ? preference.version : null,
+      cliVersion,
+      choice: preference?.choice ?? null,
+      agents: preference?.agents ?? [],
+      matchesBundled,
+      preference,
+    } satisfies ResultData["skill status"];
+  });
 }
 
 export function skillStatus(version: string) {
-  return Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const preference = yield* readSkillPreference();
-    const canonical = installedDir(path.join);
-    const physical = yield* fs.exists(path.join(canonical, "SKILL.md"));
-    const matches = physical
-      ? yield* Effect.promise(() => directoriesMatch(canonical, GUIDANCE_PATHS.skillDirectory))
-      : false;
-    return statusData(preference, physical, matches, version);
-  });
+  return Effect.flatMap(readSkillPreference(), (preference) =>
+    canonicalStatus(preference, version)
+  );
+}
+
+/** Stores the choice; a failure after the Skills CLI already ran is reported as such. */
+function savePreference(
+  verb: "install" | "remove",
+  choice: SkillPreference["choice"],
+  version: string,
+  agents: readonly string[],
+  home: string | undefined
+) {
+  return writeSkillPreference(choice, version, agents, home).pipe(
+    Effect.mapError((error) =>
+      operationFailed(
+        verb,
+        `the skill was ${verb === "install" ? "downloaded" : "removed"} but saving your choice failed: ${error.message}`
+      )
+    )
+  );
 }
 
 function operationFailed(verb: "install" | "remove", detail: string) {
@@ -287,7 +264,7 @@ function operationFailed(verb: "install" | "remove", detail: string) {
 }
 
 /** Lock files larger than this are treated as unreadable (fail closed). */
-export const SKILL_LOCK_MAX_BYTES = 1024 * 1024;
+const SKILL_LOCK_MAX_BYTES = 1024 * 1024;
 
 const EMPTY_LOCK_SNAPSHOT: SkillLockSnapshot = { agentsJson: "null", agents: [], entryJson: null };
 
@@ -302,7 +279,7 @@ function readLockSnapshot(
 ): Effect.Effect<SkillLockSnapshot> {
   return Effect.gen(function* () {
     const info = yield* fs.stat(lockFile).pipe(Effect.catch(() => Effect.succeed(null)));
-    if (!info || info.type !== "File" || info.size > BigInt(SKILL_LOCK_MAX_BYTES))
+    if (info?.type !== "File" || info.size > BigInt(SKILL_LOCK_MAX_BYTES))
       return EMPTY_LOCK_SNAPSHOT;
     const text = yield* fs.readFileString(lockFile).pipe(Effect.catch(() => Effect.succeed("")));
     if (Buffer.byteLength(text, "utf8") > SKILL_LOCK_MAX_BYTES) return EMPTY_LOCK_SNAPSHOT;
@@ -310,7 +287,7 @@ function readLockSnapshot(
   });
 }
 
-export type SkillInstallOptions = {
+type SkillInstallOptions = {
   asJson?: boolean;
   home?: string;
   /** Defaults to both stdio streams being TTYs (and not --json). */
@@ -320,22 +297,15 @@ export type SkillInstallOptions = {
 export function installSkill(version: string, options: SkillInstallOptions = {}) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
     const interactive =
       options.interactive ??
       (process.stdin.isTTY === true && process.stdout.isTTY === true && !options.asJson);
     const previous = yield* readSkillPreference(options.home);
     const agents = interactive ? undefined : boundedSkillAgents(previous, process.env);
     const args = skillInstallArgs(GUIDANCE_PATHS.skillDirectory, { interactive, agents });
-    const lockFile = skillLockPath(process.env, path.join);
+    const lockFile = skillLockPath();
     const before = yield* readLockSnapshot(fs, lockFile);
-    const result = yield* Effect.tryPromise({
-      try: () =>
-        interactive
-          ? runToolchainInherited("npx", args, { timeoutMs: 300_000 })
-          : runToolchain("npx", args, { timeoutMs: 300_000 }),
-      catch: (error) => asOutpostError("operation-failed")(error as Error),
-    });
+    const result = yield* Effect.promise(() => runToolchain("npx", args, 300_000, interactive));
     if (result.exitCode !== 0)
       return yield* Effect.fail(operationFailed("install", result.stderr || result.stdout));
 
@@ -358,58 +328,25 @@ export function installSkill(version: string, options: SkillInstallOptions = {})
         : []
       : (agents ?? []);
 
-    // Only claim success once the skill copy has actually landed; an agent
-    // picked in the Skills CLI may live outside the canonical directory, so
-    // `installed` below reflects the canonical copy specifically.
-    const canonical = installedDir(path.join);
-    const landed = yield* fs.exists(path.join(canonical, "SKILL.md"));
-    const preference = yield* writeSkillPreference(
+    // An agent picked in the Skills CLI may live outside the canonical directory, so
+    // `installed` reflects the canonical copy specifically.
+    const preference = yield* savePreference(
+      "install",
       "installed",
       version,
       pickedAgents,
       options.home
-    ).pipe(
-      Effect.catch((error) =>
-        Effect.fail(
-          operationFailed(
-            "install",
-            `the skill was downloaded but saving your choice failed: ${error instanceof Error ? error.message : String(error)}`
-          )
-        )
-      )
     );
-    const matches = landed
-      ? yield* Effect.promise(() => directoriesMatch(canonical, GUIDANCE_PATHS.skillDirectory))
-      : false;
-    return statusData(preference, landed, matches, version);
+    return yield* canonicalStatus(preference, version);
   });
 }
 
 export function removeSkill(version: string, options: SkillInstallOptions = {}) {
   return Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const result = yield* Effect.tryPromise({
-      try: () => runToolchain("npx", skillRemoveArgs(), { timeoutMs: 300_000 }),
-      catch: (error) => asOutpostError("operation-failed")(error as Error),
-    });
+    const result = yield* Effect.promise(() => runToolchain("npx", skillRemoveArgs(), 300_000));
     if (result.exitCode !== 0)
       return yield* Effect.fail(operationFailed("remove", result.stderr || result.stdout));
-    const preference = yield* writeSkillPreference("declined", version, [], options.home).pipe(
-      Effect.catch((error) =>
-        Effect.fail(
-          operationFailed(
-            "remove",
-            `the skill was removed but saving your choice failed: ${error instanceof Error ? error.message : String(error)}`
-          )
-        )
-      )
-    );
-    const canonical = installedDir(path.join);
-    const stillThere = yield* fs.exists(path.join(canonical, "SKILL.md"));
-    const matches = stillThere
-      ? yield* Effect.promise(() => directoriesMatch(canonical, GUIDANCE_PATHS.skillDirectory))
-      : false;
-    return statusData(preference, stillThere, matches, version);
+    const preference = yield* savePreference("remove", "declined", version, [], options.home);
+    return yield* canonicalStatus(preference, version);
   });
 }

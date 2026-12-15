@@ -19,23 +19,50 @@ export function storePath(home: string, id: string) {
 
 export type StoreState = "absent" | "ready";
 
-/** Proves a store belongs to this registration before any use. Never repairs or repoints it. */
+/**
+ * Proves a store belongs to this registration before any use, in one read of its own config
+ * (never global or system values). A key that must be unique fails closed when missing or
+ * repeated, so a tampered store is never trusted on one of several values. Never repairs or
+ * repoints it.
+ */
 export function inspectStore(home: string, repo: Pick<Repository, "id" | "remoteUrl">) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const store = yield* storePath(home, repo.id);
     if (!(yield* fs.exists(store))) return "absent" as StoreState;
-    const marker = yield* gitResult(store, ["config", "--get", "outpost.repository"]);
-    const url = yield* gitResult(store, ["config", "--get", "remote.origin.url"]);
-    const bare = yield* gitResult(store, ["rev-parse", "--is-bare-repository"]);
-    if (marker.exitCode !== 0 || marker.stdout.trim() !== repo.id || bare.stdout.trim() !== "true")
+    const config = yield* gitResult(store, [
+      "config",
+      "--local",
+      "--null",
+      "--get-regexp",
+      "^(core\\.bare|outpost\\.repository|remote\\.origin\\.url)$",
+    ]);
+    const values = new Map<string, string[]>();
+    for (const entry of config.stdout.split("\0")) {
+      const separator = entry.indexOf("\n");
+      if (separator === -1) continue;
+      const key = entry.slice(0, separator);
+      const value = entry.slice(separator + 1).trim();
+      values.set(key, [...(values.get(key) ?? []), value]);
+    }
+    const single = (key: string) => {
+      const found = values.get(key);
+      return found?.length === 1 ? found[0] : undefined;
+    };
+    const bare = single("core.bare")?.toLowerCase();
+    if (
+      config.stdoutTruncated ||
+      single("outpost.repository") !== repo.id ||
+      // Git reads a key without a value as true.
+      !["true", "yes", "on", "1", ""].includes(bare ?? "false")
+    )
       return yield* Effect.fail(
         outpostError(
           "invalid-state",
           `${store} is not the Outpost store for ${repo.id}. Outpost will not use it.`
         )
       );
-    if (url.exitCode !== 0 || url.stdout.trim() !== repo.remoteUrl)
+    if (single("remote.origin.url") !== repo.remoteUrl)
       return yield* Effect.fail(
         outpostError(
           "repo-exists",
@@ -48,7 +75,7 @@ export function inspectStore(home: string, repo: Pick<Repository, "id" | "remote
 }
 
 /** Creates the store in a temporary directory and renames it into place, so it is never partial. */
-export function ensureStore(home: string, repo: Repository) {
+function ensureStore(home: string, repo: Repository) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -75,7 +102,6 @@ export function validateTransport(remoteUrl: string) {
     : Effect.void;
 }
 
-/** Asks the remote which branch HEAD names and caches it as refs/remotes/origin/HEAD. */
 function fetchRemoteHead(store: string, repo: Repository) {
   return Effect.gen(function* () {
     const result = yield* gitResult(store, ["ls-remote", "--symref", "origin", "HEAD"]);
@@ -98,7 +124,6 @@ function fetchRemoteHead(store: string, repo: Repository) {
   });
 }
 
-/** Offline counterpart: the default branch recorded by the last online create, if any. */
 function cachedRemoteHead(store: string) {
   return gitResult(store, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]).pipe(
     Effect.map((result) => {

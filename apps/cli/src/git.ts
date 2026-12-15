@@ -49,7 +49,7 @@ export function git(
         ? Effect.fail(
             outpostError(
               reason,
-              `git ${args.filter((arg) => !arg.startsWith("-c")).join(" ")} failed: ${result.stderr || `exit ${result.exitCode}`}`
+              `git ${args.join(" ")} failed: ${result.stderr || `exit ${result.exitCode}`}`
             )
           )
         : result.stdoutTruncated
@@ -59,11 +59,6 @@ export function git(
   );
 }
 
-export function gitSucceeds(cwd: string, args: ReadonlyArray<string>) {
-  return gitResult(cwd, args).pipe(Effect.map((result) => result.exitCode === 0));
-}
-
-/** Resolves a ref to a commit, or null when it does not exist. */
 export function resolveCommit(repo: string, ref: string) {
   return gitResult(repo, [
     "rev-parse",

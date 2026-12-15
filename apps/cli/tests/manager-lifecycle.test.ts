@@ -1,10 +1,10 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, statSync, utimesSync } from "node:fs";
 import { createServer as createHttpServer, type IncomingHttpHeaders } from "node:http";
 import { createRequire } from "node:module";
 import { connect, createServer as createNetServer, type Socket } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import {
   CONTROL_TIMESTAMP_WINDOW_MS,
@@ -36,11 +36,12 @@ import {
   readFileSync,
   setupAfterEach,
   writeFileSync,
+  writeStubManagerChild,
 } from "./helpers.ts";
 
 setupAfterEach();
-const require = createRequire(import.meta.url);
-const cliRoot = fileURLToPath(new URL("..", import.meta.url));
+const _require = createRequire(import.meta.url);
+const _cliRoot = fileURLToPath(new URL("..", import.meta.url));
 const homes = new Set<string>();
 const pids = new Set<number>();
 // Outlives the per-test temporary directories that setupAfterEach removes.
@@ -49,25 +50,7 @@ const child = path.join(fixtures, "child.mjs");
 afterAll(() => rmSync(fixtures, { recursive: true, force: true }));
 
 // The detached child is the compiled runtime with stub assets; the packed smoke covers real ones.
-beforeAll(() => {
-  execFileSync(
-    process.execPath,
-    [
-      path.join(path.dirname(require.resolve("typescript/package.json")), "bin", "tsc"),
-      "-p",
-      path.join(cliRoot, "tsconfig.json"),
-    ],
-    { cwd: cliRoot, stdio: "pipe" }
-  );
-  const serve = pathToFileURL(path.join(cliRoot, "dist", "manager", "serve.js")).href;
-  writeFileSync(
-    child,
-    `import { childMain } from ${JSON.stringify(serve)};
-const page = { bytes: Buffer.from("<!doctype html><title>Outpost</title>"), type: "text/html" };
-process.exit(await childMain(async () => new Map([["/", page]])).catch(() => 1));
-`
-  );
-}, 120_000);
+beforeAll(() => writeStubManagerChild(child));
 
 const alive = (pid: number) => {
   try {
