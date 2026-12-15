@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import * as Effect from "effect/Effect";
 import { describe, expect, it, vi } from "vitest";
@@ -238,6 +238,12 @@ describe("remove", () => {
     git(storeOf(w.home, "a"), "worktree", "lock", w.pathOf("a"));
     const locked = await partial("remove", "TCK-1", "--force");
     expect(locked.blockers).toEqual([expect.objectContaining({ member: "a", code: "locked" })]);
+    // A locked worktree whose folder is gone, as on an unmounted drive, is still locked.
+    const away = `${w.pathOf("a")}-away`;
+    renameSync(w.pathOf("a"), away);
+    const unmounted = await partial("remove", "TCK-1", "--force");
+    expect(unmounted.blockers).toEqual([expect.objectContaining({ member: "a", code: "locked" })]);
+    renameSync(away, w.pathOf("a"));
     git(storeOf(w.home, "a"), "worktree", "unlock", w.pathOf("a"));
     rmSync(w.pathOf("b"), { recursive: true, force: true });
     git(w.created.path, "init", "--quiet", "b");
