@@ -1,5 +1,31 @@
 # @abijith-suresh/outpost
 
+## 1.0.0
+
+### Major Changes
+
+- dffd5a8: First stable release.
+- 7dbe1ec: Outpost now manages repositories by remote URL, with one command per step of the ticket loop: `repo add`, `create`, `status`, `list` and `remove`. `init`, `new`, the `workspace` commands, `repo fetch`, `repo show`, `repo restore`, `repo register`, `--reuse-branch` and all interactive prompts are gone. The `--json` contract is version 5.0.0.
+  
+  Homes written by 0.0.x releases or earlier 1.0.0 dev builds are refused with `unsupported-state` and left untouched. To upgrade, finish the old tickets with Git or the release that made them, then point `OUTPOST_HOME` at a new directory, or move `~/.outpost` aside, and register your repositories again with `outpost repo add`.
+
+### Minor Changes
+
+- b844dfe: Polish the manager: system, light and dark appearance, a collapsible sidebar and an accessible narrow-screen menu. Settings open ready to edit with plain explanations. Tags are entered as keyboard-friendly chips. Actions finish faster, show success in short toasts and keep errors visible with a way to recover. The sign-out button is gone, and Stop manager explains what stays intact.
+- f46b0f3: Choose a repository's default base from the remote's real branches. In the manager, Add and Edit repository offer a searchable, keyboard-friendly branch list that loads on demand, can be refreshed, and has a clear "Use remote default" choice that follows the remote HEAD. `outpost repo add --base` and `outpost repo set --base` now check that a new or changed default base exists on the remote before saving, and report an unreachable remote (`fetch-failed`) apart from a missing branch (`base-missing`) without changing anything. Tag edits, `--clear-base`, registration without a base, dry runs and offline creates never contact the remote. The remote HEAD is never changed, and `create --base` still picks another base for one ticket, such as a hotfix. Command metadata reports these commands as `network: verify`, and the `--json` contract is version 6.1.0.
+- 2d7cd06: Harden `skill install` and `update`: a cancelled Skills CLI picker no longer reports success (the lock entry must actually change), picked agents are stored only when the picker changed them, non-interactive installs use a bounded agent list (universal plus the host agent) instead of bare `-y`, and a declined preference's agents are never replayed. `update` failures now report the version the installed entry actually reports (`reportedVersion`) and recovery targets it. The first-run prompt also skips more agent environments.
+- 92a80f4: Add `outpost skill install`, `outpost skill remove` and `outpost skill status` for the bundled agent skill. In a terminal, install delegates agent choice to the Skills CLI picker and remembers the picked agents; the choice is stored in a separate `preferences.json` so older CLIs sharing the home still work. Add a one-time first-run offer in interactive terminals (skipped for agents and scripts) and `outpost update [--channel dev|stable] [--check]` for global npm installs. `update` stops the manager UI gracefully first, verifies the newly installed binary, and refreshes an installed skill. The machine contract adds these commands.
+- 7dbe1ec: Create ticket workspaces from registered repositories. `outpost repo add` saves a credential-free remote URL, read from a clone path if you pass one, and never clones or fetches. `outpost create <ticket>` makes one folder with a new `feat/<ticket>` branch and worktree per repository. It fetches each base first and stops if a fetch fails. `--offline` uses bases cached by an earlier create instead. Existing branches are never reset or reused. `outpost status` and `outpost list` report tickets without fetching.
+- 7dbe1ec: `outpost remove` checks every member before changing anything. It refuses uncommitted, untracked and ignored files unless you pass `--force`, which never overrides locked, foreign or unconfirmed worktrees. A ticket branch is deleted only when its tip is in the base fetched during that removal, or when you approve that exact tip with `--discard-branch`. Otherwise the branch is kept. Outpost never pushes or deletes remote branches.
+- 7dbe1ec: Add a bundled agent skill, offline docs and command schemas, and `outpost ui`, a browser manager on your machine for registering repositories, creating and checking workspaces, and changing settings. It runs in the background and gives you a private one-time link. Removal stays in the CLI.
+- 74ffa43: Replace the foreground `outpost manage` with `outpost ui`. It starts the local manager in the background, or reconnects to the running one, then gives back your terminal. `outpost ui` prints a private link that works once within 5 minutes. `outpost ui --open` opens your browser without printing the link. `outpost ui stop` stops the manager, and so does 30 minutes without an action. Stopping lets an active action finish instead of cancelling it. `outpost manage` now points to `outpost ui`. The machine contract is now 6.0.0.
+- 7fceb79: Serve CLI commands from the shared on-demand background process per home once a home exists, with automatic cold fallback and `OUTPOST_NO_DAEMON=1` to force cold execution. `--help`, `--version`, `ui`, `ui stop`, `describe`, guidance commands, and commands before a home exists stay cold. CLI requests carry caller `cwd`, environment, TTY info, and cancellation signals, verify the daemon's version and build identity, and count toward the 30-minute idle timer.
+
+### Patch Changes
+
+- 7dbe1ec: On Windows, Outpost enables Git long-path handling for its own commands and refuses a store or worktree path that exceeds its length limits before changing anything.
+- ef1fe39: Make the update tests independent of the package version so they pass under the dev-build version stamp as well as unstamped.
+
 ## 0.0.26
 
 ### Patch Changes
