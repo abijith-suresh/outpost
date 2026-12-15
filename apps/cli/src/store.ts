@@ -11,7 +11,7 @@ export class StoreError extends Schema.TaggedError<StoreError>()("StoreError", {
   message: Schema.String,
 }) {}
 
-export function writeTextFileAtomic(
+function writeTextFileAtomic(
   filePath: string,
   contents: string
 ): Effect.Effect<void, PlatformError, FileSystem.FileSystem | Path.Path> {

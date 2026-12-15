@@ -4,7 +4,7 @@ import { Effect, Exit } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import { describe, expect, it, vi } from "vitest";
 
-import { writeJsonFileAtomic, writeTextFileAtomic } from "../src/store.ts";
+import { writeJsonFileAtomic } from "../src/store.ts";
 import { createTempDir, path, readFileSync, setupAfterEach, writeFileSync } from "./helpers.ts";
 
 setupAfterEach();
@@ -23,7 +23,7 @@ describe("atomic store writes", () => {
 
   it("keeps the destination and cleans up the temporary file when rename fails", async () => {
     const tempDirectory = createTempDir("outpost-store-test-");
-    const filePath = path.join(tempDirectory, "state.txt");
+    const filePath = path.join(tempDirectory, "state.json");
     writeFileSync(filePath, "original\n");
 
     const exit = await Effect.runPromise(
@@ -43,7 +43,7 @@ describe("atomic store writes", () => {
         };
 
         const result = yield* Effect.exit(
-          writeTextFileAtomic(filePath, "updated\n").pipe(
+          writeJsonFileAtomic(filePath, { version: 2 }).pipe(
             Effect.provideService(FileSystem.FileSystem, failingFileSystem)
           )
         );
@@ -57,6 +57,6 @@ describe("atomic store writes", () => {
     expect(path.dirname(exit.rename.mock.calls[0][0])).toBe(tempDirectory);
     expect(exit.rename.mock.calls[0][1]).toBe(filePath);
     expect(readFileSync(filePath, "utf8")).toBe("original\n");
-    expect(readdirSync(tempDirectory)).toEqual(["state.txt"]);
+    expect(readdirSync(tempDirectory)).toEqual(["state.json"]);
   });
 });

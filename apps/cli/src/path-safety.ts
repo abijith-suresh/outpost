@@ -1,7 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
 import { reasonDetails } from "./error-reasons.js";
 import { OutpostError } from "./outpost-error.js";
 
@@ -17,89 +16,7 @@ export function containsAsciiControlCharacter(value: string): boolean {
   return false;
 }
 
-export function getSemanticIdentifierError(label: string, value: string): string | undefined {
-  if (value.length === 0) {
-    return `${label} may not be empty.`;
-  }
-
-  if (containsAsciiControlCharacter(value)) {
-    return `${label} may not contain ASCII control characters.`;
-  }
-
-  return undefined;
-}
-
-export function semanticIdentifierSchema(label: string) {
-  return Schema.String.pipe(
-    Schema.check(Schema.makeFilter((value) => getSemanticIdentifierError(label, value)))
-  );
-}
-
-export function validateSemanticIdentifier(
-  label: string,
-  value: string
-): Effect.Effect<void, OutpostError> {
-  const message = getSemanticIdentifierError(label, value);
-
-  return message
-    ? Effect.fail(new OutpostError({ ...reasonDetails("invalid-arguments"), message }))
-    : Effect.void;
-}
-
-export function validatePathSegment(
-  label: string,
-  value: string,
-  options: { allowTraversalSegments?: boolean } = {}
-): Effect.Effect<void, OutpostError> {
-  if (value.includes("/") || value.includes("\\")) {
-    return Effect.fail(
-      new OutpostError({
-        ...reasonDetails("invalid-arguments"),
-        message: `${label} may not contain path separators.`,
-      })
-    );
-  }
-
-  if (!options.allowTraversalSegments && (value === "." || value === "..")) {
-    return Effect.fail(
-      new OutpostError({
-        ...reasonDetails("invalid-arguments"),
-        message: `${label} may not contain path traversal.`,
-      })
-    );
-  }
-
-  return Effect.void;
-}
-
-export function resolvePathWithinRoot(
-  root: string,
-  ...segments: ReadonlyArray<string>
-): Effect.Effect<string, OutpostError, Path.Path> {
-  return Effect.gen(function* () {
-    const path = yield* Path.Path;
-    const resolvedRoot = path.resolve(root);
-    const resolvedPath = path.resolve(resolvedRoot, ...segments);
-    const relativePath = path.relative(resolvedRoot, resolvedPath);
-    const isOutsideRoot =
-      path.isAbsolute(relativePath) ||
-      relativePath === ".." ||
-      relativePath.startsWith(`..${path.sep}`);
-
-    if (isOutsideRoot) {
-      return yield* Effect.fail(
-        new OutpostError({
-          ...reasonDetails("invalid-arguments"),
-          message: `Path must remain within ${resolvedRoot}: ${resolvedPath}`,
-        })
-      );
-    }
-
-    return resolvedPath;
-  });
-}
-
-export function getPortablePathKey(value: string): Effect.Effect<string, never, Path.Path> {
+function getPortablePathKey(value: string): Effect.Effect<string, never, Path.Path> {
   return Effect.gen(function* () {
     const path = yield* Path.Path;
     return path
@@ -135,26 +52,6 @@ export function validateWorktreeGuidancePath(workspaceDirectory: string, worktre
         })
       );
   });
-}
-
-/** New workspace folders must work on Windows as well as POSIX. Legacy paths remain readable. */
-export function validatePortableFilename(label: string, value: string) {
-  return validatePathSegment(label, value).pipe(
-    Effect.andThen(
-      !value ||
-        /[<>:"|?*]/.test(value) ||
-        containsAsciiControlCharacter(value) ||
-        /[ .]$/.test(value) ||
-        /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(value)
-        ? Effect.fail(
-            new OutpostError({
-              ...reasonDetails("invalid-arguments"),
-              message: `${label} must be a portable Windows filename: ${value}`,
-            })
-          )
-        : Effect.void
-    )
-  );
 }
 
 /** Resolve existing ancestors too, so a missing child cannot hide a junction or symlink. */

@@ -1,21 +1,20 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { invocationCwd } from "./application/context.js";
 import { reasonDetails } from "./error-reasons.js";
 import { OutpostError } from "./outpost-error.js";
 import { resolveCanonicalPath } from "./path-safety.js";
 
 // Git for Windows v2.56.0.windows.2 setup.c explicit GIT_DIR startup uses strlen(GIT_DIR) >
 // PATH_MAX - 40. MinGW's default PATH_MAX is 260 (crt/limits.h).
-export const WINDOWS_GIT_DIR_BYTES = 220;
+const WINDOWS_GIT_DIR_BYTES = 220;
 // compat/mingw.c mingw_getcwd() stores cwd in wchar_t[MAX_PATH], including its NUL.
 // Its sole direct caller, strbuf_getcwd(), grows the UTF-8 output buffer on ERANGE.
 // Win32 process creation additionally reserves a trailing separator, then NUL.
-export const WINDOWS_GIT_CWD_UNITS = 258;
+const WINDOWS_GIT_CWD_UNITS = 258;
 // Linked-worktree bootstrap opens /HEAD, /commondir and optionally /config.worktree
 // before configuration enables long paths. Reserve the longest suffix (16) + NUL.
-export const WINDOWS_GIT_ADMIN_UNITS = 260 - 16 - 1;
+const WINDOWS_GIT_ADMIN_UNITS = 260 - 16 - 1;
 
 export type WindowsGitPathKind = "gitdir" | "cwd" | "administrative-directory";
 
@@ -57,11 +56,6 @@ export function validateWindowsGitPath(
     if (literal !== canonical) yield* validateWindowsGitPathLength(literal, kind);
     if (value !== literal && value !== canonical) yield* validateWindowsGitPathLength(value, kind);
   });
-}
-
-/** Git without -C inherits this cwd even when --git-dir is absolute. */
-export function validateWindowsInvocationCwd(platform: NodeJS.Platform = process.platform) {
-  return Effect.flatMap(invocationCwd, (cwd) => validateWindowsGitPath(cwd, "cwd", platform));
 }
 
 /** Creation/removal children export the checkout's .git path, not its resolved admin directory. */

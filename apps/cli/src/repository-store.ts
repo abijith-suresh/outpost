@@ -74,7 +74,7 @@ export function inspectStore(home: string, repo: Pick<Repository, "id" | "remote
 }
 
 /** Creates the store in a temporary directory and renames it into place, so it is never partial. */
-export function ensureStore(home: string, repo: Repository) {
+function ensureStore(home: string, repo: Repository) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;

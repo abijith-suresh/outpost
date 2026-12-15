@@ -48,7 +48,7 @@ export function isBranchName(name: string) {
 }
 
 /** Persisted roots are absolute and already normalized, so joining a ticket cannot escape. */
-export function isNormalizedAbsolutePath(value: string) {
+function isNormalizedAbsolutePath(value: string) {
   return (
     value.length > 0 &&
     !value.includes("\0") &&
