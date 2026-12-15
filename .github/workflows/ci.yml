@@ -119,7 +119,7 @@ jobs:
           tests/workspace-agents.test.ts tests/path-safety.test.ts tests/windows-git-path.test.ts
           tests/store.test.ts tests/help.test.ts tests/guidance.test.ts tests/agent-contract.test.ts
           tests/manager-inventory.test.ts tests/manager-security.test.ts tests/manager-http.test.ts
-          --testTimeout=30000
+          tests/manager-lifecycle.test.ts --testTimeout=30000
 
   cli-smoke:
     name: cli-smoke (${{ matrix.os }})

@@ -6,6 +6,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import { ApplicationInvocation, type Invocation } from "../application/context.js";
 import { RecordedInventory } from "../application/inventory.js";
+import { type ControlKey, controlProof, verifyControl } from "./control.js";
 import { ManagerOperations } from "./operations.js";
 import {
   ManagerSession,
@@ -15,11 +16,20 @@ import {
   validateRequest,
 } from "./security.js";
 export type Asset = { bytes: Uint8Array; type: string };
+export type ManagerOptions = {
+  /** Enables the CLI control channel. Browsers never hold this key. */
+  control?: ControlKey;
+  /** Stop after this long without a user action. Reads and polling never extend it. */
+  idleMs?: number;
+  /** Runs after active work settles and before the listener closes. */
+  beforeClose?: () => Promise<void>;
+};
 /** Internal build-owned assets only. This map is never populated from a browser request. */
 export async function createManager(
   context: Invocation,
   assets: ReadonlyMap<string, Asset>,
-  port = 0
+  port = 0,
+  options: ManagerOptions = {}
 ) {
   // Pin one spelling of the selected home. A missing home stays missing until a first write.
   const home = await realpath(context.home).catch(() => path.resolve(context.home));
@@ -38,16 +48,25 @@ export async function createManager(
         Effect.provide(NodeServices.layer)
       ) as Effect.Effect<A, E>
     );
+  let lastAction = Date.now();
+  const touch = () => {
+    lastAction = Date.now();
+  };
+  let idleTimer: ReturnType<typeof setInterval> | undefined;
   let stopPromise: Promise<void> | undefined;
+  /** Graceful: admits nothing new and lets the active action finish. It never cancels work. */
   const stop = () =>
     (stopPromise ??= (async () => {
       draining = true;
+      clearInterval(idleTimer);
       await operations.drain();
+      await options.beforeClose?.().catch(() => {});
       await new Promise<void>((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));
         server.closeIdleConnections();
       });
     })());
+  const seenNonces = new Set<string>();
   const server: Server = createServer(
     {
       maxHeaderSize: 8192,
@@ -65,9 +84,42 @@ export async function createManager(
         response.end(bytes);
       };
       try {
-        if (++requests > 16 || draining)
-          throw new RequestFailure(503, "busy", "Manager is busy or stopping.");
+        if (++requests > 16) throw new RequestFailure(503, "busy", "Manager is busy.");
         const { url, api } = validateRequest(request, origin);
+        if (url.pathname.startsWith("/control/")) {
+          const key = options.control;
+          const nonce = key ? verifyControl(request, key, url.pathname, seenNonces) : undefined;
+          if (!key || !nonce || url.search)
+            throw new RequestFailure(404, "not-found", "Unknown resource.");
+          if (JSON.stringify(await readJson(request, 64)) !== "{}")
+            throw new RequestFailure(400, "invalid-input", "Empty input required.");
+          const reply = (data: unknown) => {
+            const body = JSON.stringify({ ok: true, data });
+            response.setHeader("X-Outpost-Proof", controlProof(key, nonce, body));
+            response.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+            response.end(body);
+          };
+          if (url.pathname === "/control/v1/ping")
+            return reply({ stopping: draining, active: operations.busy });
+          if (url.pathname === "/control/v1/stop") {
+            reply({ stopping: true, active: operations.busy });
+            void stop();
+            return;
+          }
+          if (url.pathname === "/control/v1/link") {
+            if (draining) return reply({ stopping: true, active: operations.busy });
+            touch();
+            return reply({ stopping: false, link: session.rotate() });
+          }
+          throw new RequestFailure(404, "not-found", "Unknown resource.");
+        }
+        // While stopping, an open page can still follow, or explicitly cancel, the active action.
+        if (
+          draining &&
+          request.method !== "GET" &&
+          !/^\/api\/v1\/operations\/[0-9a-f-]{36}\/cancel$/.test(url.pathname)
+        )
+          throw new RequestFailure(503, "busy", "Manager is stopping.");
         if (!api) {
           if (request.method !== "GET" || url.search)
             throw new RequestFailure(404, "not-found", "Unknown resource.");
@@ -91,6 +143,7 @@ export async function createManager(
           )
             throw new RequestFailure(400, "invalid-input", "Invalid pairing proof.");
           json(200, { ok: true, data: session.pair(body.proof) });
+          touch();
           return;
         }
         session.authenticate(request.headers.authorization);
@@ -187,6 +240,7 @@ export async function createManager(
               "invalid-input",
               "Instruction body class requires an instructions action."
             );
+          touch();
           json(202, { ok: true, data: await operations.submit(body) });
           return;
         }
@@ -197,6 +251,7 @@ export async function createManager(
             (operation[2] && request.method === "POST"))
         ) {
           if (operation[2]) {
+            touch();
             const body = await readJson(request);
             if (JSON.stringify(body) !== "{}")
               throw new RequestFailure(400, "invalid-input", "Empty input required.");
@@ -255,5 +310,24 @@ export async function createManager(
   if (!address || typeof address === "string") throw new Error("Missing manager listener");
   origin = `http://127.0.0.1:${address.port}`;
   session = new ManagerSession(origin);
-  return { origin, pairingLink: () => session.rotate(), stop, server, operations };
+  const idleMs = options.idleMs;
+  if (idleMs !== undefined) {
+    idleTimer = setInterval(
+      () => {
+        // The idle clock starts when the last action settles, never during one.
+        if (operations.busy) touch();
+        else if (Date.now() - lastAction >= idleMs) void stop();
+      },
+      Math.max(25, Math.min(60000, idleMs / 4))
+    );
+    idleTimer.unref();
+  }
+  return {
+    origin,
+    port: address.port,
+    pairingLink: () => session.rotate(),
+    stop,
+    server,
+    operations,
+  };
 }

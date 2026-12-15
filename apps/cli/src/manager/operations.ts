@@ -417,9 +417,12 @@ export class ManagerOperations {
     }
     return { ...record.result };
   }
+  get busy() {
+    return this.active;
+  }
+  /** Stops admitting actions and waits for the active one. Only an explicit cancel aborts work. */
   async drain() {
     this.stopping = true;
-    for (const [id] of this.ledger) this.cancel(id);
     await Promise.all([...this.ledger.values()].map((record) => record.done));
   }
 }

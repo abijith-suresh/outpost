@@ -429,3 +429,51 @@ it("admits one action at a time and leaves a cancelled admitted create unproven"
   expect(existsSync(path.join(home, "config.json"))).toBe(false);
   expect((await apply({ kind: "set-instructions", text: "after cancel" })).state).toBe("succeeded");
 });
+
+it("stops gracefully: refuses new actions and lets the active one finish", async () => {
+  const { home, manager, call, bearer, view, submit, apply } = await fixture();
+  await apply({ kind: "add-repository", source: createRemote("api").url, tags: [] });
+  const repos = await view();
+  const original = processTools.commandResult;
+  let release!: () => void;
+  let reached!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const atCommand = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
+  const spy = vi.spyOn(processTools, "commandResult").mockImplementation((...args) =>
+    existsSync(path.join(home, ".mutation.lock"))
+      ? Effect.promise(() => {
+          reached();
+          return gate;
+        }).pipe(Effect.andThen(original(...args)))
+      : original(...args)
+  );
+  try {
+    const sent = await submit(repos.revision, {
+      kind: "create-workspace",
+      ticket: "UI-STOP",
+      selection: { handles: [repos.repositories[0].handle], tags: [] },
+      offline: false,
+    });
+    expect(sent.status).toBe(202);
+    await atCommand;
+    expect((await call("stop", {}, bearer)).status).toBe(200);
+    const refused = await submit(repos.revision, { kind: "set-instructions", text: "later" });
+    expect(refused.status).toBe(503);
+    // The open page can still follow the active action while the manager stops.
+    const following = await call(`operations/${sent.requestId}`, undefined, bearer);
+    expect((await following.json()).data.state).toBe("running");
+    expect(manager.server.listening).toBe(true);
+    release();
+    expect((await manager.operations.settled(sent.requestId)).state).toBe("succeeded");
+    await manager.stop();
+    expect(manager.server.listening).toBe(false);
+  } finally {
+    release();
+    spy.mockRestore();
+  }
+  expect(existsSync(path.join(home, "workspaces", "UI-STOP.json"))).toBe(true);
+});

@@ -115,5 +115,10 @@ blindly. A dry run is a snapshot; execution checks everything again.
 - `outpost docs`, `outpost skill path --json` and `outpost skill export <dir> --json`
   give offline access to this guidance.
 
-Do not edit the generated workspace `AGENTS.md`. A human can run `outpost manage`
-for a local browser view of repositories, tickets and settings; agents use the CLI.
+Do not edit the generated workspace `AGENTS.md`. Agents use the CLI. When the user
+asks for the browser view of repositories, tickets and settings, run
+`outpost ui --open`: it opens their browser without printing the private link and
+returns. If no browser opens, ask the user to run `outpost ui` in their own
+terminal. Never run plain `outpost ui` yourself, because it prints a single-use
+pairing link. `outpost ui stop` stops the manager after any active action
+finishes. `outpost manage` was replaced by `outpost ui`.

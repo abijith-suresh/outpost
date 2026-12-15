@@ -12,9 +12,16 @@ export async function runEarly(
     return early.exitCode;
   }
   const positional = commandTokens(argv);
+  if (positional[0] === "ui") {
+    const { runUi } = await import("./manager/ui.js");
+    return runUi(argv);
+  }
   if (positional[0] === "manage") {
-    const { runManager } = await import("./manager/run.js");
-    return runManager(argv);
+    // Removed before 1.0: the foreground manager became `outpost ui`, which returns promptly.
+    console.error(
+      "outpost manage was replaced by outpost ui. Run outpost ui or outpost ui --open."
+    );
+    return 1;
   }
   if (positional[0] === "describe") {
     const { runDiscovery } = await import("./discovery-runtime.js");

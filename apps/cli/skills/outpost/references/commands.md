@@ -3,7 +3,7 @@
 Generated from the command registry. Edit the registry, then run `npm run docs:generate`.
 
 Input schemas describe normalized `{ arguments, options }`; named values are arrays.
-Help, version and the foreground manage command remain text. Other listed commands support opt-in `--json`.
+Help, version and the ui commands remain text. Other listed commands support opt-in `--json`.
 
 ## create
 
@@ -452,24 +452,39 @@ Arguments:
 Network: none.
 Side effects: none.
 
-## manage
+## ui
 
 ```text
 Usage:
-  outpost manage [--port <port>] [--open]
+  outpost ui [--port <port>] [--open]
 
-Run the foreground loopback manager UI for humans; opening a browser is explicit
+Start or reconnect to the local manager UI for humans, give a one-time private link, then return
 
   mutation: false
   network: none
 
 Options:
-  --port <port>  Loopback port (0 chooses an available port)
-  --open  Open the pairing link in your browser
+  --port <port>  Loopback port for a new UI (0 chooses an available port)
+  --open  Open the link in your browser instead of printing it
 ```
 
 Network: none.
-Side effects: foreground-loopback-manager.
+Side effects: on-demand-loopback-manager.
+
+## ui stop
+
+```text
+Usage:
+  outpost ui stop
+
+Stop the local manager UI after its active action finishes
+
+  mutation: false
+  network: none
+```
+
+Network: none.
+Side effects: stops-loopback-manager.
 
 ## Exit and recovery contract
 

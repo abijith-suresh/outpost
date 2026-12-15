@@ -25,7 +25,8 @@ first request, add this instruction.
 > Read the skill at the path returned by `outpost skill path --json`. Check for
 > an existing ticket first. Ask me for any missing repository URLs.
 
-You can also register repositories in the local manager with `outpost manage --open`.
+You can also register repositories in the local manager with `outpost ui --open`. It
+opens your browser and returns; `outpost ui stop` stops the manager.
 Outpost saves each remote URL and fetches the base branch when you create a
 workspace. It shares one local Git store per repository across tickets. It never pushes.
 

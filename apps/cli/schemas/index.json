@@ -1,5 +1,5 @@
 {
-  "contractVersion": "5.0.0",
+  "contractVersion": "6.0.0",
   "schemas": [
     {
       "command": "create",
@@ -197,9 +197,14 @@
       "path": "help.input.json"
     },
     {
-      "command": "manage",
+      "command": "ui",
       "kind": "input",
-      "path": "manage.input.json"
+      "path": "ui.input.json"
+    },
+    {
+      "command": "ui stop",
+      "kind": "input",
+      "path": "ui-stop.input.json"
     }
   ]
 }
