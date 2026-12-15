@@ -88,6 +88,16 @@ Pushes to `main` with pending CLI changesets build and test the CLI at
 under `dev` when `NPM_PUBLISH_DEV` is `true`. You can also run Publish manually
 on `main` to build dev. Install with `npm i -g @abijith-suresh/outpost@dev`.
 
+A failed dev build opens or updates the single "Dev build is failing on main"
+issue, assigned to the owner, and the next successful built run comments on
+and closes it; a successful run that builds nothing (no pending changeset, or
+`NPM_PUBLISH_DEV` is not `true`) and a cancelled or skipped run neither open
+nor close it. Merges that land close together produce one dev build of the
+newest commit: the `dev-build` concurrency group has no queue, so a newer
+push replaces a waiting dev run while a running build is never cancelled, and
+the stable release job keeps its own queued `publish` group so it still runs
+for every push.
+
 ### Stable releases
 
 Changesets opens or updates the "Version Packages" PR titled

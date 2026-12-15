@@ -22,6 +22,7 @@ const EXCLUDED_COMMANDS = new Set(["skill", "update", "ui", "manage", "describe"
  * harness (possibly behind a PTY), where a human cannot answer.
  */
 export function isAgentEnvironment(environment: NodeJS.ProcessEnv): boolean {
+  if (environment.CURSOR_EXTENSION_HOST_ROLE === "agent-exec") return true;
   for (const key of Object.keys(environment)) {
     if (
       key === "AI_AGENT" ||

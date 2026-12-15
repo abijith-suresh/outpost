@@ -17,6 +17,7 @@ import {
   skillLockEntryChanged,
   skillLockPath,
   skillRemoveArgs,
+  stableStringifyLockEntry,
   UNIVERSAL_AGENT_ID,
 } from "../src/commands/skill.ts";
 import {
@@ -237,6 +238,7 @@ describe("first-run prompt gating", () => {
       { COPILOT_GITHUB_TOKEN: "x" },
       { GEMINI_CLI: "1" },
       { CURSOR_AGENT: "1" },
+      { CURSOR_EXTENSION_HOST_ROLE: "agent-exec" },
       { CURSOR_TRACE_ID: "x" },
       { ANTIGRAVITY_AGENT: "1" },
       { AUGMENT_AGENT: "1" },
@@ -247,6 +249,10 @@ describe("first-run prompt gating", () => {
       expect(shouldPromptForSkill(["list"], env, tty, false)).toBe(false);
     }
     expect(isAgentEnvironment({})).toBe(false);
+    expect(isAgentEnvironment({ CURSOR_EXTENSION_HOST_ROLE: "extension-host" })).toBe(false);
+    expect(
+      shouldPromptForSkill(["list"], { CURSOR_EXTENSION_HOST_ROLE: "extension-host" }, tty, false)
+    ).toBe(true);
   });
 
   it("never prompts after a failed command, a stop command, or an unknown command", () => {
@@ -386,6 +392,9 @@ describe("version, channel and install-detection helpers", () => {
     const before = parseSkillLockSnapshot(reversed);
     expect(skillLockEntryChanged(before, parseSkillLockSnapshot(resorted))).toBe(false);
     expect(skillLockEntryChanged(before, parseSkillLockSnapshot(changed))).toBe(true);
+    const proto = stableStringifyLockEntry(JSON.parse('{"__proto__":{"x":1},"a":2}'));
+    expect(proto).toContain('"__proto__"');
+    expect(Object.hasOwn(JSON.parse(proto) as object, "__proto__")).toBe(true);
   });
 
   it("resolves the Skills CLI lock path like skills@1.11.0", () => {
@@ -730,6 +739,41 @@ describe("skill install, status and remove", () => {
       )
     ).rejects.toThrowError(/cancelled/);
     expect(existsSync(path.join(home, "preferences.json"))).toBe(false);
+  });
+
+  it("an oversize lock never reads as landed", async () => {
+    const root = createTempDir();
+    const fakes = installFakes(root);
+    const home = useHome();
+    const agentsDir = path.join(fakes.userHome, ".agents");
+    mkdirSync(agentsDir, { recursive: true });
+    writeFileSync(
+      path.join(agentsDir, ".skill-lock.json"),
+      JSON.stringify({
+        version: 3,
+        skills: {},
+        pad: "x".repeat(1024 * 1024),
+      })
+    );
+    await expect(
+      Effect.runPromise(
+        installSkill(version, { interactive: true, home }).pipe(Effect.provide(NodeServices.layer))
+      )
+    ).rejects.toThrowError(/cancelled/);
+    expect(existsSync(path.join(home, "preferences.json"))).toBe(false);
+  });
+
+  it("a malformed lock is treated as empty and a fresh entry still lands", async () => {
+    const root = createTempDir();
+    const fakes = installFakes(root);
+    const home = useHome();
+    const agentsDir = path.join(fakes.userHome, ".agents");
+    mkdirSync(agentsDir, { recursive: true });
+    writeFileSync(path.join(agentsDir, ".skill-lock.json"), "{not json");
+    const data = await Effect.runPromise(
+      installSkill(version, { interactive: true, home }).pipe(Effect.provide(NodeServices.layer))
+    );
+    expect(data).toMatchObject({ installed: true });
   });
 
   it("a new updatedAt in the lock entry still counts as landed", async () => {

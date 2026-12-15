@@ -286,6 +286,30 @@ function operationFailed(verb: "install" | "remove", detail: string) {
   );
 }
 
+/** Lock files larger than this are treated as unreadable (fail closed). */
+export const SKILL_LOCK_MAX_BYTES = 1024 * 1024;
+
+const EMPTY_LOCK_SNAPSHOT: SkillLockSnapshot = { agentsJson: "null", agents: [], entryJson: null };
+
+/**
+ * Bounded lock read: stat first, require a regular file, cap at
+ * `SKILL_LOCK_MAX_BYTES`. Oversize, non-regular, missing or unreadable locks
+ * yield an empty snapshot, so an oversize lock can never read as "landed".
+ */
+function readLockSnapshot(
+  fs: FileSystem.FileSystem,
+  lockFile: string
+): Effect.Effect<SkillLockSnapshot> {
+  return Effect.gen(function* () {
+    const info = yield* fs.stat(lockFile).pipe(Effect.catch(() => Effect.succeed(null)));
+    if (!info || info.type !== "File" || info.size > BigInt(SKILL_LOCK_MAX_BYTES))
+      return EMPTY_LOCK_SNAPSHOT;
+    const text = yield* fs.readFileString(lockFile).pipe(Effect.catch(() => Effect.succeed("")));
+    if (Buffer.byteLength(text, "utf8") > SKILL_LOCK_MAX_BYTES) return EMPTY_LOCK_SNAPSHOT;
+    return parseSkillLockSnapshot(text);
+  });
+}
+
 export type SkillInstallOptions = {
   asJson?: boolean;
   home?: string;
@@ -304,10 +328,7 @@ export function installSkill(version: string, options: SkillInstallOptions = {})
     const agents = interactive ? undefined : boundedSkillAgents(previous, process.env);
     const args = skillInstallArgs(GUIDANCE_PATHS.skillDirectory, { interactive, agents });
     const lockFile = skillLockPath(process.env, path.join);
-    const beforeText = yield* fs
-      .readFileString(lockFile)
-      .pipe(Effect.catch(() => Effect.succeed("")));
-    const before = parseSkillLockSnapshot(beforeText);
+    const before = yield* readLockSnapshot(fs, lockFile);
     const result = yield* Effect.tryPromise({
       try: () =>
         interactive
@@ -321,10 +342,7 @@ export function installSkill(version: string, options: SkillInstallOptions = {})
     // The Skills CLI exits 0 on picker/confirm cancellation too. The install
     // only landed if outpost's lock entry is new or changed; otherwise store
     // nothing and fail.
-    const afterText = yield* fs
-      .readFileString(lockFile)
-      .pipe(Effect.catch(() => Effect.succeed("")));
-    const after = parseSkillLockSnapshot(afterText);
+    const after = yield* readLockSnapshot(fs, lockFile);
     if (!skillLockEntryChanged(before, after))
       return yield* Effect.fail(
         operationFailed(
