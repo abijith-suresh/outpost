@@ -262,7 +262,9 @@ export async function verifyManagerWorkflow({
     browserBearer = (await (await pairedResponse).json()).data.bearer;
     await page.getByRole("heading", { name: "Repositories", exact: true }).waitFor();
     assert.equal(new URL(page.url()).hash, "");
-    const confirm = () => page.getByRole("button", { name: "Confirm", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Sign out" })).toHaveCount(0);
+    const dialog = page.getByRole("dialog");
+    const toast = (text) => page.locator(".toast").filter({ hasText: text });
     const finished = async (trigger) => {
       const response = page.waitForResponse(
         (r) => r.url().endsWith("/api/v1/operations") && r.request().method() === "POST"
@@ -290,32 +292,65 @@ export async function verifyManagerWorkflow({
     const repositories = () =>
       JSON.parse(runInstalled(["repo", "list", "--json"], { OUTPOST_HOME: home }).stdout).data
         .repositories;
-    const addRepository = async (url, tags) => {
-      await page.getByRole("button", { name: "Add repository", exact: true }).click();
-      await page.getByLabel("Remote URL or clone path").fill(url);
-      await page.getByLabel("Tags, separated by commas (optional)").fill(tags);
-      await finished(confirm);
-    };
+    const repository = (id) => repositories().find((repo) => repo.id === id);
+    const addButton = dialog.getByRole("button", { name: "Add repository", exact: true });
 
     await page.getByRole("button", { name: "Add repository", exact: true }).click();
-    await confirm();
+    await addButton.click();
     await expect(page.getByText("Enter a remote URL or an absolute clone path.")).toBeVisible();
     await expect(page.getByLabel("Remote URL or clone path")).toBeFocused();
     await page
       .getByLabel("Remote URL or clone path")
       .fill("https://token:SECRET_TRANSPORT_MARKER@example.invalid/private.git");
-    await confirm();
+    await addButton.click();
     await expect(page.getByText(/contains credentials/).first()).toBeVisible();
     assert.equal(
       (await page.locator("body").innerText()).includes("SECRET_TRANSPORT_MARKER"),
       false
     );
-    await page.getByRole("button", { name: "Cancel", exact: true }).click();
-    await addRepository(primary.url, "backend, job");
-    await addRepository(secondary.url, "");
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+
+    // Tag chips: Enter adds, a paste splits, invalid text stays inline and blocks the save,
+    // keyboard removal works and Save keeps a tag that was typed but not confirmed.
+    await page.getByRole("button", { name: "Add repository", exact: true }).click();
+    await dialog.getByLabel("Remote URL or clone path").fill(primary.url);
+    const addTags = dialog.getByLabel("Tags (optional)", { exact: true });
+    await addTags.fill("backend");
+    await addTags.press("Enter");
+    await expect(addTags).toHaveValue("");
+    await expect(dialog.getByRole("button", { name: "Remove tag backend" })).toBeVisible();
+    await addTags.evaluate((input) => {
+      const data = new DataTransfer();
+      data.setData("text/plain", "job, Web stray!");
+      input.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true })
+      );
+    });
+    await expect(dialog.getByRole("button", { name: "Remove tag job" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Remove tag web" })).toBeVisible();
+    await expect(dialog.getByText(/"stray!" can't be used/)).toBeVisible();
+    await addButton.click();
+    await expect(addTags).toBeFocused();
+    await expect(dialog).toBeVisible();
+    await addTags.fill("");
+    await addTags.press("Backspace");
+    await expect(dialog.getByRole("button", { name: "Remove tag web" })).toBeFocused();
+    await page.keyboard.press("Delete");
+    await expect(dialog.getByRole("button", { name: "Remove tag web" })).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: "Remove tag job" })).toBeFocused();
+    await addTags.fill("deploy");
+    await finished(() => addButton.click());
+    await dialog.waitFor({ state: "detached" });
+    await expect(toast("Registered ms.")).toBeVisible();
+    await toast("Registered ms.").getByRole("button", { name: "Dismiss" }).click();
+    await expect(toast("Registered ms.")).toHaveCount(0);
+    assert.deepEqual(repository("ms")?.tags, ["backend", "job", "deploy"]);
+
+    await page.getByRole("button", { name: "Add repository", exact: true }).click();
+    await dialog.getByLabel("Remote URL or clone path").fill(secondary.url);
+    await finished(() => addButton.click());
     await page.getByRole("button", { name: "ms", exact: true }).waitFor();
     await page.getByRole("button", { name: "mx", exact: true }).waitFor();
-    await expect(page.getByText("Tags: backend, job", { exact: true })).toBeVisible();
     await expect(page.getByText(primary.url, { exact: true })).toBeVisible();
     assert.deepEqual(
       repositories()
@@ -324,15 +359,60 @@ export async function verifyManagerWorkflow({
       ["ms", "mx"]
     );
 
+    // A tags-only edit never sends the default base. Unchanged edits cannot be saved.
     const primaryActions = page.getByRole("group", { name: "Actions for ms", exact: true });
-    await primaryActions.getByRole("button", { name: "Edit", exact: true }).click();
-    await page.getByLabel("Default base branch (empty follows the remote HEAD)").fill("main");
-    await page.getByLabel("Tags, separated by commas", { exact: true }).fill("backend, web");
-    await finished(confirm);
-    await expect(page.getByText("Tags: backend, web", { exact: true })).toBeVisible();
-    const edited = repositories().find((repo) => repo.id === "ms");
-    assert.equal(edited?.baseBranch, "main");
-    assert.deepEqual(edited?.tags, ["backend", "web"]);
+    const edit = primaryActions.getByRole("button", { name: "Edit", exact: true });
+    const save = dialog.getByRole("button", { name: "Save changes", exact: true });
+    const editTags = dialog.getByLabel("Tags", { exact: true });
+    await edit.click();
+    await expect(save).toBeDisabled();
+    await editTags.press("Backspace");
+    await expect(dialog.getByRole("button", { name: "Remove tag deploy" })).toBeFocused();
+    await page.keyboard.press("Backspace");
+    await editTags.fill("web");
+    await expect(save).toBeEnabled();
+    const sent = page.waitForRequest(
+      (r) => r.url().endsWith("/api/v1/operations") && r.method() === "POST"
+    );
+    await finished(() => save.click());
+    assert.deepEqual((await sent).postDataJSON().operation, {
+      kind: "set-repository",
+      handle: (await sent).postDataJSON().operation.handle,
+      clearBase: false,
+      add: ["web"],
+      remove: ["deploy"],
+    });
+    await dialog.waitFor({ state: "detached" });
+    await expect(edit).toBeFocused();
+    await expect(toast("Updated ms for future workspaces.")).toBeVisible();
+    await expect(page.getByRole("list", { name: "Tags for ms" }).getByRole("listitem")).toHaveText([
+      "backend",
+      "job",
+      "web",
+    ]);
+    assert.deepEqual(repository("ms")?.tags, ["backend", "job", "web"]);
+    assert.equal(repository("ms")?.baseBranch ?? null, null);
+    await edit.click();
+    await dialog.getByLabel("Default base branch").fill("main");
+    await finished(() => save.click());
+    await dialog.waitFor({ state: "detached" });
+    assert.equal(repository("ms")?.baseBranch, "main");
+
+    // A change made elsewhere while the dialog is open is refused, never overwritten.
+    await edit.click();
+    await editTags.fill("api");
+    const concurrent = runInstalled(["repo", "set", "ms", "--add-tag", "cli-change"], {
+      OUTPOST_HOME: home,
+    });
+    assert.equal(concurrent.status, 0, concurrent.stderr);
+    await save.click();
+    await expect(dialog.getByText(/State changed/)).toBeVisible();
+    await dialog.getByRole("button", { name: "Reload latest values", exact: true }).click();
+    await expect(dialog.getByRole("button", { name: "Remove tag cli-change" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Remove tag api" })).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    assert.deepEqual(repository("ms")?.tags, ["backend", "job", "web", "cli-change"]);
+
     await page.getByLabel("Filter by tags").fill("backend, web");
     await expect(page.getByRole("button", { name: "ms", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "mx", exact: true })).toHaveCount(0);
@@ -348,7 +428,7 @@ export async function verifyManagerWorkflow({
       .getByRole("group", { name: "Actions for mx", exact: true })
       .getByRole("button", { name: "Unregister", exact: true })
       .click();
-    await finished(confirm);
+    await finished(() => dialog.getByRole("button", { name: "Unregister", exact: true }).click());
     await expect(page.getByRole("button", { name: "mx", exact: true })).toHaveCount(0);
     assert.deepEqual(
       repositories().map((repo) => repo.id),
@@ -359,7 +439,10 @@ export async function verifyManagerWorkflow({
     await page.getByRole("button", { name: "Create workspace", exact: true }).click();
     await page.getByLabel("Ticket", { exact: true }).fill("CHECK");
     await page.getByRole("checkbox", { name: "ms", exact: true }).check();
-    await finished(confirm);
+    await finished(() =>
+      dialog.getByRole("button", { name: "Create workspace", exact: true }).click()
+    );
+    await expect(toast("Created CHECK on feat/CHECK with 1 repository.")).toBeVisible();
     const status = runInstalled(["status", "CHECK", "--json"], { OUTPOST_HOME: home });
     assert.equal(status.status, 0, status.stderr);
     const created = JSON.parse(status.stdout).data;
@@ -376,24 +459,188 @@ export async function verifyManagerWorkflow({
       )
     ).toBeVisible();
 
+    // Settings open straight into editing, load once, and enable Save only for real changes.
+    let settingsReads = 0;
+    const countSettings = (request) => {
+      if (request.url().endsWith("/api/v1/settings")) settingsReads++;
+    };
+    page.on("request", countSettings);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByRole("button", { name: "Open settings editor", exact: true }).click();
-    await page.getByLabel("Absolute path", { exact: true }).fill(join(home, "future worktrees"));
-    await finished(() => page.getByRole("button", { name: "Save root", exact: true }).click());
-    await page
-      .getByLabel("Plaintext guidance", { exact: true })
-      .fill("Future-only fixture guidance Ω");
+    const root = page.getByLabel("Folder path", { exact: true });
+    const saveRoot = page.getByRole("button", { name: "Save root", exact: true });
+    await expect(root).not.toHaveValue("");
+    await expect(saveRoot).toBeDisabled();
+    await page.waitForTimeout(1000);
+    page.off("request", countSettings);
+    assert.equal(settingsReads, 1, "Settings must load once, not repeatedly while idle");
+
+    // Text typed while a save is in flight, and the other field's draft, both survive it.
+    const guidance = page.getByLabel("Guidance text", { exact: true });
+    await guidance.fill("Future-only fixture guidance Ω");
+    await root.fill(join(home, "future worktrees"));
+    let release;
+    const held = new Promise((resolve) => {
+      release = resolve;
+    });
+    const operationPoll = /\/api\/v1\/operations\/[0-9a-f-]{36}$/;
+    await page.route(operationPoll, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await finished(() => saveRoot.click());
+    await root.fill(join(home, "typed during save"));
+    release();
+    await expect(toast("Saved the root for future workspaces.")).toBeVisible();
+    await page.unroute(operationPoll);
+    await expect(root).toHaveValue(join(home, "typed during save"));
+    await expect(guidance).toHaveValue("Future-only fixture guidance Ω");
+    const rootSection = page.getByRole("region", { name: "Worktrees root" });
+    await rootSection.getByRole("button", { name: "Undo changes", exact: true }).click();
+    await expect(root).toHaveValue(expectedFutureRoot);
+    await expect(saveRoot).toBeDisabled();
+
+    // A settings change made elsewhere is refused on save, then saved deliberately after reload.
+    const cliGuidance = join(smokeRoot, "cli guidance.txt");
+    writeFileSync(cliGuidance, "CLI guidance");
+    const concurrentGuidance = runInstalled(["guidance", "set", cliGuidance], {
+      OUTPOST_HOME: home,
+    });
+    assert.equal(concurrentGuidance.status, 0, concurrentGuidance.stderr);
+    const guidanceSection = page.getByRole("region", { name: "Extra guidance" });
+    await page.getByRole("button", { name: "Save guidance", exact: true }).click();
+    await expect(guidanceSection.getByText(/State changed/)).toBeVisible();
+    const config = () =>
+      JSON.parse(runInstalled(["config", "show", "--json"], { OUTPOST_HOME: home }).stdout).data;
+    assert.equal(config().extraInstructions, "CLI guidance");
+    await guidanceSection.getByRole("button", { name: "Reload settings", exact: true }).click();
+    await expect(guidance).toHaveValue("Future-only fixture guidance Ω");
     await finished(() => page.getByRole("button", { name: "Save guidance", exact: true }).click());
-    const stored = JSON.parse(
-      runInstalled(["config", "show", "--json"], { OUTPOST_HOME: home }).stdout
-    ).data;
-    assert.equal(stored.extraInstructions, "Future-only fixture guidance Ω");
-    assert.equal(stored.worktreesRoot, expectedFutureRoot);
+    await expect(toast("Saved guidance for future workspaces.")).toBeVisible();
+    assert.equal(config().extraInstructions, "Future-only fixture guidance Ω");
+    assert.equal(config().worktreesRoot, expectedFutureRoot);
     assert.equal(
       JSON.parse(runInstalled(["status", "CHECK", "--json"], { OUTPOST_HOME: home }).stdout).data
         .path,
       created.path
     );
+    await page.getByRole("main").getByRole("button", { name: "Remove guidance" }).click();
+    await finished(() =>
+      dialog.getByRole("button", { name: "Remove guidance", exact: true }).click()
+    );
+    await expect(guidance).toHaveValue("");
+    assert.equal(config().extraInstructions, "");
+
+    // Appearance follows the system unless overridden, with readable text and controls.
+    const appearance = () =>
+      page.evaluate(() => {
+        const canvas = document.createElement("canvas").getContext("2d", {
+          willReadFrequently: true,
+        });
+        const probe = document.createElement("span");
+        document.body.append(probe);
+        const luminance = (token) => {
+          probe.style.color = `var(${token})`;
+          canvas.fillStyle = "#808080";
+          canvas.fillStyle = getComputedStyle(probe).color;
+          canvas.fillRect(0, 0, 1, 1);
+          const channel = (value) => {
+            const c = value / 255;
+            return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+          };
+          const [r, g, b] = canvas.getImageData(0, 0, 1, 1).data;
+          return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+        };
+        const ratio = (a, b) => {
+          const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m);
+          return (x + 0.05) / (y + 0.05);
+        };
+        const text = [
+          ["--fg", "--bg"],
+          ["--fg", "--sunken"],
+          ["--fg-muted", "--bg"],
+          ["--fg-muted", "--surface"],
+          ["--fg-muted", "--sunken"],
+          ["--accent-ink", "--bg"],
+          ["--danger-ink", "--danger-soft"],
+          ["--fg", "--ok-soft"],
+          ["--fg", "--warn-soft"],
+          ["--primary-fg", "--primary"],
+          ["--danger-solid-fg", "--danger-solid"],
+        ];
+        const controls = [
+          ["--control-border", "--bg"],
+          ["--control-border", "--surface"],
+          ["--focus", "--bg"],
+          ["--focus", "--surface"],
+        ];
+        const failures = [
+          ...text.filter(([a, b]) => ratio(a, b) < 4.5),
+          ...controls.filter(([a, b]) => ratio(a, b) < 3),
+        ].map(([a, b]) => `${a} on ${b}: ${ratio(a, b).toFixed(2)}`);
+        const dark = luminance("--bg") < 0.1;
+        probe.remove();
+        return { theme: document.documentElement.dataset.theme ?? null, dark, failures };
+      });
+    await page.emulateMedia({ colorScheme: "light" });
+    assert.deepEqual(await appearance(), { theme: null, dark: false, failures: [] });
+    await page.getByRole("radio", { name: "Dark", exact: true }).check();
+    assert.deepEqual(await appearance(), { theme: "dark", dark: true, failures: [] });
+    await page.getByRole("radio", { name: "System", exact: true }).check();
+    await page.emulateMedia({ colorScheme: "dark" });
+    assert.deepEqual(await appearance(), { theme: null, dark: true, failures: [] });
+    await page.getByRole("radio", { name: "Light", exact: true }).check();
+    assert.deepEqual(await appearance(), { theme: "light", dark: false, failures: [] });
+    await page.getByRole("radio", { name: "System", exact: true }).check();
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    assert.equal(
+      await page.evaluate(() =>
+        getComputedStyle(document.documentElement).getPropertyValue("--motion").trim()
+      ),
+      "0"
+    );
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+
+    // The collapsed sidebar keeps every destination reachable by name.
+    await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
+    await page.getByRole("button", { name: "Repositories", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Repositories", exact: true })).toBeVisible();
+    assert.ok((await page.locator("aside").boundingBox()).width < 80);
+    await page.getByRole("button", { name: "Expand sidebar", exact: true }).click();
+
+    // Narrow screens: a keyboard-operable menu and no horizontal scrolling.
+    const screenshots = process.env.OUTPOST_MANAGER_SCREENSHOTS;
+    const capture = async (name) => {
+      if (!screenshots) return;
+      for (const scheme of ["light", "dark"]) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await page.screenshot({
+          path: join(screenshots, `${name}-${scheme}.png`),
+          animations: "disabled",
+        });
+      }
+    };
+    await capture("desktop");
+    await page.setViewportSize({ width: 375, height: 812 });
+    const menu = page.getByRole("button", { name: "Menu", exact: true });
+    await menu.focus();
+    await page.keyboard.press("Enter");
+    await expect(menu).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByRole("button", { name: "Repositories", exact: true })).toBeFocused();
+    await capture("narrow-menu");
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await expect(menu).toBeFocused();
+    await capture("narrow");
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      true
+    );
+    await menu.click();
+    await page.getByRole("button", { name: "Workspaces", exact: true }).click();
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByRole("heading", { name: "Workspaces", exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 1440, height: 900 });
+
     const storage = await page.evaluate(() => ({
       local: localStorage.length,
       session: sessionStorage.length,
@@ -402,7 +649,8 @@ export async function verifyManagerWorkflow({
     assert.deepEqual(storage, { local: 0, session: 0, cookies: "" });
     assert.deepEqual(errors, []);
     await page.getByRole("button", { name: "Stop manager", exact: true }).click();
-    await page.getByRole("button", { name: "Confirm", exact: true }).click();
+    await dialog.getByRole("button", { name: "Stop manager", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Manager stopped", exact: true })).toBeVisible();
     await withinCleanupDeadline(
       (async () => {
         while (
@@ -419,7 +667,7 @@ export async function verifyManagerWorkflow({
     assert.match(after.stdout, /not running/);
     assert.equal(after.stderr.includes("SECRET_TRANSPORT_MARKER"), false);
     console.log(
-      "Installed outpost ui returned promptly with a private link, reconnected with a fresh link, and its detached manager paired, added, edited and unregistered file:// remotes, created and checked a workspace, changed future settings coherently with the CLI, kept credentials and sessions out of the page and browser storage and stopped through bundled browser assets."
+      "Installed outpost ui returned and closed its output promptly with a private link, reconnected with a fresh link, and its detached manager paired, added, edited and unregistered file:// remotes with keyboard tag entry, refused a concurrent edit, created and checked a workspace, changed future settings coherently with the CLI, passed light, dark, collapsed and narrow layout checks, kept credentials and sessions out of the page and browser storage and stopped through bundled browser assets."
     );
   } catch (error) {
     originalFailure = error;

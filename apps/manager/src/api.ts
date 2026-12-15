@@ -115,7 +115,7 @@ export function consumeProof(): string | null {
   history.replaceState(null, "", location.pathname + location.search);
   return p;
 }
-export function forgetSession() {
+function forgetSession() {
   bearer = "";
 }
 async function request<T>(
@@ -180,6 +180,5 @@ export const api = {
   operation: (id: string) => request<Operation>(`/operations/${encodeURIComponent(id)}`),
   cancel: (id: string) =>
     request<Operation>(`/operations/${encodeURIComponent(id)}/cancel`, "POST", {}),
-  signOut: () => request<void>("/sign-out", "POST", {}),
   stop: () => request<void>("/stop", "POST", {}),
 };
