@@ -1,12 +1,9 @@
-import { createRequire } from "node:module";
 import { runEarly } from "./entry.js";
-
-const require = createRequire(import.meta.url);
-const { version } = require("../package.json") as { version: string };
+import { CLI_VERSION } from "./version.js";
 
 export async function runCli(argv: readonly string[]): Promise<number> {
-  const early = await runEarly(argv, version);
+  const early = await runEarly(argv, CLI_VERSION);
   if (early !== undefined) return early;
   const { runWithServices } = await import("./runtime.js");
-  return runWithServices(argv, version);
+  return runWithServices(argv, CLI_VERSION);
 }

@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { type IncomingMessage, request } from "node:http";
+import type { IncomingMessage } from "node:http";
 
 /**
  * The CLI-to-manager control channel. The key never crosses the wire: each request carries a
@@ -44,6 +44,10 @@ export type CliControlOutcome =
   | { kind: "busy" }
   | { kind: "unresponsive" }
   | { kind: "aborted"; started: boolean; wroteOutput: boolean; errorCode?: string };
+
+// An ESM import of node:http builds its whole namespace, which costs more than the rest of
+// the warm client's startup; the CommonJS object does not.
+const { request } = process.getBuiltinModule("node:http");
 
 const HEADER = "x-outpost-control";
 /** Requests older than this (in either direction) are refused, and their nonces expire. */

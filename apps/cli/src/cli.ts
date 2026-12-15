@@ -1,34 +1,27 @@
 #!/usr/bin/env node
-import { createRequire } from "node:module";
 import process from "node:process";
 import { runEarly } from "./entry.js";
 import { WARM_RUNTIME_ENV } from "./manager/runtime.js";
+import { shouldOfferSkill } from "./skill-prompt.js";
+import { CLI_VERSION } from "./version.js";
 
 delete process.env[WARM_RUNTIME_ENV];
-const require = createRequire(import.meta.url);
-const { version } = require("../package.json") as { version: string };
 const argv = process.argv.slice(2);
-const early = await runEarly(argv, version);
+const early = await runEarly(argv, CLI_VERSION);
 if (early !== undefined) process.exitCode = early;
 else {
   const { runWarm } = await import("./warm-client.js");
   const warmExit = await runWarm(argv);
-  if (warmExit !== undefined) {
-    process.exitCode = warmExit;
-    // The warm path must prompt exactly like the cold one, in this client
-    // process: the prompt reads stdin and installs via the cold-only skill.
-    // maybePromptForSkill itself returns immediately for a failed command,
-    // so only load it on success; failed warm exits stay immediate.
-    if (warmExit === 0) {
-      const { maybePromptForSkill } = await import("./skill-prompt.js");
-      const Effect = await import("effect/Effect");
-      const NodeServices = await import("@effect/platform-node/NodeServices");
-      await Effect.runPromise(
-        maybePromptForSkill(argv, version, warmExit).pipe(Effect.provide(NodeServices.layer))
-      );
-    }
-  } else {
+  if (warmExit === undefined) {
     const { runMain } = await import("./runtime.js");
-    runMain(argv, version);
+    runMain(argv, CLI_VERSION);
+  } else {
+    process.exitCode = warmExit;
+    // The prompt reads this terminal, so the client offers it; the gate keeps agents' warm
+    // calls from loading the runtime just to decide not to.
+    if (warmExit === 0 && shouldOfferSkill(argv)) {
+      const { promptForSkill } = await import("./runtime.js");
+      await promptForSkill(CLI_VERSION);
+    }
   }
 }

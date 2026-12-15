@@ -8,6 +8,7 @@ import { readSkillPreference, type SkillPreference, writeSkillPreference } from 
 import { runToolchain, runToolchainInherited } from "../npm-process.js";
 import { asOutpostError, outpostError } from "../outpost-error.js";
 import type { ResultData } from "../result-schemas.js";
+import { hostAgentId } from "../skill-prompt.js";
 import { GUIDANCE_PATHS } from "./guidance.js";
 
 /** Pinned Vercel Skills CLI version; keep identical across the sibling CLIs. */
@@ -30,21 +31,6 @@ export function sanitizeAgentIds(ids: readonly string[]): string[] {
     result.push(id);
   }
   return result;
-}
-
-/** The host coding agent, from the environment the Skills CLI was launched in. */
-export function hostAgentId(environment: NodeJS.ProcessEnv): string | undefined {
-  const keys = Object.keys(environment);
-  if (keys.some((key) => key === "CLAUDECODE" || key.startsWith("CLAUDE_CODE")))
-    return "claude-code";
-  if (keys.some((key) => key === "CODEX" || key.startsWith("CODEX_"))) return "codex";
-  if (
-    keys.some((key) => key.startsWith("OPENCODE")) ||
-    environment.AI_AGENT?.trim().toLowerCase() === "opencode"
-  )
-    return "opencode";
-  if (keys.some((key) => key.startsWith("COPILOT_"))) return "github-copilot";
-  return undefined;
 }
 
 /**

@@ -1,8 +1,8 @@
-/**
- * Leaf module for semver precedence. Kept dependency-free so light paths
- * (discovery/rendering) can compare versions without loading the update
- * command, its npm spawner, or the manager runtime.
- */
+import { createRequire } from "node:module";
+
+export const CLI_VERSION: string = (
+  createRequire(import.meta.url)("../package.json") as { version: string }
+).version;
 
 type ParsedVersion = { core: number[]; prerelease: string[] };
 
