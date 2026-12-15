@@ -28,10 +28,15 @@ export interface CommandSpec {
    */
   network: "none" | "verify" | "fetch";
   sideEffects: readonly string[];
+  /**
+   * "cold" commands must run in a fresh CLI process, never inside a warm
+   * manager/daemon runtime. Absent means the command may run anywhere.
+   */
+  execution?: "cold";
 }
 
 /** Version of the machine contract, independent of the npm package version. */
-export const CONTRACT_VERSION = "6.1.0";
+export const CONTRACT_VERSION = "6.3.0";
 
 const option = (
   name: string,
@@ -244,6 +249,47 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
   },
   {
     ...base,
+    path: ["skill", "install"],
+    description: "Install the bundled agent skill for the agents you pick",
+    mutation: true,
+    network: "fetch",
+    execution: "cold",
+    sideEffects: ["configuration", "user-agent-skill"],
+  },
+  {
+    ...base,
+    path: ["skill", "remove"],
+    description: "Remove the installed agent skill for the agents you picked",
+    mutation: true,
+    network: "fetch",
+    execution: "cold",
+    sideEffects: ["configuration", "user-agent-skill"],
+  },
+  {
+    ...base,
+    path: ["skill", "status"],
+    description: "Report whether the agent skill is installed and the stored choice",
+    execution: "cold",
+  },
+  {
+    ...base,
+    path: ["update"],
+    description: "Update the global npm installation, stopping the manager UI first",
+    options: [
+      valued(
+        "--channel",
+        "channel",
+        "Update channel (default: inferred from the installed version)"
+      ),
+      option("--check", "Only report the available update; change nothing"),
+    ],
+    mutation: true,
+    network: "fetch",
+    execution: "cold",
+    sideEffects: ["stops-loopback-manager", "global-package"],
+  },
+  {
+    ...base,
     path: ["describe"],
     description: "Show machine-readable command specifications",
     arguments: [{ ...argument("command", "Command path to describe", false), repeatable: true }],
@@ -342,6 +388,7 @@ export function formatCommandUsageLine(spec: CommandSpec): string {
 
 export function formatCommandDetail(spec: CommandSpec): string {
   const attrs = [`  mutation: ${spec.mutation}`, `  network: ${spec.network}`];
+  if (spec.execution === "cold") attrs.push("  execution: cold");
   if (spec.json) attrs.push("  json output: yes");
   if (spec.dryRun) attrs.push("  dry-run: yes");
   const args = spec.arguments
@@ -499,6 +546,7 @@ export function describeCommandMetadata(spec: CommandSpec) {
     json: spec.json,
     dryRun: spec.dryRun,
     network: spec.network,
+    execution: (spec.execution ?? "warm") as "cold" | "warm",
     sideEffects: spec.sideEffects,
     inputSchema: commandInputSchema(spec),
   };

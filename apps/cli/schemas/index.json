@@ -1,5 +1,5 @@
 {
-  "contractVersion": "6.1.0",
+  "contractVersion": "6.3.0",
   "schemas": [
     {
       "command": "create",
@@ -180,6 +180,46 @@
       "command": "skill export",
       "kind": "output",
       "path": "skill-export.output.json"
+    },
+    {
+      "command": "skill install",
+      "kind": "input",
+      "path": "skill-install.input.json"
+    },
+    {
+      "command": "skill install",
+      "kind": "output",
+      "path": "skill-install.output.json"
+    },
+    {
+      "command": "skill remove",
+      "kind": "input",
+      "path": "skill-remove.input.json"
+    },
+    {
+      "command": "skill remove",
+      "kind": "output",
+      "path": "skill-remove.output.json"
+    },
+    {
+      "command": "skill status",
+      "kind": "input",
+      "path": "skill-status.input.json"
+    },
+    {
+      "command": "skill status",
+      "kind": "output",
+      "path": "skill-status.output.json"
+    },
+    {
+      "command": "update",
+      "kind": "input",
+      "path": "update.input.json"
+    },
+    {
+      "command": "update",
+      "kind": "output",
+      "path": "update.output.json"
     },
     {
       "command": "describe",

@@ -117,6 +117,22 @@ const RemoveSchema = Schema.Struct({
 
 const Problem = Schema.Struct({ reason: Schema.String, message: Schema.String });
 
+const SkillPreferenceShape = Schema.Struct({
+  choice: Schema.Literals(["installed", "declined"]),
+  version: Schema.String,
+  at: Schema.String,
+  agents: Schema.optional(strings),
+});
+const SkillStatusShape = Schema.Struct({
+  installed: Schema.Boolean,
+  installedVersion: nullableString,
+  cliVersion: Schema.String,
+  choice: Schema.NullOr(Schema.Literals(["installed", "declined"])),
+  agents: strings,
+  matchesBundled: Schema.Boolean,
+  preference: Schema.NullOr(SkillPreferenceShape),
+});
+
 export const ResultSchemas = {
   create: Schema.Struct({
     ticket: Schema.String,
@@ -240,10 +256,36 @@ export const ResultSchemas = {
     skillPath: Schema.String,
     files: strings,
   }),
+  "skill install": SkillStatusShape,
+  "skill remove": SkillStatusShape,
+  "skill status": SkillStatusShape,
+  update: Schema.Struct({
+    channel: Schema.Literals(["dev", "stable"]),
+    from: Schema.String,
+    to: nullableString,
+    check: Schema.Boolean,
+    updateAvailable: Schema.Boolean,
+    installMethod: Schema.Literals(["global-npm", "unsupported", "unknown"]),
+    updated: Schema.Boolean,
+    skillRefreshed: Schema.Boolean,
+    managerStopped: Schema.Boolean,
+    code: Schema.optional(
+      Schema.Literals([
+        "no-stable-release",
+        "downgrade",
+        "unsupported-install",
+        "update-check-failed",
+        "install-failed",
+        "verify-failed",
+        "skill-refresh-failed",
+        "manager-stop-failed",
+      ])
+    ),
+  }),
 } as const;
 
 /** Commands whose unhealthy, blocked or partial results are data with exit status 1. */
-export const PARTIAL_RESULT_COMMANDS = ["status", "remove", "doctor"] as const;
+export const PARTIAL_RESULT_COMMANDS = ["status", "remove", "doctor", "update"] as const;
 
 export type ResultData = { [K in keyof typeof ResultSchemas]: (typeof ResultSchemas)[K]["Type"] };
 

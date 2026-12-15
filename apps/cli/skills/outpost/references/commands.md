@@ -412,6 +412,88 @@ Options:
 Network: none.
 Side effects: exported-guidance.
 
+## skill install
+
+```text
+Usage:
+  outpost skill install [--json]
+
+Install the bundled agent skill for the agents you pick
+
+  mutation: true
+  network: fetch
+  execution: cold
+  json output: yes
+
+Options:
+  --json  Output as JSON
+```
+
+Network: fetch.
+Side effects: configuration, user-agent-skill.
+
+## skill remove
+
+```text
+Usage:
+  outpost skill remove [--json]
+
+Remove the installed agent skill for the agents you picked
+
+  mutation: true
+  network: fetch
+  execution: cold
+  json output: yes
+
+Options:
+  --json  Output as JSON
+```
+
+Network: fetch.
+Side effects: configuration, user-agent-skill.
+
+## skill status
+
+```text
+Usage:
+  outpost skill status [--json]
+
+Report whether the agent skill is installed and the stored choice
+
+  mutation: false
+  network: none
+  execution: cold
+  json output: yes
+
+Options:
+  --json  Output as JSON
+```
+
+Network: none.
+Side effects: none.
+
+## update
+
+```text
+Usage:
+  outpost update [--channel <channel>] [--check] [--json]
+
+Update the global npm installation, stopping the manager UI first
+
+  mutation: true
+  network: fetch
+  execution: cold
+  json output: yes
+
+Options:
+  --channel <channel>  Update channel (default: inferred from the installed version)
+  --check  Only report the available update; change nothing
+  --json  Output as JSON
+```
+
+Network: fetch.
+Side effects: stops-loopback-manager, global-package.
+
 ## describe
 
 ```text
@@ -488,4 +570,4 @@ Side effects: stops-loopback-manager.
 
 ## Exit and recovery contract
 
-Success uses stdout and exit 0. A not-ready `status`, a blocked or partial `remove` and an unhealthy `doctor` use stdout with `ok: false`, `data` and exit 1. Errors without results use stderr and exit 1, with `code`, `reason`, `retryable` and `action`. See [recovery](recovery.md) before retrying.
+Success uses stdout and exit 0. A not-ready `status`, a blocked or partial `remove`, an unhealthy `doctor` and a refused or failed `update` use stdout with `ok: false`, `data` and exit 1 (`update --check` still exits 0 unless the lookup fails, and a failed skill refresh after a successful update is a warning with exit 0). Errors without results use stderr and exit 1, with `code`, `reason`, `retryable` and `action`. See [recovery](recovery.md) before retrying.

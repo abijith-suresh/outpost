@@ -121,6 +121,10 @@
                         "type": "string",
                         "enum": ["none", "verify", "fetch"]
                       },
+                      "execution": {
+                        "type": "string",
+                        "enum": ["cold", "warm"]
+                      },
                       "sideEffects": {
                         "type": "array",
                         "items": {
@@ -151,6 +155,7 @@
                       "json",
                       "dryRun",
                       "network",
+                      "execution",
                       "sideEffects",
                       "inputSchema",
                       "outputSchema"
@@ -264,6 +269,10 @@
                   "type": "string",
                   "enum": ["none", "verify", "fetch"]
                 },
+                "execution": {
+                  "type": "string",
+                  "enum": ["cold", "warm"]
+                },
                 "sideEffects": {
                   "type": "array",
                   "items": {
@@ -296,6 +305,7 @@
                 "json",
                 "dryRun",
                 "network",
+                "execution",
                 "sideEffects",
                 "inputSchema",
                 "outputSchema"

@@ -28,6 +28,7 @@ export const CommandDescriptionSchema = Schema.Struct({
   json: Schema.Boolean,
   dryRun: Schema.Boolean,
   network: Schema.Literals(["none", "verify", "fetch"]),
+  execution: Schema.Literals(["cold", "warm"]),
   sideEffects: Schema.Array(Schema.String),
   inputSchema: schemaDocument,
   outputSchema: Schema.NullOr(schemaDocument),

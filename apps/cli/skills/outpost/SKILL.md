@@ -15,6 +15,34 @@ output schemas. Read [commands](references/commands.md) for syntax and
 [recovery](references/recovery.md) when something fails or is blocked.
 `OUTPOST_HOME` selects the state home, otherwise `~/.outpost`.
 
+## Install, check or update
+
+- Ask the user before running `outpost update` or `outpost skill remove`.
+- `outpost skill status --json` reports `installed` (the canonical copy
+  landed), `installedVersion`, `cliVersion`, `choice`, `agents`,
+  `matchesBundled` and the stored `preference`. If the skill is missing and
+  the user wants agents to know this CLI, run `outpost skill install --json`:
+  it installs the bundled skill matching the installed CLI version for the
+  agents you pick (the Skills CLI's own picker in a terminal, or the agents
+  from an earlier choice). `outpost skill remove --json` removes it and
+  records the choice as declined.
+- `outpost update --check --json` reports `from`, `to`, `channel`,
+  `updateAvailable` and `installMethod` without changing anything, for any
+  install method. `outpost update --json` updates a global npm installation
+  only: it stops the manager UI first, installs the exact target, verifies
+  the new binary, and refreshes the agent skill when the stored choice is
+  installed. The channel is inferred from the installed version (`-dev.`
+  means `dev`, otherwise `stable`); `--channel dev|stable` switches it.
+- An update refusal is data with exit 1 and a `code`: `no-stable-release`
+  (placeholder target), `downgrade` (older target on the inferred channel;
+  pass `--channel` explicitly to switch), or `unsupported-install` (not a
+  global npm install; run the printed
+  `npm install -g @abijith-suresh/outpost@<version>` instead). See
+  [recovery](references/recovery.md).
+- The first-run skill prompt is skipped for agents: it appears only after a
+  successful command in a human terminal, never for agent or script runs.
+  Use the commands above instead.
+
 ## Create a ticket workspace
 
 For "Create TCK-1234 for pricing-service and user-service":
@@ -105,7 +133,8 @@ before each removal, and never deletes a ticket folder recursively.
 ## Results
 
 Success is `ok: true` and exit 0. A not-ready `status`, a blocked or partial
-`remove` and an unhealthy `doctor` return `ok: false`, `data` and exit 1 on
+`remove`, an unhealthy `doctor` and a refused or failed `update` return
+`ok: false`, `data` and exit 1 on
 stdout. Errors go to stderr with `reason`, `retryable` and `action`; follow the
 action. `retryable` never authorizes deleting a lock or repeating a mutation
 blindly. A dry run is a snapshot; execution checks everything again.
@@ -120,8 +149,10 @@ blindly. A dry run is a snapshot; execution checks everything again.
 - `outpost guidance set <file> --json` adds instructions to future AGENTS.md
   files; `guidance preview` renders one without writing.
 - `outpost doctor --json` checks Git, the lock, the stores and the recorded tickets.
-- `outpost docs`, `outpost skill path --json` and `outpost skill export <dir> --json`
-  give offline access to this guidance.
+- `outpost docs`, `outpost skill path --json`, `outpost skill show --json` and
+  `outpost skill export <dir> --json` give offline access to this guidance.
+  `outpost skill install|remove|status --json` manages the user-wide installed
+  copy described under "Install, check or update".
 
 Do not edit the generated workspace `AGENTS.md`. Agents use the CLI. When the user
 asks for the browser view of repositories, tickets and settings, run
