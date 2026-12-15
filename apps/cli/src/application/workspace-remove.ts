@@ -3,6 +3,7 @@ import * as FileSystem from "effect/FileSystem";
 import { findRepository, loadState, type State } from "../config.js";
 import { deleteBranchAt, gitResult, hasChanges, listWorktrees, resolveCommit } from "../git.js";
 import { acquireHomeLock } from "../mutation-lock.js";
+import { COMMIT_HASH } from "../names.js";
 import { asOutpostError, outpostError } from "../outpost-error.js";
 import { fetchBranch } from "../repository-store.js";
 import { removeEmptyDirectory } from "../store.js";
@@ -76,8 +77,6 @@ type MemberReport = {
   };
 };
 
-const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-
 export function parseDiscard(values: readonly string[]) {
   return Effect.gen(function* () {
     const discard = new Map<string, string>();
@@ -85,7 +84,7 @@ export function parseDiscard(values: readonly string[]) {
       const separator = value.lastIndexOf("=");
       const id = value.slice(0, separator);
       const commit = value.slice(separator + 1);
-      if (separator <= 0 || !COMMIT.test(commit) || discard.has(id))
+      if (separator <= 0 || !COMMIT_HASH.test(commit) || discard.has(id))
         return yield* Effect.fail(
           outpostError(
             "invalid-arguments",
@@ -248,30 +247,7 @@ export function removeWorkspace(request: RemoveRequest) {
     if (request.dryRun) {
       const inspection = yield* inspectWorkspace(initial, request.ticket);
       yield* validateDiscard(inspection, request);
-      const blockers = blockersOf(inspection, request);
-      return {
-        ticket: inspection.manifest.ticket,
-        path: inspection.path,
-        dryRun: true,
-        status: blockers.length > 0 ? ("blocked" as const) : ("preview" as const),
-        blockers,
-        members: inspection.members.map(
-          (member): MemberReport => ({
-            id: member.id,
-            path: member.path,
-            store: member.store,
-            worktree:
-              member.state === "active" && member.worktree !== "missing"
-                ? "would-remove"
-                : "absent",
-            changes: member.changes,
-            branch: previewBranch(inspection.manifest, member, request),
-          })
-        ),
-        agents: inspection.agents,
-        leftovers: [] as string[],
-        manifest: "kept" as const,
-      };
+      return previewReport(inspection, request, blockersOf(inspection, request), true);
     }
     return yield* Effect.scoped(
       Effect.gen(function* () {
@@ -280,30 +256,37 @@ export function removeWorkspace(request: RemoveRequest) {
         const inspection = yield* inspectWorkspace(state, request.ticket);
         yield* validateDiscard(inspection, request);
         const blockers = blockersOf(inspection, request);
-        if (blockers.length > 0) return blockedReport(inspection, request, blockers);
+        if (blockers.length > 0) return previewReport(inspection, request, blockers, false);
         return yield* execute(state, inspection, request);
       })
     );
   }).pipe(Effect.mapError(asOutpostError("operation-failed")));
 }
 
-function blockedReport(
+function previewReport(
   inspection: WorkspaceInspection,
   request: RemoveRequest,
-  blockers: RemoveBlocker[]
+  blockers: RemoveBlocker[],
+  dryRun: boolean
 ) {
   return {
     ticket: inspection.manifest.ticket,
     path: inspection.path,
-    dryRun: false,
-    status: "blocked" as const,
+    dryRun,
+    status: !dryRun || blockers.length > 0 ? ("blocked" as const) : ("preview" as const),
     blockers,
     members: inspection.members.map(
       (member): MemberReport => ({
         id: member.id,
         path: member.path,
         store: member.store,
-        worktree: member.state === "active" ? "kept" : "absent",
+        worktree: dryRun
+          ? member.state === "active" && member.worktree !== "missing"
+            ? "would-remove"
+            : "absent"
+          : member.state === "active"
+            ? "kept"
+            : "absent",
         changes: member.changes,
         branch: previewBranch(inspection.manifest, member, request),
       })
@@ -351,7 +334,7 @@ function execute(state: State, checked: WorkspaceInspection, request: RemoveRequ
     // work added meanwhile in any member (including ignored files) blocks every member.
     const inspection = yield* inspectWorkspace(state, manifest.ticket);
     const blockers = blockersOf(inspection, request);
-    if (blockers.length > 0) return blockedReport(inspection, request, blockers);
+    if (blockers.length > 0) return previewReport(inspection, request, blockers, false);
 
     let members: Member[] = [...inspection.manifest.members];
     const reports: MemberReport[] = [];

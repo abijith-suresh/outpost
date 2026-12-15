@@ -6,6 +6,7 @@ import type { OutpostConfig } from "./config.js";
 import {
   AbsolutePathSchema,
   BranchNameSchema,
+  COMMIT_HASH,
   isTicket,
   RemoteUrlSchema,
   RepositoryIdSchema,
@@ -16,9 +17,7 @@ import { writeJsonFileAtomic } from "./store.js";
 
 export const MANIFEST_VERSION = 9;
 
-export const CommitSchema = Schema.String.check(
-  Schema.isPattern(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)
-);
+export const CommitSchema = Schema.String.check(Schema.isPattern(COMMIT_HASH));
 
 /**
  * - pending: recorded before its worktree was created; never adopted or deleted by recovery.

@@ -20,9 +20,6 @@ export class ApplicationInvocation extends Context.Service<ApplicationInvocation
   "outpost/ApplicationInvocation"
 ) {}
 export const invocation = Effect.serviceOption(ApplicationInvocation);
-export const invocationEnvironment = Effect.map(invocation, (context) =>
-  Option.isSome(context) ? context.value.environment : process.env
-);
 export const invocationCwd = Effect.map(invocation, (context) =>
   Option.isSome(context) ? context.value.cwd : process.cwd()
 );
