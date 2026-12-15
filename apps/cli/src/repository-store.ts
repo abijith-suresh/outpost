@@ -19,23 +19,49 @@ export function storePath(home: string, id: string) {
 
 export type StoreState = "absent" | "ready";
 
-/** Proves a store belongs to this registration before any use. Never repairs or repoints it. */
+/**
+ * Proves a store belongs to this registration before any use, in one read of its own config
+ * (never global or system values). A key that must be unique fails closed when missing or
+ * repeated, so a tampered store is never trusted on one of several values. Never repairs or
+ * repoints it.
+ */
 export function inspectStore(home: string, repo: Pick<Repository, "id" | "remoteUrl">) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const store = yield* storePath(home, repo.id);
     if (!(yield* fs.exists(store))) return "absent" as StoreState;
-    const marker = yield* gitResult(store, ["config", "--get", "outpost.repository"]);
-    const url = yield* gitResult(store, ["config", "--get", "remote.origin.url"]);
-    const bare = yield* gitResult(store, ["rev-parse", "--is-bare-repository"]);
-    if (marker.exitCode !== 0 || marker.stdout.trim() !== repo.id || bare.stdout.trim() !== "true")
+    const config = yield* gitResult(store, [
+      "config",
+      "--local",
+      "--null",
+      "--get-regexp",
+      "^(core\\.bare|outpost\\.repository|remote\\.origin\\.url)$",
+    ]);
+    const values = new Map<string, string[]>();
+    for (const entry of config.stdout.split("\0")) {
+      const separator = entry.indexOf("\n");
+      if (separator === -1) continue;
+      const key = entry.slice(0, separator);
+      const value = entry.slice(separator + 1).trim();
+      values.set(key, [...(values.get(key) ?? []), value]);
+    }
+    const single = (key: string) => {
+      const found = values.get(key);
+      return found?.length === 1 ? found[0] : undefined;
+    };
+    const bare = single("core.bare")?.toLowerCase();
+    if (
+      config.stdoutTruncated ||
+      single("outpost.repository") !== repo.id ||
+      (bare !== "true" && bare !== "yes" && bare !== "on" && bare !== "1")
+    )
       return yield* Effect.fail(
         outpostError(
           "invalid-state",
           `${store} is not the Outpost store for ${repo.id}. Outpost will not use it.`
         )
       );
-    if (url.exitCode !== 0 || url.stdout.trim() !== repo.remoteUrl)
+    if (single("remote.origin.url") !== repo.remoteUrl)
       return yield* Effect.fail(
         outpostError(
           "repo-exists",

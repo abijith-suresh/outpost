@@ -7,14 +7,17 @@ import {
   existsSync,
   fail,
   git,
+  mkdirSync,
   ok,
   path,
   preserved,
+  readFileSync,
   readJson,
   setupAfterEach,
   snapshot,
   storeOf,
   useHome,
+  writeFileSync,
 } from "./helpers.ts";
 
 setupAfterEach();
@@ -193,6 +196,53 @@ describe("repository registration", () => {
     preserved(storeBefore);
     const again = await ok("repo", "add", remote.url);
     expect(again.repository.store).toEqual({ path: store, initialized: true });
+  });
+
+  it("refuses a foreign directory at the store path without touching it", async () => {
+    const home = useHome();
+    const remote = createRemote("svc");
+    await ok("repo", "add", remote.url);
+    const store = storeOf(home, "svc");
+    mkdirSync(store, { recursive: true });
+    writeFileSync(path.join(store, "keep.txt"), "mine\n");
+    expect(await fail("create", "T-1", "--repo", "svc")).toMatchObject({
+      reason: "invalid-state",
+    });
+    expect(readFileSync(path.join(store, "keep.txt"), "utf8")).toBe("mine\n");
+  });
+
+  it("refuses a tampered store whose proof keys are duplicated, missing or not bare", async () => {
+    const home = useHome();
+    const remote = createRemote("svc");
+    await ok("repo", "add", remote.url);
+    await ok("create", "T-1", "--repo", "svc");
+    const store = storeOf(home, "svc");
+
+    // Even repeating the same marker value must fail: --get would silently return one of them.
+    git(store, "config", "--add", "outpost.repository", "svc");
+    expect(await fail("create", "T-2", "--repo", "svc")).toMatchObject({
+      reason: "invalid-state",
+    });
+    git(store, "config", "--unset-all", "outpost.repository");
+    git(store, "config", "outpost.repository", "svc");
+
+    git(store, "config", "--add", "remote.origin.url", "https://example.invalid/other.git");
+    expect(await fail("create", "T-2", "--repo", "svc")).toMatchObject({ reason: "repo-exists" });
+    git(store, "config", "--unset-all", "remote.origin.url");
+    git(store, "config", "remote.origin.url", remote.url);
+
+    git(store, "config", "--unset-all", "outpost.repository");
+    expect(await fail("create", "T-2", "--repo", "svc")).toMatchObject({
+      reason: "invalid-state",
+    });
+    git(store, "config", "outpost.repository", "svc");
+
+    git(store, "config", "core.bare", "false");
+    expect(await fail("create", "T-2", "--repo", "svc")).toMatchObject({
+      reason: "invalid-state",
+    });
+    git(store, "config", "core.bare", "true");
+    expect((await ok("create", "T-2", "--repo", "svc")).ticket).toBe("T-2");
   });
 });
 
