@@ -77,7 +77,9 @@ copies it. `outpost ui` starts a loopback-only browser UI for
 adding and editing repositories, creating and checking workspaces and changing
 settings, or reconnects to the running one, then returns. It prints a private
 link that pairs once within 5 minutes; `outpost ui --open` opens it in your
-browser instead of printing it. Each home runs at most one manager, recorded in
-`<home>/.ui`. It stops on `outpost ui stop`, on the UI's Stop button, or after
-30 minutes without an action. Stopping lets an active action finish. Removal
-stays in the CLI. Ordinary commands never start a daemon.
+browser instead of printing it. Each home runs at most one shared background
+process for both the UI and CLI commands, recorded in `<home>/.ui`. Once a home
+exists, ordinary CLI commands auto-spawn or reuse that process (with cold
+in-process fallback and `OUTPOST_NO_DAEMON=1` to force cold). It stops on
+`outpost ui stop`, on the UI's Stop button, or after 30 minutes without an action.
+Stopping lets an active action finish. Removal stays in the CLI.

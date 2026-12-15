@@ -1,28 +1,33 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { getCliBuildInfo } from "../build-info.js";
 import { parseCommandInput, requireCommand } from "../command-spec.js";
 import { commandTokens } from "../early-output.js";
-import { type ControlAction, type ControlReply, sendControl } from "./control.js";
+import { type ControlReply, sendControl } from "./control.js";
 import {
   acquireLaunchLock,
+  EXIT,
+  INSTANCE_ARGUMENT,
+  PORT_ARGUMENT,
   readState,
   removeState,
   runtimeDirectory,
+  selectedHome,
   statePath,
   takeExit,
   UiError,
   type UiState,
 } from "./runtime.js";
-import { EXIT, INSTANCE_ARGUMENT, PORT_ARGUMENT } from "./serve.js";
+
+export { selectedHome };
 
 const CHILD = fileURLToPath(new URL("./child.js", import.meta.url));
 const READY_MS = 15_000;
 const STOP_WAIT_MS = 30_000;
 
-const control = (state: UiState, action: ControlAction, timeoutMs?: number) =>
+const control = (state: UiState, action: "ping" | "link" | "stop", timeoutMs?: number) =>
   sendControl(state.port, { secret: state.secret }, action, timeoutMs);
 const invalidState = (runtime: string) =>
   new UiError(
@@ -188,7 +193,12 @@ async function spawnManager(
 }
 
 /** Reconnects to this home's manager, replacing only provably stale state, or starts one. */
-export async function ensureManager(home: string, port: number, child = CHILD) {
+export async function ensureManager(
+  home: string,
+  port: number,
+  child = CHILD,
+  buildInfo = getCliBuildInfo()
+) {
   const selected = await runtimeDirectory(home, true);
   if (!selected) throw new UiError("The selected home is unavailable.");
   const { runtime } = selected;
@@ -206,6 +216,21 @@ export async function ensureManager(home: string, port: number, child = CHILD) {
         reply = { kind: "gone" };
       }
       if (reply.kind === "ok") {
+        const sameBuild =
+          reply.data.version === buildInfo.version && reply.data.buildId === buildInfo.buildId;
+        if (!sameBuild) {
+          if (reply.data.active === true)
+            throw new UiError(
+              `An Outpost process from another version on port ${current.port} is busy. Retry after its active action finishes.`
+            );
+          await control(current, "stop");
+          if (!(await waitGone(current, 5000)))
+            throw new UiError(
+              `The Outpost process from another version on port ${current.port} did not stop in time.`
+            );
+          await removeState(runtime, current.instance);
+          return await spawnManager(selected.home, runtime, port, child);
+        }
         if (port !== 0 && port !== current.port)
           throw new UiError(
             `The Outpost UI is already running on port ${current.port}. Run outpost ui stop before choosing port ${port}.`
@@ -278,13 +303,6 @@ function openBrowser(url: string) {
     });
     opener.unref();
   });
-}
-
-export function selectedHome(environment: NodeJS.ProcessEnv = process.env) {
-  return path.resolve(
-    environment.OUTPOST_HOME ??
-      path.join(environment.HOME ?? environment.USERPROFILE ?? process.cwd(), ".outpost")
-  );
 }
 
 export async function runUi(argv: readonly string[]): Promise<number> {

@@ -40,6 +40,11 @@ let preserveFixture = false;
 function cleanup() {
   if (cleaned || preserveFixture) return;
   cleaned = true;
+  if (existsSync(join(outpostHome, ".ui", "state.json"))) {
+    try {
+      runInstalled(["ui", "stop"], { OUTPOST_HOME: outpostHome });
+    } catch {}
+  }
   rmSync(smokeRoot, { recursive: true, force: true });
 }
 
@@ -411,6 +416,7 @@ try {
   assert.equal(refusedAdd.status, 1);
   assert.equal(JSON.parse(refusedAdd.stderr).error.reason, "unsupported-state");
   assert.equal(readFileSync(join(outpostHome, "repos.json"), "utf8"), oldRegistry);
+  assertSuccess(runInstalled(["ui", "stop"], commandEnv), "stop outpostHome warm daemon");
 
   console.log("Test: installed skill install/status/remove with the real Skills CLI");
   {

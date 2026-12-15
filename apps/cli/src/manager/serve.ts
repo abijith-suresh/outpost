@@ -1,21 +1,17 @@
 import { newControlKey } from "./control.js";
-import { publishState, recordExit, removeState, runtimeDirectory } from "./runtime.js";
+import {
+  EXIT,
+  IDLE_MS,
+  INSTANCE_ARGUMENT,
+  PORT_ARGUMENT,
+  publishState,
+  recordExit,
+  removeState,
+  runtimeDirectory,
+} from "./runtime.js";
 import { type Asset, createManager } from "./server.js";
 
-/** Stop after this long without a user action. Polling and reads never extend it. */
-export const IDLE_MS = 30 * 60_000;
-export const INSTANCE_ARGUMENT = "--outpost-ui-instance=";
-export const PORT_ARGUMENT = "--outpost-ui-port=";
-/** Child exit codes. Each names a startup stage, so failures are diagnosable without output. */
-export const EXIT = {
-  failed: 1,
-  portUnavailable: 2,
-  alreadyPublished: 3,
-  runtime: 4,
-  assets: 5,
-  listen: 6,
-  publish: 7,
-} as const;
+export { EXIT, IDLE_MS, INSTANCE_ARGUMENT, PORT_ARGUMENT };
 
 /**
  * The detached manager process. Its stdio is ignored by the launcher, so it never writes

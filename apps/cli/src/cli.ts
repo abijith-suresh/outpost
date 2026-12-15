@@ -9,6 +9,11 @@ const argv = process.argv.slice(2);
 const early = await runEarly(argv, version);
 if (early !== undefined) process.exitCode = early;
 else {
-  const { runMain } = await import("./runtime.js");
-  runMain(argv, version);
+  const { runWarm } = await import("./warm-client.js");
+  const warmExit = await runWarm(argv);
+  if (warmExit !== undefined) process.exitCode = warmExit;
+  else {
+    const { runMain } = await import("./runtime.js");
+    runMain(argv, version);
+  }
 }
