@@ -3,8 +3,7 @@ import * as fs from "node:fs/promises";
 import path from "node:path";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { loadState, validateExtraInstructions, writeConfig } from "../config.js";
-import { acquireHomeLock } from "../mutation-lock.js";
+import { loadState } from "../config.js";
 import { storePath } from "../repository-store.js";
 import { listManifests, workspacePath } from "../workspace-manifest.js";
 import { InvocationError } from "./context.js";
@@ -215,20 +214,4 @@ export class RecordedInventory {
       };
     });
   }
-}
-
-/** Sets extra instruction text for future workspace guidance. An empty string clears it. */
-export function setExtraInstructions(text: string) {
-  return Effect.gen(function* () {
-    yield* validateExtraInstructions(text);
-    const home = (yield* loadState()).home;
-    return yield* Effect.scoped(
-      Effect.gen(function* () {
-        yield* acquireHomeLock(home, "guidance set");
-        const state = yield* loadState();
-        yield* writeConfig(state, { ...state.config, extraInstructions: text });
-        return { bytes: Buffer.byteLength(text, "utf8") };
-      })
-    );
-  });
 }

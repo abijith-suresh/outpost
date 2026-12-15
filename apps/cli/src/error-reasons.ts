@@ -76,18 +76,35 @@ export function reasonDetails(reason: ErrorReason): ErrorDetails {
   return { reason, retryable, action };
 }
 
+/** The stable reason an error carries, if any. Never classifies message text. */
+export function errorReason(error: unknown): ErrorReason | undefined {
+  return typeof error === "object" &&
+    error !== null &&
+    "reason" in error &&
+    ERROR_REASONS.includes(error.reason as ErrorReason)
+    ? (error.reason as ErrorReason)
+    : undefined;
+}
+
+/** A non-empty error message, truncated to `limit` characters. */
+export function errorMessage(error: unknown, limit: number): string | undefined {
+  return typeof error === "object" &&
+    error !== null &&
+    "message" in error &&
+    typeof error.message === "string" &&
+    error.message
+    ? error.message.slice(0, limit)
+    : undefined;
+}
+
 /** Preserve structured domain information across error wrappers. Never classify message text. */
 export function domainDetails(
   error: unknown,
   fallback: ErrorReason = "invalid-state"
 ): ErrorDetails {
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    "reason" in error &&
-    ERROR_REASONS.includes(error.reason as ErrorReason)
-  ) {
-    const defaults = reasonDetails(error.reason as ErrorReason);
+  const reason = errorReason(error);
+  if (reason !== undefined && typeof error === "object" && error !== null) {
+    const defaults = reasonDetails(reason);
     return {
       ...defaults,
       ...("retryable" in error && typeof error.retryable === "boolean"

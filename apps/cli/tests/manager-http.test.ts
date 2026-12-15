@@ -477,3 +477,48 @@ it("stops gracefully: refuses new actions and lets the active one finish", async
   }
   expect(existsSync(path.join(home, "workspaces", "UI-STOP.json"))).toBe(true);
 });
+
+it("pages a section with cursors that a changed inventory invalidates", async () => {
+  const repositories = Array.from({ length: 120 }, (_, index) => ({
+    id: `repo-${String(index).padStart(3, "0")}`,
+    remoteUrl: `https://example.com/repo-${index}.git`,
+    tags: [],
+    addedAt: "2026-01-01T00:00:00.000Z",
+  }));
+  const { home, call, bearer } = await fixture((home) => {
+    mkdirSync(home, { recursive: true });
+    writeFileSync(path.join(home, "repos.json"), JSON.stringify({ version: 5, repositories }));
+  });
+  const page = async (cursor?: string) => {
+    const query = `snapshot?section=repositories${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+    const response = await call(query, undefined, bearer);
+    return { status: response.status, body: await response.json() };
+  };
+  const seen: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const { status, body } = await page(cursor);
+    expect(status, JSON.stringify(body)).toBe(200);
+    seen.push(...body.data.repositories.map((repo: { id: string }) => repo.id));
+    cursor = body.data.nextCursor ?? undefined;
+  } while (cursor);
+  expect(seen).toEqual(repositories.map((repo) => repo.id));
+
+  const second = (await page()).body.data.nextCursor as string;
+  for (const forged of ["nope", "repositories:0:x", second.replace(/[0-9a-f]+$/, "0")])
+    expect((await page(forged)).body.error.code).toBe("stale-state");
+  expect(
+    (
+      await call(
+        `snapshot?section=workspaces&cursor=${encodeURIComponent(second)}`,
+        undefined,
+        bearer
+      )
+    ).status
+  ).toBe(409);
+  writeFileSync(
+    path.join(home, "repos.json"),
+    JSON.stringify({ version: 5, repositories: repositories.slice(1) })
+  );
+  expect((await page(second)).status).toBe(409);
+});

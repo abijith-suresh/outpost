@@ -71,6 +71,13 @@ export function setGuidance(file: string | undefined) {
         : yield* fs
             .readFileString(path.resolve(cwd, file))
             .pipe(Effect.mapError(asOutpostError("invalid-arguments")));
+    return { extraInstructions: text, ...(yield* setExtraInstructions(text)) };
+  });
+}
+
+/** Sets extra instruction text for future workspace guidance. An empty string clears it. */
+export function setExtraInstructions(text: string) {
+  return Effect.gen(function* () {
     yield* validateExtraInstructions(text);
     const home = (yield* loadState()).home;
     return yield* Effect.scoped(
@@ -78,7 +85,7 @@ export function setGuidance(file: string | undefined) {
         yield* acquireHomeLock(home, "guidance set");
         const state = yield* loadState();
         yield* writeConfig(state, { ...state.config, extraInstructions: text });
-        return { extraInstructions: text, bytes: Buffer.byteLength(text, "utf8") };
+        return { bytes: Buffer.byteLength(text, "utf8") };
       })
     );
   });

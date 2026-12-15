@@ -7,7 +7,8 @@ import {
   remoteBranchesForRepository,
   remoteBranchesForSource,
 } from "../application/repositories.js";
-import { ERROR_REASONS, type ErrorReason } from "../error-reasons.js";
+import { errorMessage, errorReason } from "../error-reasons.js";
+import type { RemoteBranches } from "../remote-branches.js";
 import { RequestFailure } from "./security.js";
 
 /** The picker never needs more; a longer list stays searchable by typing an exact name. */
@@ -23,20 +24,6 @@ const Query = Schema.Union([
   Schema.Struct({ handle: Schema.String.check(Schema.isPattern(/^[0-9a-f-]{36}$/)) }),
 ]);
 
-export type BranchListing = { branches: string[]; head: string | null; truncated: boolean };
-
-const reasonOf = (error: unknown): ErrorReason | undefined =>
-  typeof error === "object" &&
-  error !== null &&
-  "reason" in error &&
-  ERROR_REASONS.includes(error.reason as ErrorReason)
-    ? (error.reason as ErrorReason)
-    : undefined;
-const messageOf = (error: unknown) =>
-  typeof error === "object" && error !== null && "message" in error
-    ? String(error.message).slice(0, 600)
-    : "";
-
 /**
  * Lists the live branches of a remote for the base picker: read-only, on demand, never cached.
  * Closing the request stops the Git child, so an abandoned listing does not linger.
@@ -47,7 +34,7 @@ export class RemoteBranchListings {
     private readonly inventory: RecordedInventory,
     private readonly context: Invocation
   ) {}
-  async list(body: unknown, signal: AbortSignal): Promise<BranchListing> {
+  async list(body: unknown, signal: AbortSignal): Promise<RemoteBranches> {
     let query: typeof Query.Type;
     try {
       query = Schema.decodeUnknownSync(Query)(body, { onExcessProperty: "error" });
@@ -84,8 +71,8 @@ export class RemoteBranchListings {
           head: outcome.data.head,
           truncated: outcome.data.truncated || outcome.data.branches.length > BRANCH_LIMIT,
         };
-      const reason = reasonOf(outcome.error);
-      const message = messageOf(outcome.error) || "Could not list the remote's branches.";
+      const reason = errorReason(outcome.error);
+      const message = errorMessage(outcome.error, 600) ?? "Could not list the remote's branches.";
       if (reason === "fetch-failed") throw new RequestFailure(502, "remote-unreachable", message);
       if (reason === "invalid-arguments" || reason === "ambiguous-remote")
         throw new RequestFailure(400, "invalid-input", message);

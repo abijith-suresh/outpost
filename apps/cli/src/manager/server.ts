@@ -1,5 +1,4 @@
 import { Console as NodeConsole } from "node:console";
-import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import path from "node:path";
@@ -28,6 +27,7 @@ import {
   RequestFailure,
   readBodyBytes,
   readJson,
+  requireEmpty,
   SECURITY_HEADERS,
   validateRequest,
 } from "./security.js";
@@ -112,7 +112,6 @@ export async function createManager(
   let session: ManagerSession;
   let draining = false;
   let requests = 0;
-  const cursors = new Map<string, { section: string; offset: number; revision: string }>();
   const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.runPromise(
       effect.pipe(
@@ -295,8 +294,7 @@ export async function createManager(
             entry?.abort.abort();
             return reply({ cancelled: Boolean(entry) });
           }
-          if (JSON.stringify(parseJsonBytes(rawBody)) !== "{}")
-            throw new RequestFailure(400, "invalid-input", "Empty input required.");
+          requireEmpty(parseJsonBytes(rawBody));
           if (url.pathname === "/control/v1/ping")
             return reply({
               stopping: draining,
@@ -358,37 +356,20 @@ export async function createManager(
           if (section !== "repositories" && section !== "workspaces")
             throw new RequestFailure(400, "invalid-input", "Select a recorded inventory section.");
           const data = await run(inventory.read());
-          let offset = 0;
-          const cursor = url.searchParams.get("cursor");
-          if (cursor) {
-            const next = cursors.get(cursor);
-            if (!next || next.section !== section || next.revision !== data.revision)
-              throw new RequestFailure(409, "stale-state", "Reload changed inventory.");
-            offset = next.offset;
-          }
           const rows = section === "repositories" ? data.repositories : data.workspaces;
-          let nextCursor: string | null = null;
-          if ([...cursors.values()].some((cursor) => cursor.revision !== data.revision))
-            cursors.clear();
-          if (offset + 50 < rows.length) {
-            const existing = [...cursors].find(
-              ([, value]) =>
-                value.section === section &&
-                value.offset === offset + 50 &&
-                value.revision === data.revision
-            );
-            if (existing) nextCursor = existing[0];
-            else {
-              if (cursors.size >= 8192)
-                throw new RequestFailure(
-                  409,
-                  "inspection-limit",
-                  "Restart this manager after inspecting current actions."
-                );
-              nextCursor = randomUUID();
-              cursors.set(nextCursor, { section, offset: offset + 50, revision: data.revision });
-            }
-          }
+          // A cursor names the next page of one section at one revision; any change invalidates it.
+          const cursorFor = (offset: number) => `${section}:${offset}:${data.revision}`;
+          const cursor = url.searchParams.get("cursor");
+          const offset = cursor ? Number(cursor.split(":", 2)[1]) : 0;
+          if (
+            cursor &&
+            (!Number.isSafeInteger(offset) ||
+              offset <= 0 ||
+              offset >= rows.length ||
+              cursor !== cursorFor(offset))
+          )
+            throw new RequestFailure(409, "stale-state", "Reload changed inventory.");
+          const nextCursor = offset + 50 < rows.length ? cursorFor(offset + 50) : null;
           json(200, {
             ok: true,
             data: {
@@ -470,9 +451,7 @@ export async function createManager(
         ) {
           if (operation[2]) {
             touch();
-            const body = await readJson(request);
-            if (JSON.stringify(body) !== "{}")
-              throw new RequestFailure(400, "invalid-input", "Empty input required.");
+            requireEmpty(await readJson(request));
           }
           json(200, {
             ok: true,
@@ -481,9 +460,7 @@ export async function createManager(
           return;
         }
         if ((suffix === "sign-out" || suffix === "stop") && request.method === "POST") {
-          const body = await readJson(request);
-          if (JSON.stringify(body) !== "{}")
-            throw new RequestFailure(400, "invalid-input", "Empty input required.");
+          requireEmpty(await readJson(request));
           json(200, { ok: true, data: null });
           if (suffix === "sign-out") session.signOut();
           else void stop();

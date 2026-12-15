@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { getCliBuildInfo } from "../src/build-info.ts";
 import { ALL_COMMANDS, type CommandSpec } from "../src/command-spec.ts";
-import { PACKAGE_NAME, runUpdate } from "../src/commands/update.ts";
+import { runUpdate } from "../src/commands/update.ts";
 import { selectedHome } from "../src/home.ts";
 import {
   controlProof,
@@ -27,7 +27,6 @@ import {
   createRemote,
   createTempDir,
   existsSync,
-  git,
   mkdirSync,
   os,
   path,

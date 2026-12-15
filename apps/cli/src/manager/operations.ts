@@ -2,12 +2,12 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { ApplicationInvocation, type Invocation, InvocationError } from "../application/context.js";
-import { type RecordedInventory, setExtraInstructions } from "../application/inventory.js";
+import type { RecordedInventory } from "../application/inventory.js";
 import { addRepository, removeRepository, setRepository } from "../application/repositories.js";
-import { setConfig } from "../application/settings.js";
+import { setConfig, setExtraInstructions } from "../application/settings.js";
 import { createWorkspace } from "../application/workspace-create.js";
 import { workspaceStatus } from "../application/workspace-status.js";
-import { ERROR_REASONS, type ErrorReason } from "../error-reasons.js";
+import { type ErrorReason, errorMessage, errorReason } from "../error-reasons.js";
 import { RequestFailure } from "./security.js";
 
 const text = Schema.String.check(Schema.isMaxLength(4096));
@@ -106,21 +106,6 @@ const staleFailure = () =>
     "stale-state",
     "State changed. Reload before deliberately submitting again."
   );
-const domainReason = (error: unknown): ErrorReason | undefined =>
-  typeof error === "object" &&
-  error !== null &&
-  "reason" in error &&
-  ERROR_REASONS.includes(error.reason as ErrorReason)
-    ? (error.reason as ErrorReason)
-    : undefined;
-const domainMessage = (error: unknown) =>
-  typeof error === "object" &&
-  error !== null &&
-  "message" in error &&
-  typeof error.message === "string" &&
-  error.message
-    ? error.message.slice(0, 2000)
-    : undefined;
 /** After admission these reasons can follow a partial change; the outcome is not proven. */
 const UNPROVEN: ReadonlySet<ErrorReason> = new Set(["operation-failed", "invalid-state"]);
 
@@ -216,8 +201,8 @@ export class ManagerOperations {
           Effect.sync(() => {
             failure = error;
             if (admitted || record.error) return;
-            const reason = domainReason(error);
-            const message = domainMessage(error) ?? "Input was refused.";
+            const reason = errorReason(error);
+            const message = errorMessage(error, 2000) ?? "Input was refused.";
             if (reason === "invalid-arguments")
               record.error = new RequestFailure(400, "invalid-input", message);
             else if (reason === "lock-held")
@@ -240,9 +225,9 @@ export class ManagerOperations {
           if (outcome.result) result.result = outcome.result;
         },
         () => {
-          const reason = domainReason(failure);
+          const reason = errorReason(failure);
           if (reason) result.reason = reason;
-          const message = domainMessage(failure);
+          const message = errorMessage(failure, 2000);
           if (read || !admitted || (reason && !UNPROVEN.has(reason))) {
             result.state = "failed";
             result.message =
