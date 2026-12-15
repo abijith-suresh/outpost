@@ -157,7 +157,6 @@ function App() {
 
   let loadedPages = 1;
   let controller: AbortController | undefined;
-  let disposed = false;
   async function load(cursor?: string) {
     if (section() === "settings" || !session() || stopped()) return;
     controller?.abort();
@@ -243,11 +242,6 @@ function App() {
     else void load();
   };
   document.addEventListener("visibilitychange", visibility);
-  onCleanup(() => {
-    disposed = true;
-    controller?.abort();
-    document.removeEventListener("visibilitychange", visibility);
-  });
 
   /* ---------- Pairing ---------- */
 
@@ -269,10 +263,6 @@ function App() {
   };
   window.addEventListener("hashchange", repair);
   window.addEventListener("outpost:session-expired", expired);
-  onCleanup(() => {
-    window.removeEventListener("hashchange", repair);
-    window.removeEventListener("outpost:session-expired", expired);
-  });
   repair();
 
   /* ---------- Settings ---------- */
@@ -357,7 +347,7 @@ function App() {
    */
   async function settle(op: Operation) {
     let delay = 40;
-    while (PENDING.includes(op.state) && !disposed) {
+    while (PENDING.includes(op.state)) {
       await wait(delay);
       delay = Math.min(delay * 2, 1000);
       try {
@@ -517,10 +507,7 @@ function App() {
         await finish(input, { id: e.requestId, state: "unknown", message: e.message }, inDialog);
         return;
       }
-      setBusy(false);
-      setOperation(undefined);
-      refuse(message(e), input, inDialog);
-      return;
+      throw e;
     }
     setOperation(op);
     // Creating can take a while, so it continues on the page. Quick actions finish in the dialog.
@@ -1189,7 +1176,7 @@ function App() {
                             <strong>{w.ticket}</strong>
                             <div class="meta">{workspaceSummary(w)}</div>
                           </div>
-                          <Show when={recorded(w)}>
+                          <Show when={w.state === "recorded" ? w : undefined}>
                             {(open) => (
                               <button type="button" onClick={() => openWorkspace(open())}>
                                 Details
@@ -1686,9 +1673,6 @@ function ToastItem(props: { toast: Toast; onDismiss: () => void }) {
       </button>
     </div>
   );
-}
-function recorded(workspace: Workspace) {
-  return workspace.state === "recorded" ? workspace : undefined;
 }
 function workspaceSummary(workspace: Workspace) {
   if (workspace.state === "invalid") return `Invalid · ${workspace.message}`;

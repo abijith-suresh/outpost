@@ -119,9 +119,6 @@ export function consumeProof(): string | null {
   history.replaceState(null, "", location.pathname + location.search);
   return p;
 }
-function forgetSession() {
-  bearer = "";
-}
 async function request<T>(
   path: string,
   method = "GET",
@@ -152,7 +149,7 @@ async function request<T>(
   const envelope = (await response.json()) as Envelope<T>;
   if (!envelope.ok) {
     if (envelope.error.code === "session-expired") {
-      forgetSession();
+      bearer = "";
       window.dispatchEvent(new Event("outpost:session-expired"));
     }
     throw new ApiError(envelope.error.code, envelope.error.message);
@@ -175,7 +172,7 @@ export const api = {
   settings: () => request<Settings>("/settings"),
   remoteBranches: (query: BranchQuery, signal?: AbortSignal) =>
     request<BranchListing>("/remote-branches", "POST", query, signal),
-  submit: async (revision: string, operation: OperationInput, requestId = crypto.randomUUID()) => {
+  submit: async (revision: string, operation: OperationInput, requestId: string) => {
     try {
       return await request<Operation>("/operations", "POST", { requestId, revision, operation });
     } catch (error) {
