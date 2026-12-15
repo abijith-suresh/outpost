@@ -132,7 +132,8 @@ export function validateRequest(request: IncomingMessage, origin: string) {
     throw new RequestFailure(400, "invalid-body", "GET bodies are unsupported.");
   return { url, api };
 }
-export async function readJson(request: IncomingMessage, limit = 8192): Promise<unknown> {
+/** Reads the exact request body bytes (bounded), for MAC verification before parsing. */
+export async function readBodyBytes(request: IncomingMessage, limit = 8192): Promise<Buffer> {
   if (
     !/^application\/json(?:;\s*charset=utf-8)?$/i.test(request.headers["content-type"] ?? "") ||
     request.headers["content-encoding"] !== undefined
@@ -152,16 +153,22 @@ export async function readJson(request: IncomingMessage, limit = 8192): Promise<
         throw new RequestFailure(413, "body-limit", "Request exceeds its byte limit.");
       chunks.push(bytes);
     }
-    try {
-      return JSON.parse(
-        new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))
-      ) as unknown;
-    } catch {
-      throw new RequestFailure(400, "invalid-body", "Invalid JSON UTF-8 body.");
-    }
+    return Buffer.concat(chunks);
   } finally {
     clearTimeout(timeout);
   }
+}
+
+export function parseJsonBytes(bytes: Buffer): unknown {
+  try {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown;
+  } catch {
+    throw new RequestFailure(400, "invalid-body", "Invalid JSON UTF-8 body.");
+  }
+}
+
+export async function readJson(request: IncomingMessage, limit = 8192): Promise<unknown> {
+  return parseJsonBytes(await readBodyBytes(request, limit));
 }
 export const SECURITY_HEADERS = {
   "Cache-Control": "no-store",

@@ -2,6 +2,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import { invocationCwd } from "./application/context.js";
 import { git, gitResult } from "./git.js";
 import { outpostError } from "./outpost-error.js";
 import { containsAsciiControlCharacter, resolveCanonicalPath } from "./path-safety.js";
@@ -99,7 +100,8 @@ export function discoverCloneRemote(clonePath: string, remoteName: string | unde
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const absolute = path.resolve(clonePath);
+    const cwd = yield* invocationCwd;
+    const absolute = path.resolve(cwd, clonePath);
     if (!(yield* fs.exists(absolute).pipe(Effect.orElseSucceed(() => false))))
       return yield* Effect.fail(
         outpostError(

@@ -19,6 +19,23 @@ import { setTimeout as delay } from "node:timers/promises";
  * Runtime files for the on-demand manager, kept under `<home>/.ui`. They describe a running
  * process, not recorded Outpost state, and are removed when it stops.
  */
+/** Stop after this long without a user or CLI action. Reads and polling never extend it. */
+export const IDLE_MS = 30 * 60_000;
+export const INSTANCE_ARGUMENT = "--outpost-ui-instance=";
+export const PORT_ARGUMENT = "--outpost-ui-port=";
+/** Set by warm manager/runtime children; cold-only commands refuse under it. */
+export const WARM_RUNTIME_ENV = "OUTPOST_WARM_RUNTIME";
+/** Child exit codes. Each names a startup stage, so failures are diagnosable without output. */
+export const EXIT = {
+  failed: 1,
+  portUnavailable: 2,
+  alreadyPublished: 3,
+  runtime: 4,
+  assets: 5,
+  listen: 6,
+  publish: 7,
+} as const;
+
 export type UiState = {
   format: 1;
   instance: string;
@@ -40,6 +57,13 @@ const unsafe = (where: string) =>
   new UiError(`Outpost UI runtime files at ${where} are not a private directory owned by you.`);
 
 export const statePath = (runtime: string) => path.join(runtime, STATE);
+
+export function selectedHome(environment: NodeJS.ProcessEnv = process.env) {
+  return path.resolve(
+    environment.OUTPOST_HOME ??
+      path.join(environment.HOME ?? environment.USERPROFILE ?? process.cwd(), ".outpost")
+  );
+}
 
 /** Resolves `<home>/.ui`, creating it (and the home) only when asked. */
 export async function runtimeDirectory(home: string, create: boolean) {

@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { WARM_RUNTIME_ENV } from "./manager/runtime.js";
 
 export type Toolchain = "npm" | "npx";
 
@@ -130,11 +131,13 @@ function spawnProcess(
 ): Promise<CapturedProcess> {
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawn>;
+    const env = { ...(options.env ?? process.env) };
+    delete env[WARM_RUNTIME_ENV];
     try {
       child = spawn(invocation.command, [...invocation.args], {
         shell: invocation.shell,
         windowsHide: true,
-        env: options.env ?? process.env,
+        env,
         stdio: captured ? ["ignore", "pipe", "pipe"] : ["inherit", "inherit", "inherit"],
       });
     } catch (error) {

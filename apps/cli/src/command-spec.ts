@@ -232,12 +232,19 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
     path: ["docs"],
     description: "Read bundled offline guidance",
     arguments: [argument("topic", "overview, commands, recovery or schemas", false)],
+    execution: "cold",
   },
-  { ...base, path: ["skill", "show"], description: "Read the bundled Outpost agent skill" },
+  {
+    ...base,
+    path: ["skill", "show"],
+    description: "Read the bundled Outpost agent skill",
+    execution: "cold",
+  },
   {
     ...base,
     path: ["skill", "path"],
     description: "Locate installed skill, reference, man and schema assets",
+    execution: "cold",
   },
   {
     ...base,
@@ -245,6 +252,7 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
     description: "Copy the skill to a new outpost folder in a directory, without overwriting",
     arguments: [argument("directory", "Parent directory for a new outpost skill folder")],
     mutation: true,
+    execution: "cold",
     sideEffects: ["exported-guidance"],
   },
   {
@@ -293,6 +301,7 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
     path: ["describe"],
     description: "Show machine-readable command specifications",
     arguments: [{ ...argument("command", "Command path to describe", false), repeatable: true }],
+    execution: "cold",
   },
   {
     ...base,
@@ -302,6 +311,7 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
       { ...argument("command", "Command path to show help for", false), repeatable: true },
     ],
     json: false,
+    execution: "cold",
   },
   {
     ...base,
@@ -313,6 +323,7 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
       option("--open", "Open the link in your browser instead of printing it"),
     ],
     json: false,
+    execution: "cold",
     sideEffects: ["on-demand-loopback-manager"],
   },
   {
@@ -320,6 +331,7 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
     path: ["ui", "stop"],
     description: "Stop the local manager UI after its active action finishes",
     json: false,
+    execution: "cold",
     sideEffects: ["stops-loopback-manager"],
   },
 ];

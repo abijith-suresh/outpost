@@ -8,6 +8,7 @@ import { resolveCanonicalPath } from "../path-safety.js";
 import { validateWindowsGitPath } from "../windows-git-path.js";
 import { renderAgentsMarkdown } from "../workspace-agents.js";
 import { validateTicket } from "../workspace-manifest.js";
+import { invocationCwd } from "./context.js";
 import { validateBranchName } from "./repositories.js";
 
 export function showConfig() {
@@ -62,10 +63,14 @@ export function setConfig(key: string, value: string) {
 export function setGuidance(file: string | undefined) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* invocationCwd;
     const text =
       file === undefined
         ? ""
-        : yield* fs.readFileString(file).pipe(Effect.mapError(asOutpostError("invalid-arguments")));
+        : yield* fs
+            .readFileString(path.resolve(cwd, file))
+            .pipe(Effect.mapError(asOutpostError("invalid-arguments")));
     yield* validateExtraInstructions(text);
     const home = (yield* loadState()).home;
     return yield* Effect.scoped(

@@ -40,6 +40,11 @@ let preserveFixture = false;
 function cleanup() {
   if (cleaned || preserveFixture) return;
   cleaned = true;
+  if (existsSync(join(outpostHome, ".ui", "state.json"))) {
+    try {
+      runInstalled(["ui", "stop"], { OUTPOST_HOME: outpostHome });
+    } catch {}
+  }
   rmSync(smokeRoot, { recursive: true, force: true });
 }
 
@@ -411,6 +416,7 @@ try {
   assert.equal(refusedAdd.status, 1);
   assert.equal(JSON.parse(refusedAdd.stderr).error.reason, "unsupported-state");
   assert.equal(readFileSync(join(outpostHome, "repos.json"), "utf8"), oldRegistry);
+  assertSuccess(runInstalled(["ui", "stop"], commandEnv), "stop outpostHome warm daemon");
 
   console.log("Test: installed skill install/status/remove with the real Skills CLI");
   {
@@ -458,6 +464,7 @@ try {
     const skillStatusAfterResult = runInstalled(["skill", "status", "--json"], skillEnv);
     assertSuccess(skillStatusAfterResult, "installed skill status after remove");
     assert.equal(JSON.parse(skillStatusAfterResult.stdout).data.installed, false);
+    assert.equal(existsSync(join(skillHome, ".ui")), false);
   }
 
   console.log("Test: installed update --check with stubbed npm");
@@ -515,6 +522,7 @@ try {
       stubCalls.some((args) => args[0] === "root"),
       JSON.stringify(stubCalls)
     );
+    assert.equal(existsSync(join(smokeRoot, "update-home")), false);
   }
 
   console.log("Test: installed managed ticket workflow");
