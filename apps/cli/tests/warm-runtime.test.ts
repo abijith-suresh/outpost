@@ -956,7 +956,7 @@ process.exit(1);
         'Object.defineProperty(process.stdin, "isTTY", { value: true });',
         'Object.defineProperty(process.stdout, "isTTY", { value: true });',
         "for (const key of Object.keys(process.env)) {",
-        '  if (key === "CI" || key === "CLAUDECODE" || key === "CLAUDE_CODE_ENTRYPOINT" || key === "CODEX" || key.startsWith("CODEX_") || key.startsWith("OPENCODE") || key === "GEMINI_CLI" || key.startsWith("GEMINI_CLI_") || key === "CURSOR_AGENT" || key.startsWith("CURSOR_AGENT_") || key.startsWith("AIDER_") || key === "AIDER" || key === "OUTPOST_NO_SKILL_PROMPT") delete process.env[key];',
+        '  if (key === "CI" || key === "AI_AGENT" || key === "CLAUDECODE" || key.startsWith("CLAUDE_CODE") || key === "CODEX" || key.startsWith("CODEX_") || key.startsWith("OPENCODE") || key === "GEMINI_CLI" || key.startsWith("GEMINI_CLI_") || key.startsWith("CURSOR_") || key.startsWith("COPILOT_") || key.startsWith("AIDER_") || key === "AIDER" || key === "ANTIGRAVITY_AGENT" || key === "AUGMENT_AGENT" || key === "REPL_ID" || key === "OUTPOST_NO_SKILL_PROMPT") delete process.env[key];',
         "}",
         `await import(${JSON.stringify(pathToFileURL(cliEntry).href)});`,
         "",
