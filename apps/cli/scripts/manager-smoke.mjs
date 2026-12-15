@@ -404,21 +404,63 @@ export async function verifyManagerWorkflow({
       )
     ).toBeVisible();
 
-    // Settings open straight into editing, with Save enabled only for real changes.
+    // Settings open straight into editing, load once, and enable Save only for real changes.
+    let settingsReads = 0;
+    const countSettings = (request) => {
+      if (request.url().endsWith("/api/v1/settings")) settingsReads++;
+    };
+    page.on("request", countSettings);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     const root = page.getByLabel("Folder path", { exact: true });
     const saveRoot = page.getByRole("button", { name: "Save root", exact: true });
     await expect(root).not.toHaveValue("");
     await expect(saveRoot).toBeDisabled();
-    await root.fill(join(home, "future worktrees"));
-    await finished(() => saveRoot.click());
-    await expect(toast("Saved the root for future workspaces.")).toBeVisible();
-    await expect(saveRoot).toBeDisabled();
+    await page.waitForTimeout(1000);
+    page.off("request", countSettings);
+    assert.equal(settingsReads, 1, "Settings must load once, not repeatedly while idle");
+
+    // Text typed while a save is in flight, and the other field's draft, both survive it.
     const guidance = page.getByLabel("Guidance text", { exact: true });
     await guidance.fill("Future-only fixture guidance Ω");
-    await finished(() => page.getByRole("button", { name: "Save guidance", exact: true }).click());
+    await root.fill(join(home, "future worktrees"));
+    let release;
+    const held = new Promise((resolve) => {
+      release = resolve;
+    });
+    const operationPoll = /\/api\/v1\/operations\/[0-9a-f-]{36}$/;
+    await page.route(operationPoll, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await finished(() => saveRoot.click());
+    await root.fill(join(home, "typed during save"));
+    release();
+    await expect(toast("Saved the root for future workspaces.")).toBeVisible();
+    await page.unroute(operationPoll);
+    await expect(root).toHaveValue(join(home, "typed during save"));
+    await expect(guidance).toHaveValue("Future-only fixture guidance Ω");
+    const rootSection = page.getByRole("region", { name: "Worktrees root" });
+    await rootSection.getByRole("button", { name: "Undo changes", exact: true }).click();
+    await expect(root).toHaveValue(expectedFutureRoot);
+    await expect(saveRoot).toBeDisabled();
+
+    // A settings change made elsewhere is refused on save, then saved deliberately after reload.
+    const cliGuidance = join(smokeRoot, "cli guidance.txt");
+    writeFileSync(cliGuidance, "CLI guidance");
+    const concurrentGuidance = runInstalled(["guidance", "set", cliGuidance], {
+      OUTPOST_HOME: home,
+    });
+    assert.equal(concurrentGuidance.status, 0, concurrentGuidance.stderr);
+    const guidanceSection = page.getByRole("region", { name: "Extra guidance" });
+    await page.getByRole("button", { name: "Save guidance", exact: true }).click();
+    await expect(guidanceSection.getByText(/State changed/)).toBeVisible();
     const config = () =>
       JSON.parse(runInstalled(["config", "show", "--json"], { OUTPOST_HOME: home }).stdout).data;
+    assert.equal(config().extraInstructions, "CLI guidance");
+    await guidanceSection.getByRole("button", { name: "Reload settings", exact: true }).click();
+    await expect(guidance).toHaveValue("Future-only fixture guidance Ω");
+    await finished(() => page.getByRole("button", { name: "Save guidance", exact: true }).click());
+    await expect(toast("Saved guidance for future workspaces.")).toBeVisible();
     assert.equal(config().extraInstructions, "Future-only fixture guidance Ω");
     assert.equal(config().worktreesRoot, expectedFutureRoot);
     assert.equal(

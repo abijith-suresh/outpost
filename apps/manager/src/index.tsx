@@ -219,7 +219,12 @@ function App() {
     });
     if (!paired) return;
     if (view === "settings") {
-      void loadSettings();
+      // Untracked: loading reads and writes settings(), which must not re-run this effect.
+      // Unsaved edits keep the revision they were made against, so a change made elsewhere
+      // meanwhile is refused on save rather than silently overwritten.
+      untrack(() => {
+        if (!settings() || (!rootChanged() && !guidanceChanged())) void loadSettings();
+      });
       return;
     }
     const tick = async () => {
@@ -270,17 +275,24 @@ function App() {
 
   /**
    * Fields the user has not edited follow the latest saved value; edited fields keep their text.
-   * `force` replaces a field after its own save so it shows what was stored.
+   * After a save, `saved` names the field and the text it held when submitted: the field shows
+   * the stored value unless the user typed something newer while the save was in flight.
    */
-  async function loadSettings(force?: "root" | "guidance") {
+  async function loadSettings(saved?: { field: "root" | "guidance"; draft: string }) {
     try {
       const previous = settings();
       const latest = await api.settings();
       setSettings(latest);
       setSettingsLoadError("");
-      if (!previous || force === "root" || path() === previous.worktreesRoot)
+      const after = (field: "root" | "guidance", draft: string) =>
+        saved?.field === field && draft === saved.draft;
+      if (!previous || after("root", path()) || path() === previous.worktreesRoot)
         setPath(latest.worktreesRoot);
-      if (!previous || force === "guidance" || instructions() === previous.extraInstructions)
+      if (
+        !previous ||
+        after("guidance", instructions()) ||
+        instructions() === previous.extraInstructions
+      )
         setInstructions(latest.extraInstructions);
     } catch (e) {
       setSettingsLoadError(message(e));
@@ -378,7 +390,8 @@ function App() {
           setStatus(op.result);
           setStatusRevision(activeRevision);
         }
-      } else if (placeOf(input) !== "page") await loadSettings(placeOf(input) as "root");
+      } else if (placeOf(input) !== "page")
+        await loadSettings({ field: placeOf(input) as "root", draft: submittedDraft });
       else await load();
       setOperation(undefined);
       if (inDialog && dialog() === inDialog) closeDialog();
@@ -423,6 +436,8 @@ function App() {
   }
 
   let activeRevision = "";
+  /** The settings field's text when its save was submitted. */
+  let submittedDraft = "";
   async function submit(
     input: OperationInput,
     revision = dialogRevision() ?? snapshot()?.revision
@@ -464,6 +479,7 @@ function App() {
     const requestId = crypto.randomUUID();
     setActive(input);
     activeRevision = revision;
+    submittedDraft = placeOf(input) === "root" ? path() : instructions();
     setOperation({ id: requestId, state: "submitting" });
     setBusy(true);
     let op: Operation;
