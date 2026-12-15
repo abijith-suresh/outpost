@@ -23,7 +23,7 @@ const roff = (text) =>
     .map((line) => (/^[.']/.test(line) ? `\\&${line}` : line))
     .join("\n");
 let reference =
-  "# Command reference\n\nGenerated from the command registry. Edit the registry, then run `npm run docs:generate`.\n\nInput schemas describe normalized `{ arguments, options }`; named values are arrays.\nHelp, version and the foreground manage command remain text. Other listed commands support opt-in `--json`.\n\n";
+  "# Command reference\n\nGenerated from the command registry. Edit the registry, then run `npm run docs:generate`.\n\nInput schemas describe normalized `{ arguments, options }`; named values are arrays.\nHelp, version and the ui commands remain text. Other listed commands support opt-in `--json`.\n\n";
 let man =
   '.\\" Generated from the command registry; run npm run docs:generate.\n.TH OUTPOST 1\n.SH NAME\noutpost \\- create multi-repository Git ticket workspaces\n.SH SYNOPSIS\n.B outpost\ncommand [options]\n.SH DESCRIPTION\nOutpost is a local wrapper for system Git, operated by coding agents. It registers repositories by remote URL, keeps one Outpost-owned bare store per repository, and creates ticket folders holding one new branch and worktree per repository. Every online create fetches the latest base; dry runs never fetch or write.\n.SH COMMANDS\n';
 const schemas = [];

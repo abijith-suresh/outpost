@@ -69,6 +69,11 @@ working directories 258 UTF-16 units and worktree administrative directories
 ## Agent skill and manager
 
 `outpost skill show` prints the bundled agent skill, and `outpost skill export <dir>`
-copies it. `outpost manage` starts a foreground, loopback-only browser UI for
+copies it. `outpost ui` starts a loopback-only browser UI for
 adding and editing repositories, creating and checking workspaces and changing
-settings. Removal stays in the CLI. Ordinary commands never start a daemon.
+settings, or reconnects to the running one, then returns. It prints a private
+link that pairs once within 5 minutes; `outpost ui --open` opens it in your
+browser instead of printing it. Each home runs at most one manager, recorded in
+`<home>/.ui`. It stops on `outpost ui stop`, on the UI's Stop button, or after
+30 minutes without an action. Stopping lets an active action finish. Removal
+stays in the CLI. Ordinary commands never start a daemon.

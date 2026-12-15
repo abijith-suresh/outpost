@@ -27,7 +27,7 @@ export interface CommandSpec {
 }
 
 /** Version of the machine contract, independent of the npm package version. */
-export const CONTRACT_VERSION = "5.0.0";
+export const CONTRACT_VERSION = "6.0.0";
 
 const option = (
   name: string,
@@ -249,14 +249,22 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
   },
   {
     ...base,
-    path: ["manage"],
-    description: "Run the foreground loopback manager UI for humans; opening a browser is explicit",
+    path: ["ui"],
+    description:
+      "Start or reconnect to the local manager UI for humans, give a one-time private link, then return",
     options: [
-      valued("--port", "port", "Loopback port (0 chooses an available port)"),
-      option("--open", "Open the pairing link in your browser"),
+      valued("--port", "port", "Loopback port for a new UI (0 chooses an available port)"),
+      option("--open", "Open the link in your browser instead of printing it"),
     ],
     json: false,
-    sideEffects: ["foreground-loopback-manager"],
+    sideEffects: ["on-demand-loopback-manager"],
+  },
+  {
+    ...base,
+    path: ["ui", "stop"],
+    description: "Stop the local manager UI after its active action finishes",
+    json: false,
+    sideEffects: ["stops-loopback-manager"],
   },
 ];
 

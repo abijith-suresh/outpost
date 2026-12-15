@@ -375,19 +375,30 @@ Arguments:
   <command>  Command path to show help for (repeatable)
 .fi
 Network: none.
-.SS manage
+.SS ui
 .nf
 Usage:
-  outpost manage [\-\-port <port>] [\-\-open]
+  outpost ui [\-\-port <port>] [\-\-open]
 
-Run the foreground loopback manager UI for humans; opening a browser is explicit
+Start or reconnect to the local manager UI for humans, give a one\-time private link, then return
 
   mutation: false
   network: none
 
 Options:
-  \-\-port <port>  Loopback port (0 chooses an available port)
-  \-\-open  Open the pairing link in your browser
+  \-\-port <port>  Loopback port for a new UI (0 chooses an available port)
+  \-\-open  Open the link in your browser instead of printing it
+.fi
+Network: none.
+.SS ui stop
+.nf
+Usage:
+  outpost ui stop
+
+Stop the local manager UI after its active action finishes
+
+  mutation: false
+  network: none
 .fi
 Network: none.
 .SH GLOBAL OPTIONS

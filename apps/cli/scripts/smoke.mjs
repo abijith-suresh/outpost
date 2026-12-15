@@ -366,7 +366,7 @@ try {
   assertSuccess(discovery, "installed describe");
   const contract = JSON.parse(discovery.stdout).data;
   assert.equal(contract.cliVersion, version);
-  assert.equal(contract.contractVersion, "5.0.0");
+  assert.equal(contract.contractVersion, "6.0.0");
   assert.equal(contract.network, "fetch");
   assert.ok(contract.inputSchema.properties.options.properties["--offline"]);
   assert.ok(contract.outputSchema.anyOf.length >= 2);

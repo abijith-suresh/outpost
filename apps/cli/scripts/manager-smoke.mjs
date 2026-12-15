@@ -67,7 +67,7 @@ function managerFixtureRoots(installedPackage, smokeRoot) {
   return { roots, canonical };
 }
 
-/** Actual installed foreground launcher, native .cmd through PowerShell on Windows. */
+/** Actual installed launcher, native .cmd through PowerShell on Windows. */
 export async function verifyManagerWorkflow({
   launcher,
   runInstalled,
@@ -137,61 +137,72 @@ export async function verifyManagerWorkflow({
     OUTPOST_SMOKE_LAUNCHER: launcher,
     NODE_OPTIONS: permissions,
   };
-  const child =
-    process.platform === "win32"
-      ? spawn(
-          "powershell.exe",
-          [
-            "-NoLogo",
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "& $env:OUTPOST_SMOKE_LAUNCHER manage; exit $LASTEXITCODE",
-          ],
-          { cwd: smokeRoot, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }
-        )
-      : spawn(launcher, ["manage"], { cwd: smokeRoot, env, stdio: ["ignore", "pipe", "pipe"] });
-  const exit = new Promise((resolve) =>
-    child.once("exit", (code, signal) => resolve([code, signal]))
-  );
-  const closed = new Promise((resolve) => child.once("close", resolve));
-  let stdout = "",
-    stderr = "";
+  /**
+   * The installed launcher, native .cmd through PowerShell on Windows. `outpost ui` must exit
+   * and release its output pipes promptly while the detached manager keeps running.
+   */
+  const launch = (args) =>
+    new Promise((resolve, reject) => {
+      const child =
+        process.platform === "win32"
+          ? spawn(
+              "powershell.exe",
+              [
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                `& $env:OUTPOST_SMOKE_LAUNCHER ${args.join(" ")}; exit $LASTEXITCODE`,
+              ],
+              { cwd: smokeRoot, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }
+            )
+          : spawn(launcher, args, { cwd: smokeRoot, env, stdio: ["ignore", "pipe", "pipe"] });
+      let stdout = "",
+        stderr = "";
+      const timer = setTimeout(() => {
+        child.kill();
+        reject(new Error(`Installed outpost ${args.join(" ")} did not return within 20 seconds`));
+      }, 20000);
+      child.stdout.on("data", (chunk) => {
+        stdout += chunk;
+      });
+      child.stderr.on("data", (chunk) => {
+        const remaining = 65536 - Buffer.byteLength(stderr);
+        if (remaining > 0) stderr += Buffer.from(chunk).subarray(0, remaining).toString("utf8");
+      });
+      child.once("error", () => {
+        clearTimeout(timer);
+        reject(new Error("Installed launcher could not start"));
+      });
+      child.once("close", (code, signal) => {
+        clearTimeout(timer);
+        resolve({ code, signal, stdout, stderr });
+      });
+    });
+  const pairingLink = async () => {
+    const result = await launch(["ui"]);
+    const match = /http:\/\/127\.0\.0\.1:\d+\/#pair=[0-9a-f]{64}/.exec(result.stdout);
+    if (result.code !== 0 || !match)
+      throw new Error(
+        `Installed outpost ui did not give a link: ${JSON.stringify(managerStartupDiagnostic(result.stderr, result.code, result.signal))}`
+      );
+    return match[0];
+  };
+  const stopped = async () => {
+    const result = await launch(["ui", "stop"]);
+    return result.code === 0 && /not running|Stopped/.test(result.stdout);
+  };
   let origin = "",
     browser,
     browserBearer = "",
     originalFailure,
     workflowFailed = false;
   try {
-    const url = await new Promise((resolve, reject) => {
-      const timer = setTimeout(
-        () => reject(new Error("Installed manager did not start within 10 seconds")),
-        10000
-      );
-      child.stdout.on("data", (chunk) => {
-        stdout += chunk;
-        const match = /http:\/\/127\.0\.0\.1:\d+\/#pair=[0-9a-f]+/.exec(stdout);
-        if (match) {
-          clearTimeout(timer);
-          resolve(match[0]);
-        }
-      });
-      child.stderr.on("data", (chunk) => {
-        const remaining = 65536 - Buffer.byteLength(stderr);
-        if (remaining > 0) stderr += Buffer.from(chunk).subarray(0, remaining).toString("utf8");
-      });
-      child.once("close", (code, signal) => {
-        clearTimeout(timer);
-        const startupExit = managerStartupDiagnostic(stderr, code, signal);
-        reject(
-          new Error(`Installed manager exited before pairing: ${JSON.stringify(startupExit)}`)
-        );
-      });
-      child.once("error", () => {
-        clearTimeout(timer);
-        reject(new Error("Installed manager launcher could not start"));
-      });
-    });
+    const first = await pairingLink();
+    // A second launch reconnects to the same manager with a fresh one-time link.
+    const url = await pairingLink();
+    assert.equal(new URL(url).origin, new URL(first).origin);
+    assert.notEqual(url, first);
     origin = new URL(url).origin;
     const health = await fetch(origin);
     assert.equal(health.status, 200);
@@ -348,30 +359,34 @@ export async function verifyManagerWorkflow({
     assert.deepEqual(errors, []);
     await page.getByRole("button", { name: "Stop manager", exact: true }).click();
     await page.getByRole("button", { name: "Confirm", exact: true }).click();
-    const [code] = await withinCleanupDeadline(exit);
-    assert.equal(code, 0, "Foreground manager exited unsuccessfully");
-    assert.equal(stderr.includes("SECRET_TRANSPORT_MARKER"), false);
+    await withinCleanupDeadline(
+      (async () => {
+        while (
+          await fetch(origin).then(
+            () => true,
+            () => false
+          )
+        )
+          await new Promise((resolve) => setTimeout(resolve, 100));
+      })()
+    );
+    const after = await launch(["ui", "stop"]);
+    assert.equal(after.code, 0);
+    assert.match(after.stdout, /not running/);
+    assert.equal(after.stderr.includes("SECRET_TRANSPORT_MARKER"), false);
     console.log(
-      "Installed foreground manager paired, added, edited and unregistered file:// remotes, created and checked a workspace, changed future settings coherently with the CLI, kept credentials and sessions out of the page and browser storage and stopped through bundled browser assets."
+      "Installed outpost ui returned promptly with a private link, reconnected with a fresh link, and its detached manager paired, added, edited and unregistered file:// remotes, created and checked a workspace, changed future settings coherently with the CLI, kept credentials and sessions out of the page and browser storage and stopped through bundled browser assets."
     );
   } catch (error) {
     originalFailure = error;
     workflowFailed = true;
   }
-  if (child.exitCode === null && child.signalCode === null && origin && browserBearer) {
-    await fetch(`${origin}/api/v1/stop`, {
-      method: "POST",
-      headers: {
-        Origin: origin,
-        "X-Outpost-Manager": "1",
-        Authorization: `Bearer ${browserBearer}`,
-        "Content-Type": "application/json",
-      },
-      body: "{}",
-      signal: AbortSignal.timeout(5000),
-    })
-      .then(() => withinCleanupDeadline(closed))
-      .catch(() => {});
+  let cleanupFailure;
+  try {
+    // Always confirm: a failed launch may still have started the detached manager.
+    if (!(await stopped())) throw new Error("outpost ui stop did not confirm");
+  } catch (error) {
+    cleanupFailure = error;
   }
   let browserCloseFailure;
   try {
@@ -379,26 +394,7 @@ export async function verifyManagerWorkflow({
   } catch (error) {
     browserCloseFailure = error;
   }
-  if (
-    child.exitCode === null &&
-    child.signalCode === null &&
-    Number.isSafeInteger(child.pid) &&
-    child.pid > 0
-  ) {
-    if (process.platform === "win32") {
-      spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
-        windowsHide: true,
-        timeout: 5000,
-        maxBuffer: 4096,
-      });
-    } else child.kill("SIGTERM");
-  }
-  try {
-    await withinCleanupDeadline(closed);
-  } catch (error) {
-    throw new ManagerFixtureCleanupError(originalFailure ?? error);
-  }
-  if (browserCloseFailure)
-    throw new ManagerFixtureCleanupError(originalFailure ?? browserCloseFailure);
+  const unconfirmed = cleanupFailure ?? browserCloseFailure;
+  if (unconfirmed) throw new ManagerFixtureCleanupError(originalFailure ?? unconfirmed);
   if (workflowFailed) throw originalFailure;
 }

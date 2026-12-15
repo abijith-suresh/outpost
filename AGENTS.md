@@ -4,7 +4,7 @@ A local Git workspace CLI for coding agents.
 
 ## The Project
 
-Outpost is an agent-first local wrapper for system Git. A user asks an agent to "Create TCK-1234 for pricing-service and user-service"; the agent uses the bundled skill to run one noninteractive command that creates a ticket folder with one new branch and worktree per repository, and the user opens that folder. Agents also check status and remove tickets. Outpost preserves state it cannot prove it owns. Humans can start a local manager UI explicitly.
+Outpost is an agent-first local wrapper for system Git. A user asks an agent to "Create TCK-1234 for pricing-service and user-service"; the agent uses the bundled skill to run one noninteractive command that creates a ticket folder with one new branch and worktree per repository, and the user opens that folder. Agents also check status and remove tickets. Outpost preserves state it cannot prove it owns. Humans start a local manager UI explicitly with `outpost ui`.
 
 ## Non-negotiables
 
@@ -18,7 +18,8 @@ Outpost is an agent-first local wrapper for system Git. A user asks an agent to 
 - Unregistering a repository preserves its storage, branches and objects.
 - Settings apply to future workspaces. Existing roots, membership and guidance stay in place.
 - Version persisted state. Refuse unsupported formats without touching them; no migrations.
-- Keep ordinary CLI commands daemon-free. Start the manager only on explicit foreground invocation.
+- Keep ordinary CLI commands daemon-free. Only an explicit `outpost ui` starts the manager: one on-demand, loopback-only child per home that the CLI returns from once it is ready. It stops on `outpost ui stop` or after idling, never cancels active work to do so, and installs no services or persistent system changes.
+- Keep manager pairing links private and single-use. Never log them, and never trust a recorded PID or port without proof from the running manager.
 - Use system Git. Ship no native dependencies.
 - Support native Windows with canonical path budgets checked before mutation.
 - Add a Changeset for every PR that changes releasable CLI code. Choose the bump by semver.
@@ -33,7 +34,7 @@ Outpost is an agent-first local wrapper for system Git. A user asks an agent to 
 - **Base**. The remote branch a ticket branch starts from: an explicit `--base`, the repository default or the remote HEAD, fetched on create.
 - **Manifest**. The versioned ticket record of the root, branch, members, their bases and starting commits, and member state (pending, active, retained).
 - **Workspace AGENTS.md**. Generated per-workspace guidance with the ticket, member layout and an ownership marker. This repository's agent brief is maintained separately.
-- **Manager**. The foreground, loopback-only browser UI for recorded inventory, repository registration, workspace creation and status checks, and settings. Removal stays in the CLI.
+- **Manager**. The on-demand, loopback-only browser UI for recorded inventory, repository registration, workspace creation and status checks, and settings. Removal stays in the CLI.
 
 ## Issues
 

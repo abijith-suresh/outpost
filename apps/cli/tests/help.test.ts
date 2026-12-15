@@ -34,7 +34,8 @@ describe("command routing", () => {
     const helpText = String(out.mock.calls[0]?.[0]);
     for (const command of ALL_COMMANDS) {
       const escaped = command.path.join(" ").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      expect(helpText.match(new RegExp(`^  ${escaped}(?: |$)`, "gm")), escaped).toHaveLength(1);
+      // The name column is padded, so `ui` does not also match `ui stop`.
+      expect(helpText.match(new RegExp(`^  ${escaped}(?:  |$)`, "gm")), escaped).toHaveLength(1);
     }
   });
 
