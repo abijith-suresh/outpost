@@ -185,7 +185,9 @@ describe("warm daemon CLI runtime", () => {
       ["ui", "stop"],
       ["describe", "--json"],
       ["docs", "overview"],
+      ["update"],
       ["skill", "path"],
+      ["skill", "install"],
       ["wat"],
       ["create", "TCK-1"],
     ]) {

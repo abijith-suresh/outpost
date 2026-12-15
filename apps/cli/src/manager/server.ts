@@ -11,6 +11,8 @@ import * as Effect from "effect/Effect";
 import { ApplicationInvocation, type Invocation } from "../application/context.js";
 import { RecordedInventory } from "../application/inventory.js";
 import { type CliBuildInfo, getCliBuildInfo } from "../build-info.js";
+import { findCommandPrefix } from "../command-spec.js";
+import { commandTokens } from "../early-output.js";
 import { run as runCliProgram } from "../program.js";
 import {
   type CliStreamRequest,
@@ -166,6 +168,20 @@ export async function createManager(
           };
           if (url.pathname === "/control/v1/cli") {
             const payload = parseCliControlRequest(await readJson(request, 512 * 1024));
+            const tokens = commandTokens(payload.argv);
+            const spec = findCommandPrefix(tokens);
+            if (
+              tokens[0] === "update" ||
+              tokens[0] === "skill" ||
+              (spec &&
+                "execution" in spec &&
+                (spec as { execution?: unknown }).execution === "cold")
+            )
+              throw new RequestFailure(
+                400,
+                "invalid-input",
+                "This command must run directly on the cold path."
+              );
             const callerHome = await realpath(selectedHome(payload.env)).catch(() =>
               path.resolve(selectedHome(payload.env))
             );
