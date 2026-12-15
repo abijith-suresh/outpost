@@ -3,9 +3,13 @@ import { statSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { type CliBuildInfo, getCliBuildInfo } from "./build-info.js";
-import { findCommandPrefix, parseCommandInput, requireCommand } from "./command-spec.js";
-import { commandTokens } from "./early-output.js";
-import { reasonDetails } from "./error-reasons.js";
+import {
+  type CommandSpec,
+  commandTokens,
+  findCommandPrefix,
+  parseCommandInput,
+} from "./command-spec.js";
+import { formatFailure, reasonDetails } from "./error-reasons.js";
 import {
   type CliControlOutcome,
   type CliStreamRequest,
@@ -29,32 +33,15 @@ function homeExists(home: string): boolean {
 }
 
 function writeMidRequestError(
-  commandName: string,
+  spec: CommandSpec,
   asJson: boolean,
   onStderr: (chunk: string) => void
 ): void {
   const message =
     "The Outpost background process stopped before the command completed. Preserve state and inspect with outpost status or outpost doctor.";
-  if (asJson) {
-    onStderr(
-      `${JSON.stringify(
-        {
-          ok: false,
-          command: commandName,
-          error: {
-            ...reasonDetails("operation-failed"),
-            code: "OPERATION_FAILED",
-            message,
-          },
-          exitCode: 1,
-        },
-        null,
-        2
-      )}\n`
-    );
-  } else {
-    onStderr(`${message}\n`);
-  }
+  onStderr(
+    `${formatFailure(spec.path.join(" "), spec.failure, reasonDetails("operation-failed"), message, asJson)}\n`
+  );
 }
 
 export type WarmRunOptions = {
@@ -79,12 +66,10 @@ export async function runWarm(
 
   const tokens = commandTokens(argv);
   const spec = findCommandPrefix(tokens);
-  if (!spec) return undefined;
-  const commandName = spec.path.join(" ");
-  if (spec.execution === "cold") return undefined;
+  if (!spec || spec.execution === "cold") return undefined;
 
   try {
-    parseCommandInput(requireCommand(spec.path), tokens.slice(spec.path.length));
+    parseCommandInput(spec, tokens.slice(spec.path.length));
   } catch {
     return undefined;
   }
@@ -199,7 +184,7 @@ export async function runWarm(
         shouldRestartOrSpawn = true;
       } else if (outcome.kind === "aborted") {
         if (!outcome.started || (!isMutation && !outcome.wroteOutput)) return undefined;
-        writeMidRequestError(commandName, asJson, onStderr);
+        writeMidRequestError(spec, asJson, onStderr);
         return 1;
       } else {
         // unresponsive
@@ -217,7 +202,7 @@ export async function runWarm(
       if (cancelledExitCode !== undefined) return cancelledExitCode;
       if (outcome.kind === "exit") return outcome.exitCode;
       if (outcome.kind === "aborted" && outcome.started && (isMutation || outcome.wroteOutput)) {
-        writeMidRequestError(commandName, asJson, onStderr);
+        writeMidRequestError(spec, asJson, onStderr);
         return 1;
       }
       return undefined;

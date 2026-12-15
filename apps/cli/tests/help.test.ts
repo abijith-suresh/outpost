@@ -52,6 +52,7 @@ describe("command routing", () => {
       expect(String(text)).not.toBe(version);
       expect(() => JSON.parse(String(text))).toThrow();
     }
+    expect(String(out.mock.calls[0]?.[0])).toMatch(/^Usage:\n {2}outpost remove <ticket>/);
   });
 
   it("prints the version instead of running a command", async () => {

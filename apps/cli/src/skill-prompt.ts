@@ -1,6 +1,5 @@
 import type { Readable } from "node:stream";
-import { findCommandPrefix } from "./command-spec.js";
-import { commandTokens } from "./early-output.js";
+import { commandTokens, findCommandPrefix } from "./command-spec.js";
 
 export const SKILL_PROMPT = `Install the outpost agent skill so your coding agents know how to use outpost? You'll choose which agents next. [Y/n]`;
 

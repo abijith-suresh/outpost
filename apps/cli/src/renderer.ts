@@ -1,18 +1,7 @@
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
-import type { CommandOutput, JsonErrorEnvelope } from "./types.js";
+import type { CommandOutput } from "./types.js";
 import { compareVersions } from "./version.js";
-
-export function jsonErrorEnvelope(
-  command: string | null,
-  error: JsonErrorEnvelope["error"]
-): string {
-  return JSON.stringify(
-    { ok: false, command, error, exitCode: 1 } satisfies JsonErrorEnvelope,
-    null,
-    2
-  );
-}
 
 function jsonEnvelope(output: CommandOutput): string {
   const exitCode = output.exitCode ?? 0;

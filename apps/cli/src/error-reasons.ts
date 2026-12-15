@@ -1,3 +1,5 @@
+import type { CliErrorCode, JsonErrorEnvelope } from "./types.js";
+
 export const ERROR_REASONS = [
   "lock-held",
   "dirty-worktree",
@@ -95,4 +97,22 @@ export function domainDetails(
     };
   }
   return reasonDetails(fallback);
+}
+
+/** What a failed command prints: the JSON error envelope, or the bare message for people. */
+export function formatFailure(
+  command: string | null,
+  code: CliErrorCode,
+  details: ErrorDetails,
+  message: string,
+  asJson: boolean
+): string {
+  if (!asJson) return message;
+  const envelope: JsonErrorEnvelope = {
+    ok: false,
+    command,
+    error: { ...details, code, message },
+    exitCode: 1,
+  };
+  return JSON.stringify(envelope, null, 2);
 }

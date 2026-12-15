@@ -11,8 +11,7 @@ import * as Effect from "effect/Effect";
 import { ApplicationInvocation, type Invocation } from "../application/context.js";
 import { RecordedInventory } from "../application/inventory.js";
 import { type CliBuildInfo, getCliBuildInfo } from "../build-info.js";
-import { findCommandPrefix } from "../command-spec.js";
-import { commandTokens } from "../early-output.js";
+import { commandTokens, findCommandPrefix } from "../command-spec.js";
 import { run as runCliProgram } from "../program.js";
 import {
   type CliStreamRequest,

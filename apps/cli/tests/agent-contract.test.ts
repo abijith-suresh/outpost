@@ -2,7 +2,15 @@ import { writeFileSync } from "node:fs";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vitest";
-import { CONTRACT_VERSION, parseCommandInput, requireCommand } from "../src/command-spec.ts";
+import {
+  CONTRACT_VERSION,
+  type CommandSpec,
+  findCommand,
+  parseCommandInput,
+} from "../src/command-spec.ts";
+
+const command = (path: string[]) => findCommand(path) as CommandSpec;
+
 import { DescribeResultSchema, describeCommand, ErrorSchema } from "../src/machine-contract.ts";
 import { ResultSchemas } from "../src/result-schemas.ts";
 import { createRemote, path, runCli, setupAfterEach, useHome, version } from "./helpers.ts";
@@ -29,7 +37,7 @@ function capture() {
         output.data
       );
     const name = output.command ?? args.slice(0, 2).join(" ");
-    const jsonSchema = describeCommand(requireCommand(name.split(" "))).outputSchema;
+    const jsonSchema = describeCommand(command(name.split(" "))).outputSchema;
     if (jsonSchema) {
       const validate = new Ajv2020({ strict: true }).compile(jsonSchema);
       expect(validate(output), JSON.stringify(validate.errors)).toBe(true);
@@ -53,16 +61,14 @@ describe("agent command contract", () => {
       network: "none",
       mutation: false,
     });
-    expect(
-      parseCommandInput(requireCommand(["create"]), ["--repo", "a", "T-1", "--repo", "b"])
-    ).toEqual({
+    expect(parseCommandInput(command(["create"]), ["--repo", "a", "T-1", "--repo", "b"])).toEqual({
       arguments: { ticket: ["T-1"] },
       options: { "--repo": ["a", "b"] },
     });
-    expect(() => parseCommandInput(requireCommand(["create"]), ["T-1"])).toThrow("--repo or --tag");
-    expect(() =>
-      parseCommandInput(requireCommand(["remove"]), ["T-1", "--force", "--force"])
-    ).toThrow("only be provided once");
+    expect(() => parseCommandInput(command(["create"]), ["T-1"])).toThrow("--repo or --tag");
+    expect(() => parseCommandInput(command(["remove"]), ["T-1", "--force", "--force"])).toThrow(
+      "only be provided once"
+    );
     const invalid = await run(["create", "T-1", "--repo", "a", "--unknown"], 1);
     expect(invalid.error).toMatchObject({
       code: "INVALID_ARGUMENT",

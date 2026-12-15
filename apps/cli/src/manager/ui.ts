@@ -3,8 +3,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { getCliBuildInfo } from "../build-info.js";
-import { parseCommandInput, requireCommand } from "../command-spec.js";
-import { commandTokens } from "../early-output.js";
+import { type CommandSpec, parseCommandInput } from "../command-spec.js";
 import { type ControlReply, sendControl } from "./control.js";
 import {
   acquireLaunchLock,
@@ -310,16 +309,17 @@ function openBrowser(url: string) {
   });
 }
 
-export async function runUi(argv: readonly string[]): Promise<number> {
-  const positional = commandTokens(argv);
-  const stopping = positional[1] === "stop";
+export async function runUi(
+  spec: CommandSpec,
+  args: readonly string[],
+  asJson: boolean
+): Promise<number> {
+  const stopping = spec.path[1] === "stop";
   try {
-    if (argv.includes("--json")) throw new UiError("outpost ui does not support JSON output.");
-    const tokens = [...argv];
-    for (const word of stopping ? ["ui", "stop"] : ["ui"]) tokens.splice(tokens.indexOf(word), 1);
+    if (asJson) throw new UiError("outpost ui does not support JSON output.");
     let parsed: ReturnType<typeof parseCommandInput>;
     try {
-      parsed = parseCommandInput(requireCommand(stopping ? ["ui", "stop"] : ["ui"]), tokens);
+      parsed = parseCommandInput(spec, args);
     } catch {
       throw new UiError(
         `Usage: outpost ${stopping ? "ui stop" : "ui [--open] [--port <port>]"}. Run outpost help ui.`

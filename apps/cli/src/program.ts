@@ -16,26 +16,23 @@ import { listWorkspaces } from "./application/workspace-list.js";
 import { parseDiscard, removeWorkspace } from "./application/workspace-remove.js";
 import { workspaceStatus } from "./application/workspace-status.js";
 import {
+  commandTokens,
   findCommandPrefix,
   formatCommandUsageLine,
   type ParsedCommandInput,
   parseCommandInput,
-  requireCommand,
 } from "./command-spec.js";
 import { runDocs, runSkillExport, runSkillPath, runSkillShow } from "./commands/guidance.js";
 import { installSkill, removeSkill, skillStatus } from "./commands/skill.js";
 import { runUpdate, updateExitCode } from "./commands/update.js";
-import { commandTokens } from "./early-output.js";
-import { domainDetails, reasonDetails } from "./error-reasons.js";
+import { domainDetails, type ErrorDetails, formatFailure, reasonDetails } from "./error-reasons.js";
 import { WARM_RUNTIME_ENV } from "./manager/runtime.js";
 import { asOutpostError } from "./outpost-error.js";
-import { jsonErrorEnvelope, printCommandOutput } from "./renderer.js";
+import { printCommandOutput } from "./renderer.js";
 import type { CliErrorCode, CommandOutput } from "./types.js";
 
-export { WARM_RUNTIME_ENV };
-
 type Services = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner;
-type Failure = { code: CliErrorCode; error: { message: string } };
+type Failure = { readonly message: string };
 type RouteContext = { version: string; asJson: boolean };
 type Route = (
   input: ParsedCommandInput,
@@ -52,11 +49,10 @@ const arg = (input: ParsedCommandInput, name: string) => input.arguments[name]?.
 
 type Data<C extends CommandOutput["command"]> = Extract<CommandOutput, { command: C }>["data"];
 
-/** Wraps a command's result with its name and the CLI error code for its failures. */
+/** Wraps a command's result with its name. */
 function command<C extends CommandOutput["command"]>(
   name: C,
-  code: CliErrorCode,
-  effect: Effect.Effect<Data<C>, { readonly message: string }, Services>,
+  effect: Effect.Effect<Data<C>, Failure, Services>,
   exitCode?: (data: Data<C>) => 0 | 1
 ): Effect.Effect<CommandOutput, Failure, Services> {
   return effect.pipe(
@@ -68,7 +64,7 @@ function command<C extends CommandOutput["command"]>(
           ...(exitCode ? { exitCode: exitCode(data) } : {}),
         }) as CommandOutput
     ),
-    Effect.mapError((error) => ({ code, error: asOutpostError("operation-failed")(error) }))
+    Effect.mapError(asOutpostError("operation-failed"))
   );
 }
 
@@ -76,7 +72,6 @@ const ROUTES: Record<string, Route> = {
   create: (input) =>
     command(
       "create",
-      "CREATE_FAILED",
       createWorkspace({
         ticket: arg(input, "ticket"),
         repos: values(input, "--repo"),
@@ -89,14 +84,11 @@ const ROUTES: Record<string, Route> = {
       })
     ),
   status: (input) =>
-    command("status", "STATUS_FAILED", workspaceStatus(arg(input, "ticket")), (data) =>
-      data.ready ? 0 : 1
-    ),
-  list: () => command("list", "LIST_FAILED", listWorkspaces()),
+    command("status", workspaceStatus(arg(input, "ticket")), (data) => (data.ready ? 0 : 1)),
+  list: () => command("list", listWorkspaces()),
   remove: (input) =>
     command(
       "remove",
-      "REMOVE_FAILED",
       parseDiscard(values(input, "--discard-branch")).pipe(
         Effect.flatMap((discard) =>
           removeWorkspace({
@@ -113,7 +105,6 @@ const ROUTES: Record<string, Route> = {
   "repo add": (input) =>
     command(
       "repo add",
-      "REPO_ADD_FAILED",
       addRepository({
         source: arg(input, "source"),
         id: value(input, "--id"),
@@ -123,12 +114,10 @@ const ROUTES: Record<string, Route> = {
         dryRun: flag(input, "--dry-run"),
       })
     ),
-  "repo list": (input) =>
-    command("repo list", "REPO_LIST_FAILED", listRepositories(values(input, "--tag"))),
+  "repo list": (input) => command("repo list", listRepositories(values(input, "--tag"))),
   "repo set": (input) =>
     command(
       "repo set",
-      "REPO_SET_FAILED",
       setRepository({
         id: arg(input, "id"),
         base: value(input, "--base"),
@@ -138,18 +127,12 @@ const ROUTES: Record<string, Route> = {
       })
     ),
   "repo remove": (input) =>
-    command(
-      "repo remove",
-      "REPO_REMOVE_FAILED",
-      removeRepository(arg(input, "id"), flag(input, "--dry-run"))
-    ),
-  "config show": () => command("config show", "CONFIG_FAILED", showConfig()),
-  "config set": (input) =>
-    command("config set", "CONFIG_FAILED", setConfig(arg(input, "key"), arg(input, "value"))),
+    command("repo remove", removeRepository(arg(input, "id"), flag(input, "--dry-run"))),
+  "config show": () => command("config show", showConfig()),
+  "config set": (input) => command("config set", setConfig(arg(input, "key"), arg(input, "value"))),
   "guidance preview": (input) =>
     command(
       "guidance preview",
-      "GUIDANCE_FAILED",
       previewGuidance({
         ticket: arg(input, "ticket"),
         repos: values(input, "--repo"),
@@ -159,32 +142,17 @@ const ROUTES: Record<string, Route> = {
         base: value(input, "--base"),
       })
     ),
-  "guidance set": (input) =>
-    command("guidance set", "GUIDANCE_FAILED", setGuidance(arg(input, "file"))),
-  "guidance clear": () => command("guidance clear", "GUIDANCE_FAILED", setGuidance(undefined)),
-  doctor: () =>
-    command("doctor", "DOCTOR_FAILED", runDoctor(), (data) => (data.status === "ok" ? 0 : 1)),
-  docs: (input) =>
-    runDocs(input.arguments.topic?.[0]).pipe(
-      Effect.mapError((error) => ({ code: "GUIDANCE_FAILED" as const, error }))
-    ),
-  "skill show": () =>
-    runSkillShow().pipe(Effect.mapError((error) => ({ code: "GUIDANCE_FAILED" as const, error }))),
+  "guidance set": (input) => command("guidance set", setGuidance(arg(input, "file"))),
+  "guidance clear": () => command("guidance clear", setGuidance(undefined)),
+  doctor: () => command("doctor", runDoctor(), (data) => (data.status === "ok" ? 0 : 1)),
+  docs: (input) => runDocs(input.arguments.topic?.[0]),
+  "skill show": () => runSkillShow(),
   "skill path": () => runSkillPath(),
-  "skill export": (input) =>
-    runSkillExport(arg(input, "directory")).pipe(
-      Effect.mapError((error) => ({ code: "GUIDANCE_FAILED" as const, error }))
-    ),
+  "skill export": (input) => runSkillExport(arg(input, "directory")),
   "skill install": (_input, context) =>
-    command(
-      "skill install",
-      "GUIDANCE_FAILED",
-      installSkill(context.version, { asJson: context.asJson })
-    ),
-  "skill remove": (_input, context) =>
-    command("skill remove", "GUIDANCE_FAILED", removeSkill(context.version)),
-  "skill status": (_input, context) =>
-    command("skill status", "GUIDANCE_FAILED", skillStatus(context.version)),
+    command("skill install", installSkill(context.version, { asJson: context.asJson })),
+  "skill remove": (_input, context) => command("skill remove", removeSkill(context.version)),
+  "skill status": (_input, context) => command("skill status", skillStatus(context.version)),
   update: (input, context) =>
     runUpdate({
       version: context.version,
@@ -199,21 +167,18 @@ const ROUTES: Record<string, Route> = {
             data,
             exitCode: updateExitCode(data),
           }) as CommandOutput<"update">
-      ),
-      Effect.mapError((error) => ({ code: "INVALID_ARGUMENT" as const, error }))
+      )
     ),
 };
 
-function printError(name: string | null, failure: Failure, asJson: boolean): Effect.Effect<number> {
-  return Console.error(
-    asJson
-      ? jsonErrorEnvelope(name, {
-          ...domainDetails(failure.error),
-          code: failure.code,
-          message: failure.error.message,
-        })
-      : failure.error.message
-  ).pipe(Effect.as(1));
+function printError(
+  name: string | null,
+  code: CliErrorCode,
+  details: ErrorDetails,
+  message: string,
+  asJson: boolean
+): Effect.Effect<number> {
+  return Console.error(formatFailure(name, code, details, message, asJson)).pipe(Effect.as(1));
 }
 
 export function run(
@@ -228,13 +193,9 @@ export function run(
     if (!spec || !route)
       return yield* printError(
         null,
-        {
-          code: "UNKNOWN_COMMAND",
-          error: {
-            ...reasonDetails("invalid-arguments"),
-            message: `Unknown command: ${tokens.join(" ")}. Run outpost --help.`,
-          },
-        },
+        "UNKNOWN_COMMAND",
+        reasonDetails("invalid-arguments"),
+        `Unknown command: ${tokens.join(" ")}. Run outpost --help.`,
         asJson
       );
     const name = spec.path.join(" ");
@@ -243,34 +204,27 @@ export function run(
     if (spec.execution === "cold" && process.env[WARM_RUNTIME_ENV] === "1")
       return yield* printError(
         name,
-        {
-          code: name === "update" ? "INVALID_ARGUMENT" : "GUIDANCE_FAILED",
-          error: {
-            ...reasonDetails("operation-failed"),
-            message: `outpost ${name} must run in a fresh outpost process, not inside a warm manager/runtime process. Run outpost ${name} in a terminal instead.`,
-          },
-        },
+        spec.failure,
+        reasonDetails("operation-failed"),
+        `outpost ${name} must run in a fresh outpost process, not inside a warm manager/runtime process. Run outpost ${name} in a terminal instead.`,
         asJson
       );
     let input: ParsedCommandInput;
     try {
-      input = parseCommandInput(requireCommand(spec.path), tokens.slice(spec.path.length));
+      input = parseCommandInput(spec, tokens.slice(spec.path.length));
     } catch (error) {
       return yield* printError(
         name,
-        {
-          code: "INVALID_ARGUMENT",
-          error: {
-            ...reasonDetails("invalid-arguments"),
-            message: `${formatCommandUsageLine(spec)}\n${error instanceof Error ? error.message : String(error)}`,
-          },
-        },
+        "INVALID_ARGUMENT",
+        reasonDetails("invalid-arguments"),
+        `${formatCommandUsageLine(spec)}\n${error instanceof Error ? error.message : String(error)}`,
         asJson
       );
     }
     return yield* route(input, { version, asJson }).pipe(
       Effect.matchEffect({
-        onFailure: (failure) => printError(name, failure, asJson),
+        onFailure: (error) =>
+          printError(name, spec.failure, domainDetails(error), error.message, asJson),
         onSuccess: (output) =>
           printCommandOutput(output, asJson).pipe(Effect.as(output.exitCode ?? 0)),
       })

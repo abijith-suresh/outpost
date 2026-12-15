@@ -1,3 +1,5 @@
+import type { CliErrorCode } from "./types.js";
+
 export interface CommandOption {
   name: string;
   valueName?: string;
@@ -33,6 +35,10 @@ export interface CommandSpec {
    * manager/daemon runtime. Absent means the command may run anywhere.
    */
   execution?: "cold";
+  /** The JSON error code for this command's failures. */
+  failure: CliErrorCode;
+  /** Options of which at least one must be given. */
+  requireOneOf?: readonly string[];
 }
 
 /** Version of the machine contract, independent of the npm package version. */
@@ -73,11 +79,14 @@ const base = {
   network: "none",
   sideEffects: [],
 } as const;
+const cold = { ...base, execution: "cold", failure: "GUIDANCE_FAILED" } as const;
 
 export const ALL_COMMANDS: readonly CommandSpec[] = [
   {
     ...base,
     path: ["create"],
+    failure: "CREATE_FAILED",
+    requireOneOf: ["--repo", "--tag"],
     description:
       "Create a ticket folder with one new branch and worktree per repository, from freshly fetched bases",
     arguments: [argument("ticket", "Ticket identifier, also the folder name")],
@@ -101,17 +110,20 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
   {
     ...base,
     path: ["status"],
+    failure: "STATUS_FAILED",
     description: "Report each member's path, branch, base, HEAD, changes and blockers",
     arguments: [argument("ticket", "Ticket identifier")],
   },
   {
     ...base,
     path: ["list"],
+    failure: "LIST_FAILED",
     description: "List recorded workspaces without running Git",
   },
   {
     ...base,
     path: ["remove"],
+    failure: "REMOVE_FAILED",
     description:
       "Remove a ticket's worktrees and folder; delete branches only when merged into a freshly fetched base or approved",
     arguments: [argument("ticket", "Ticket identifier")],
@@ -137,6 +149,7 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
   {
     ...base,
     path: ["repo", "add"],
+    failure: "REPO_ADD_FAILED",
     description:
       "Register a repository by remote URL, or by a local clone whose remote URL is read; never clones or fetches, and checks that a --base exists on the remote",
     arguments: [argument("source", "https, ssh or file:// URL, or an existing clone path")],
@@ -159,12 +172,14 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
   {
     ...base,
     path: ["repo", "list"],
+    failure: "REPO_LIST_FAILED",
     description: "List registered repositories",
     options: [valued("--tag", "tag", "Only repositories carrying every tag", true)],
   },
   {
     ...base,
     path: ["repo", "set"],
+    failure: "REPO_SET_FAILED",
     description: "Change a repository's default base or tags for future workspaces",
     arguments: [argument("id", "Repository id")],
     options: [
@@ -180,6 +195,7 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
   {
     ...base,
     path: ["repo", "remove"],
+    failure: "REPO_REMOVE_FAILED",
     description: "Unregister an unused repository; its store, branches and objects are kept",
     arguments: [argument("id", "Repository id")],
     options: [DRY_RUN],
@@ -190,11 +206,13 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
   {
     ...base,
     path: ["config", "show"],
+    failure: "CONFIG_FAILED",
     description: "Show configuration and state file paths",
   },
   {
     ...base,
     path: ["config", "set"],
+    failure: "CONFIG_FAILED",
     description: "Set worktreesRoot for future workspaces; existing workspaces stay where they are",
     arguments: [argument("key", "worktreesRoot"), argument("value", "Absolute directory path")],
     mutation: true,
@@ -203,6 +221,8 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
   {
     ...base,
     path: ["guidance", "preview"],
+    failure: "GUIDANCE_FAILED",
+    requireOneOf: ["--repo", "--tag"],
     description: "Render the workspace AGENTS.md a create would write, without writing",
     arguments: [argument("ticket", "Ticket identifier")],
     options: [...SELECTION, ...BRANCH],
@@ -210,6 +230,7 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
   {
     ...base,
     path: ["guidance", "set"],
+    failure: "GUIDANCE_FAILED",
     description: "Read extra AGENTS.md instructions for future workspaces from a UTF-8 file",
     arguments: [argument("file", "UTF-8 file, at most 65536 bytes")],
     mutation: true,
@@ -218,6 +239,7 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
   {
     ...base,
     path: ["guidance", "clear"],
+    failure: "GUIDANCE_FAILED",
     description: "Clear extra instructions for future workspaces",
     mutation: true,
     sideEffects: ["configuration"],
@@ -225,63 +247,58 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
   {
     ...base,
     path: ["doctor"],
+    failure: "DOCTOR_FAILED",
     description: "Report Git, state, repository store and workspace record health",
   },
   {
-    ...base,
+    ...cold,
     path: ["docs"],
     description: "Read bundled offline guidance",
     arguments: [argument("topic", "overview, commands, recovery or schemas", false)],
-    execution: "cold",
   },
   {
-    ...base,
+    ...cold,
     path: ["skill", "show"],
     description: "Read the bundled Outpost agent skill",
-    execution: "cold",
   },
   {
-    ...base,
+    ...cold,
     path: ["skill", "path"],
     description: "Locate installed skill, reference, man and schema assets",
-    execution: "cold",
   },
   {
-    ...base,
+    ...cold,
     path: ["skill", "export"],
     description: "Copy the skill to a new outpost folder in a directory, without overwriting",
     arguments: [argument("directory", "Parent directory for a new outpost skill folder")],
     mutation: true,
-    execution: "cold",
     sideEffects: ["exported-guidance"],
   },
   {
-    ...base,
+    ...cold,
     path: ["skill", "install"],
     description: "Install the bundled agent skill for the agents you pick",
     mutation: true,
     network: "fetch",
-    execution: "cold",
     sideEffects: ["configuration", "user-agent-skill"],
   },
   {
-    ...base,
+    ...cold,
     path: ["skill", "remove"],
     description: "Remove the installed agent skill for the agents you picked",
     mutation: true,
     network: "fetch",
-    execution: "cold",
     sideEffects: ["configuration", "user-agent-skill"],
   },
   {
-    ...base,
+    ...cold,
     path: ["skill", "status"],
     description: "Report whether the agent skill is installed and the stored choice",
-    execution: "cold",
   },
   {
-    ...base,
+    ...cold,
     path: ["update"],
+    failure: "INVALID_ARGUMENT",
     description: "Update the global npm installation, stopping the manager UI first",
     options: [
       valued(
@@ -293,29 +310,29 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
     ],
     mutation: true,
     network: "fetch",
-    execution: "cold",
     sideEffects: ["stops-loopback-manager", "global-package"],
   },
   {
-    ...base,
+    ...cold,
     path: ["describe"],
+    failure: "INVALID_ARGUMENT",
     description: "Show machine-readable command specifications",
     arguments: [{ ...argument("command", "Command path to describe", false), repeatable: true }],
-    execution: "cold",
   },
   {
-    ...base,
+    ...cold,
     path: ["help"],
+    failure: "INVALID_ARGUMENT",
     description: "Show this help output",
     arguments: [
       { ...argument("command", "Command path to show help for", false), repeatable: true },
     ],
     json: false,
-    execution: "cold",
   },
   {
-    ...base,
+    ...cold,
     path: ["ui"],
+    failure: "INVALID_ARGUMENT",
     description:
       "Start or reconnect to the local manager UI for humans, give a one-time private link, then return",
     options: [
@@ -323,21 +340,19 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
       option("--open", "Open the link in your browser instead of printing it"),
     ],
     json: false,
-    execution: "cold",
     sideEffects: ["on-demand-loopback-manager"],
   },
   {
-    ...base,
+    ...cold,
     path: ["ui", "stop"],
+    failure: "INVALID_ARGUMENT",
     description: "Stop the local manager UI after its active action finishes",
     json: false,
-    execution: "cold",
     sideEffects: ["stops-loopback-manager"],
   },
 ];
 
 export function findCommand(path: readonly string[]): CommandSpec | undefined {
-  if (path.length === 0) return undefined;
   return ALL_COMMANDS.find(
     (spec) => spec.path.length === path.length && spec.path.every((seg, i) => seg === path[i])
   );
@@ -352,6 +367,11 @@ export function findCommandPrefix(path: readonly string[]): CommandSpec | undefi
     if (matches && (!match || spec.path.length > match.path.length)) match = spec;
   }
   return match;
+}
+
+/** Command words and arguments, without the global flags. */
+export function commandTokens(argv: readonly string[]): string[] {
+  return argv.filter((arg) => arg !== "--json" && arg !== "--help" && arg !== "--version");
 }
 
 function formatArgumentUsage(argument: CommandArgument): string {
@@ -483,20 +503,14 @@ export function parseCommandInput(
     offset += values.length;
   }
   if (offset < positional.length) throw new Error("Unexpected positional argument.");
-  const name = spec.path.join(" ");
-  if (
-    (name === "create" || name === "guidance preview") &&
-    !("--repo" in options) &&
-    !("--tag" in options)
-  )
-    throw new Error("At least one --repo or --tag is required.");
+  if (spec.requireOneOf && !spec.requireOneOf.some((name) => name in options))
+    throw new Error(`At least one ${spec.requireOneOf.join(" or ")} is required.`);
   return { arguments: commandArguments, options };
 }
 
 /** JSON Schema of the normalized arguments/options accepted by parseCommandInput. */
 export function commandInputSchema(spec: CommandSpec) {
   const stringArray = { type: "array", items: { type: "string", minLength: 1 }, minItems: 1 };
-  const name = spec.path.join(" ");
   return {
     type: "object",
     additionalProperties: false,
@@ -528,23 +542,17 @@ export function commandInputSchema(spec: CommandSpec) {
               : { const: true },
           ])
         ),
-        ...(name === "create" || name === "guidance preview"
+        ...(spec.requireOneOf
           ? {
-              anyOf: [
-                { properties: { "--repo": {} }, required: ["--repo"] },
-                { properties: { "--tag": {} }, required: ["--tag"] },
-              ],
+              anyOf: spec.requireOneOf.map((name) => ({
+                properties: { [name]: {} },
+                required: [name],
+              })),
             }
           : {}),
       },
     },
   };
-}
-
-export function requireCommand(path: readonly string[]): CommandSpec {
-  const spec = findCommand(path);
-  if (!spec) throw new Error(`Command missing from registry: ${path.join(" ")}`);
-  return spec;
 }
 
 export function describeCommandMetadata(spec: CommandSpec) {
