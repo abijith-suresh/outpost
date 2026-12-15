@@ -20,5 +20,9 @@ export const SCHEMA_ASSET_SHA256: Readonly<Record<string, string>> = {
   "skill-show.output.json": "45e644782f5137386882d0d3b57c71567863ddcb8232a779f2febfa9bf9ef64f",
   "skill-path.output.json": "f21e618b53cfe551695545fca805792562541be2c545867da65464e2efad5fea",
   "skill-export.output.json": "3ee8d657da4ce34464aff70d4e2667e9e805749a9e103c21f11ceb2305cb2267",
-  "describe.output.json": "f385d7f855b1cdc1c9e4250f9b6ed2bfe85541a19be1d719f083fd21a6a16490",
+  "skill-install.output.json": "7c8d717050b0628cf6a17be8ef240f9eaca36dc6a2bb29aaec8643c631210c30",
+  "skill-remove.output.json": "e22508d2ee7c530d5ffdedbb1e430fadf3631652a4f0336ff218277e7bac2ad0",
+  "skill-status.output.json": "dfdf82b9c834124831c228bedbb241e563fe99cd10792d09bc61e67378f0f7bf",
+  "update.output.json": "d2445f8c04b4f2b2e695c2597f030fea7e27650fa685f764411013c0afb0d543",
+  "describe.output.json": "0e08ab99b129fd9fbf39b1ba205299cc695a5e09582b0d74e925e902919421cf",
 };

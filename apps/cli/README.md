@@ -17,13 +17,14 @@ this workflow. Older releases on `latest` use a different workspace format.
 npm install -g @abijith-suresh/outpost@dev
 ```
 
+On first run, it offers to install the agent skill (or run `outpost skill install`). Update with `outpost update`.
+
 If PowerShell blocks script shims, use `npm.cmd` and `outpost.cmd`.
 
-Give your agent the example above with your ticket and repository names. On the
-first request, add this instruction.
-
-> Read the skill at the path returned by `outpost skill path --json`. Check for
-> an existing ticket first. Ask me for any missing repository URLs.
+Give your agent the example above with your ticket and repository names. With
+the agent skill installed, your agent already knows the workflow: it checks
+for an existing ticket first and asks you for any missing repository URLs.
+Check the installed copy any time with `outpost skill status`.
 
 You can also register repositories in the local manager with `outpost ui --open`. It
 opens your browser and returns; `outpost ui stop` stops the manager.
@@ -35,6 +36,8 @@ Set `OUTPOST_HOME` to a fresh directory and register your repositories there.
 
 For a reusable copy, `outpost skill export <directory>` creates an `outpost`
 folder inside your agent’s skills directory. It refuses to overwrite a copy.
-The installed skill follows CLI upgrades automatically. Exported copies do not.
+`outpost update` refreshes the installed skill to match the new CLI version;
+exported copies do not follow upgrades. Remove the installed skill with
+`outpost skill remove`.
 
 [Agent skill](https://github.com/abijith-suresh/outpost/blob/main/apps/cli/skills/outpost/SKILL.md) · [Command reference](https://github.com/abijith-suresh/outpost/blob/main/apps/cli/skills/outpost/references/commands.md) · [Storage and recovery](https://github.com/abijith-suresh/outpost/blob/main/apps/cli/workspaces.md) · [Contributing](https://github.com/abijith-suresh/outpost/blob/main/CONTRIBUTING.md)

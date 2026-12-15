@@ -343,6 +343,72 @@ Options:
   \-\-json  Output as JSON
 .fi
 Network: none.
+.SS skill install
+.nf
+Usage:
+  outpost skill install [\-\-json]
+
+Install the bundled agent skill for the agents you pick
+
+  mutation: true
+  network: fetch
+  execution: cold
+  json output: yes
+
+Options:
+  \-\-json  Output as JSON
+.fi
+Network: fetch.
+.SS skill remove
+.nf
+Usage:
+  outpost skill remove [\-\-json]
+
+Remove the installed agent skill for the agents you picked
+
+  mutation: true
+  network: fetch
+  execution: cold
+  json output: yes
+
+Options:
+  \-\-json  Output as JSON
+.fi
+Network: fetch.
+.SS skill status
+.nf
+Usage:
+  outpost skill status [\-\-json]
+
+Report whether the agent skill is installed and the stored choice
+
+  mutation: false
+  network: none
+  execution: cold
+  json output: yes
+
+Options:
+  \-\-json  Output as JSON
+.fi
+Network: none.
+.SS update
+.nf
+Usage:
+  outpost update [\-\-channel <channel>] [\-\-check] [\-\-json]
+
+Update the global npm installation, stopping the manager UI first
+
+  mutation: true
+  network: fetch
+  execution: cold
+  json output: yes
+
+Options:
+  \-\-channel <channel>  Update channel (default: inferred from the installed version)
+  \-\-check  Only report the available update; change nothing
+  \-\-json  Output as JSON
+.fi
+Network: fetch.
 .SS describe
 .nf
 Usage:
@@ -408,6 +474,6 @@ Registration never clones or fetches and stores no credentials. Create checks ev
 .SH EXIT STATUS
 0 means success. 1 means an error on stderr, or a not-ready, blocked, partial or unhealthy result on stdout. Inspect structured results before retrying.
 .SH ENVIRONMENT
-OUTPOST_HOME selects the state home, default ~/.outpost. OUTPOST_GIT_TIMEOUT_MS sets the Git timeout in milliseconds.
+OUTPOST_HOME selects the state home, default ~/.outpost. OUTPOST_GIT_TIMEOUT_MS sets the Git timeout in milliseconds. OUTPOST_NO_SKILL_PROMPT=1 (or true/yes) suppresses the first-run agent skill prompt.
 .SH OFFLINE GUIDANCE
 Use outpost docs, outpost docs recovery, outpost skill show, or outpost skill path \-\-json.

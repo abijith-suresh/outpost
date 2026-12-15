@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -366,7 +367,7 @@ try {
   assertSuccess(discovery, "installed describe");
   const contract = JSON.parse(discovery.stdout).data;
   assert.equal(contract.cliVersion, version);
-  assert.equal(contract.contractVersion, "6.1.0");
+  assert.equal(contract.contractVersion, schemaIndex.contractVersion);
   assert.equal(contract.network, "fetch");
   assert.ok(contract.inputSchema.properties.options.properties["--offline"]);
   assert.ok(contract.outputSchema.anyOf.length >= 2);
@@ -410,6 +411,111 @@ try {
   assert.equal(refusedAdd.status, 1);
   assert.equal(JSON.parse(refusedAdd.stderr).error.reason, "unsupported-state");
   assert.equal(readFileSync(join(outpostHome, "repos.json"), "utf8"), oldRegistry);
+
+  console.log("Test: installed skill install/status/remove with the real Skills CLI");
+  {
+    const skillHome = join(smokeRoot, "skill-home");
+    const skillUserHome = join(smokeRoot, "user-home");
+    mkdirSync(skillHome, { recursive: true });
+    mkdirSync(skillUserHome, { recursive: true });
+    // Seed the agent the user picked earlier; Codex reads ~/.agents/skills,
+    // so the non-interactive install stays deterministic with `-y --agent codex`.
+    writeFileSync(
+      join(skillHome, "preferences.json"),
+      JSON.stringify({
+        skill: {
+          choice: "declined",
+          version,
+          at: new Date().toISOString(),
+          agents: ["codex"],
+        },
+      }) + "\n"
+    );
+    const skillEnv = {
+      OUTPOST_HOME: skillHome,
+      HOME: skillUserHome,
+      USERPROFILE: skillUserHome,
+    };
+    const skillInstallResult = runInstalled(["skill", "install", "--json"], skillEnv);
+    assertSuccess(skillInstallResult, "installed skill install");
+    const skillInstallOutput = JSON.parse(skillInstallResult.stdout);
+    validateInstalled("skill install", skillInstallOutput);
+    assert.equal(skillInstallOutput.data.installed, true);
+    assert.deepEqual(skillInstallOutput.data.agents, ["codex"]);
+    assert.equal(skillInstallOutput.data.matchesBundled, true);
+    const skillStatusResult = runInstalled(["skill", "status", "--json"], skillEnv);
+    assertSuccess(skillStatusResult, "installed skill status");
+    const skillStatusOutput = JSON.parse(skillStatusResult.stdout);
+    validateInstalled("skill status", skillStatusOutput);
+    assert.equal(skillStatusOutput.data.installed, true);
+    assert.equal(skillStatusOutput.data.matchesBundled, true);
+    const skillRemoveResult = runInstalled(["skill", "remove", "--json"], skillEnv);
+    assertSuccess(skillRemoveResult, "installed skill remove");
+    const skillRemoveOutput = JSON.parse(skillRemoveResult.stdout);
+    validateInstalled("skill remove", skillRemoveOutput);
+    assert.equal(skillRemoveOutput.data.installed, false);
+    assert.deepEqual(skillRemoveOutput.data.agents, []);
+    const skillStatusAfterResult = runInstalled(["skill", "status", "--json"], skillEnv);
+    assertSuccess(skillStatusAfterResult, "installed skill status after remove");
+    assert.equal(JSON.parse(skillStatusAfterResult.stdout).data.installed, false);
+  }
+
+  console.log("Test: installed update --check with stubbed npm");
+  {
+    const stubBin = join(smokeRoot, "stub-bin");
+    mkdirSync(stubBin, { recursive: true });
+    writeFileSync(
+      join(stubBin, "fake.mjs"),
+      [
+        "import { appendFileSync } from 'node:fs';",
+        "const args = process.argv.slice(2);",
+        "appendFileSync(process.env.OUTPOST_SMOKE_STUB_RECORD, JSON.stringify(args) + '\\n');",
+        "if (args[0] === 'view') { console.log(process.env.OUTPOST_SMOKE_STUB_VIEW); process.exit(0); }",
+        "if (args[0] === 'root') { console.log(process.env.OUTPOST_SMOKE_STUB_ROOT); process.exit(0); }",
+        "console.error('stub npm install must not run during --check'); process.exit(9);",
+        "",
+      ].join("\n")
+    );
+    if (process.platform === "win32") {
+      for (const tool of ["npm", "npx"])
+        writeFileSync(join(stubBin, `${tool}.cmd`), `@echo off\r\nnode "%~dp0fake.mjs" %*\r\n`);
+    } else {
+      for (const tool of ["npm", "npx"]) {
+        const shim = join(stubBin, tool);
+        writeFileSync(shim, `#!/bin/sh\nexec node "$(dirname "$0")/fake.mjs" "$@"\n`);
+        chmodSync(shim, 0o755);
+      }
+    }
+    const stubRecord = join(smokeRoot, "stub-record.ndjson");
+    const updateCheckEnv = {
+      OUTPOST_HOME: join(smokeRoot, "update-home"),
+      PATH: `${stubBin};${process.env.PATH ?? ""}`,
+      OUTPOST_SMOKE_STUB_VIEW: version,
+      OUTPOST_SMOKE_STUB_ROOT: globalRootResult.stdout.trim(),
+      OUTPOST_SMOKE_STUB_RECORD: stubRecord,
+    };
+    if (process.platform !== "win32") updateCheckEnv.PATH = `${stubBin}:${process.env.PATH ?? ""}`;
+    const updateCheckResult = runInstalled(["update", "--check", "--json"], updateCheckEnv);
+    assertSuccess(updateCheckResult, "installed update --check with stubbed npm");
+    const updateCheckOutput = JSON.parse(updateCheckResult.stdout);
+    validateInstalled("update", updateCheckOutput);
+    assert.equal(updateCheckOutput.data.check, true);
+    assert.equal(updateCheckOutput.data.from, version);
+    assert.equal(updateCheckOutput.data.installMethod, "global-npm");
+    assert.equal(updateCheckOutput.data.updateAvailable, false);
+    const stubCalls = readFileSync(stubRecord, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.ok(
+      stubCalls.some((args) => args[0] === "view"),
+      JSON.stringify(stubCalls)
+    );
+    assert.ok(
+      stubCalls.some((args) => args[0] === "root"),
+      JSON.stringify(stubCalls)
+    );
+  }
 
   console.log("Test: installed managed ticket workflow");
   verifyManagedWorkflow({ runInstalled, validateInstalled, smokeRoot });

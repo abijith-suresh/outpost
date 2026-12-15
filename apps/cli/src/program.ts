@@ -23,15 +23,24 @@ import {
   requireCommand,
 } from "./command-spec.js";
 import { runDocs, runSkillExport, runSkillPath, runSkillShow } from "./commands/guidance.js";
+import { installSkill, removeSkill, skillStatus } from "./commands/skill.js";
+import { runUpdate, updateExitCode } from "./commands/update.js";
 import { commandTokens } from "./early-output.js";
 import { domainDetails, reasonDetails } from "./error-reasons.js";
 import { asOutpostError } from "./outpost-error.js";
 import { jsonErrorEnvelope, printCommandOutput } from "./renderer.js";
 import type { CliErrorCode, CommandOutput } from "./types.js";
 
+/** Set by warm manager/runtime children; cold-only commands refuse under it. */
+export const WARM_RUNTIME_ENV = "OUTPOST_WARM_RUNTIME";
+
 type Services = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner;
 type Failure = { code: CliErrorCode; error: { message: string } };
-type Route = (input: ParsedCommandInput) => Effect.Effect<CommandOutput, Failure, Services>;
+type RouteContext = { version: string; asJson: boolean };
+type Route = (
+  input: ParsedCommandInput,
+  context: RouteContext
+) => Effect.Effect<CommandOutput, Failure, Services>;
 
 const values = (input: ParsedCommandInput, name: string) => {
   const option = input.options[name];
@@ -166,6 +175,33 @@ const ROUTES: Record<string, Route> = {
     runSkillExport(arg(input, "directory")).pipe(
       Effect.mapError((error) => ({ code: "GUIDANCE_FAILED" as const, error }))
     ),
+  "skill install": (_input, context) =>
+    command(
+      "skill install",
+      "GUIDANCE_FAILED",
+      installSkill(context.version, { asJson: context.asJson })
+    ),
+  "skill remove": (_input, context) =>
+    command("skill remove", "GUIDANCE_FAILED", removeSkill(context.version)),
+  "skill status": (_input, context) =>
+    command("skill status", "GUIDANCE_FAILED", skillStatus(context.version)),
+  update: (input, context) =>
+    runUpdate({
+      version: context.version,
+      channel: value(input, "--channel"),
+      check: flag(input, "--check"),
+      asJson: context.asJson,
+    }).pipe(
+      Effect.map(
+        (data) =>
+          ({
+            command: "update",
+            data,
+            exitCode: updateExitCode(data),
+          }) as CommandOutput<"update">
+      ),
+      Effect.mapError((error) => ({ code: "INVALID_ARGUMENT" as const, error }))
+    ),
 };
 
 function printError(name: string | null, failure: Failure, asJson: boolean): Effect.Effect<number> {
@@ -182,7 +218,7 @@ function printError(name: string | null, failure: Failure, asJson: boolean): Eff
 
 export function run(
   argv: readonly string[],
-  _version: string
+  version: string
 ): Effect.Effect<number, never, Services> {
   return Effect.gen(function* () {
     const asJson = argv.includes("--json");
@@ -202,6 +238,18 @@ export function run(
         asJson
       );
     const name = spec.path.join(" ");
+    if (spec.execution === "cold" && process.env[WARM_RUNTIME_ENV] === "1")
+      return yield* printError(
+        name,
+        {
+          code: name === "update" ? "INVALID_ARGUMENT" : "GUIDANCE_FAILED",
+          error: {
+            ...reasonDetails("operation-failed"),
+            message: `outpost ${name} must run in a fresh outpost process, not inside a warm manager/runtime process. Run outpost ${name} in a terminal instead.`,
+          },
+        },
+        asJson
+      );
     let input: ParsedCommandInput;
     try {
       input = parseCommandInput(requireCommand(spec.path), tokens.slice(spec.path.length));
@@ -218,7 +266,7 @@ export function run(
         asJson
       );
     }
-    return yield* route(input).pipe(
+    return yield* route(input, { version, asJson }).pipe(
       Effect.matchEffect({
         onFailure: (failure) => printError(name, failure, asJson),
         onSuccess: (output) =>

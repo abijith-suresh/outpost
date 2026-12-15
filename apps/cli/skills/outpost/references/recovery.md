@@ -82,6 +82,41 @@ Remove what is unwanted with Git, or move it aside. Then
 `outpost remove <ticket> --json` drops the member once neither exists. A crash can
 also leave the home lock behind; see `lock-held`.
 
+## Updates refused or failed
+
+`update` returns its outcome as data: a refused or failed update has
+`ok: false`, exit 1 and a `code` in `data` (`--check` exits 0 unless the
+lookup failed, and a failed skill refresh after a successful update is a
+warning with exit 0). It changes nothing beyond what the code says, and
+`data.managerStopped` says whether the manager UI was stopped.
+
+- `no-stable-release`: the channel target is a placeholder (`0.0.0` or
+  `0.0.0-...`); no usable release exists on that channel yet.
+- `downgrade`: the target is older than the installed version and no
+  explicit `--channel` asked for it. Run `outpost update --check --json` to
+  see the versions, or pass `--channel dev|stable` to switch deliberately.
+- `unsupported-install`: this binary is not a global npm install (npx, a local
+  checkout, pnpm, bun or yarn). Install the exact version instead:
+  `npm install -g @abijith-suresh/outpost@<data.to>`. Never use sudo.
+- `update-check-failed`: the registry lookup failed. Check the network and
+  npm configuration, then retry.
+- `manager-stop-failed`: the manager UI could not be stopped cleanly (it is
+  still finishing an active action, or did not answer). Nothing was
+  installed. Stop it with Ctrl+C there, then run update again.
+- `install-failed`: npm did not install the target. The message says whether
+  the UI was stopped (and restarted when the previous binary still answers).
+  Recovery: `npm install -g @abijith-suresh/outpost@<data.from>`.
+- `verify-failed`: the new files landed (`updated: true`) but the installed
+  binary did not report the target version. Recovery:
+  `npm install -g @abijith-suresh/outpost@<data.to>`.
+- `skill-refresh-failed`: the CLI updated but the agent skill did not; the
+  update itself succeeded. Run `outpost skill install --json`.
+
+The first-run skill prompt is skipped for agents and scripts. In a human
+terminal it appears once after a successful command; declining stores the
+choice, but a timed-out or unanswered prompt stores nothing and may be
+offered again on a later run. `OUTPOST_NO_SKILL_PROMPT=1` suppresses it.
+
 ## Data from earlier releases
 
 Outpost reads only its current config (version 4), registry (version 5) and
