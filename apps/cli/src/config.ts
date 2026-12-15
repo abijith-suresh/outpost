@@ -4,6 +4,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { invocation } from "./application/context.js";
+import { selectedHome } from "./home.js";
 import { acquireHomeLock } from "./mutation-lock.js";
 import {
   AbsolutePathSchema,
@@ -15,7 +16,6 @@ import {
 import { asOutpostError, type OutpostError, outpostError } from "./outpost-error.js";
 import { writeJsonFileAtomic } from "./store.js";
 
-export const OUTPOST_HOME_ENV = "OUTPOST_HOME";
 export const CONFIG_VERSION = 4;
 export const REGISTRY_VERSION = 5;
 
@@ -97,14 +97,9 @@ export function validateExtraInstructions(value: string): Effect.Effect<void, Ou
 }
 
 export function resolveOutpostHome() {
-  return Effect.gen(function* () {
-    const path = yield* Path.Path;
-    const selected = yield* invocation;
-    if (Option.isSome(selected)) return selected.value.home;
-    const configured = process.env[OUTPOST_HOME_ENV];
-    if (configured) return path.resolve(configured);
-    return path.resolve(process.env.HOME ?? process.env.USERPROFILE ?? process.cwd(), ".outpost");
-  });
+  return Effect.map(invocation, (selected) =>
+    Option.isSome(selected) ? selected.value.home : selectedHome()
+  );
 }
 
 export type HomePaths = { home: string; configFile: string; registryFile: string };

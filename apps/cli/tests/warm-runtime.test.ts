@@ -10,6 +10,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { getCliBuildInfo } from "../src/build-info.ts";
 import { ALL_COMMANDS, type CommandSpec } from "../src/command-spec.ts";
 import { PACKAGE_NAME, runUpdate } from "../src/commands/update.ts";
+import { selectedHome } from "../src/home.ts";
 import {
   controlProof,
   newControlKey,
@@ -945,6 +946,13 @@ process.exit(1);
     expect(typeof state).toBe("object");
     if (typeof state === "object") pids.add(state.pid);
   }, 30_000);
+
+  it("treats an empty OUTPOST_HOME as unset on every path", () => {
+    const user = path.join(os.tmpdir(), "user");
+    expect(selectedHome({ OUTPOST_HOME: "", HOME: user }, "/caller")).toBe(
+      path.join(user, ".outpost")
+    );
+  });
 
   it("gives identical first-run skill prompt behaviour on warm and cold runs", async () => {
     // Spawn the real binary entry point behind a faked TTY (stdin/stdout are

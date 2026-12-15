@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import { readSkillPreference } from "../config.js";
+import { selectedHome } from "../home.js";
 import {
   type CapturedProcess,
   runBinaryCaptured,
@@ -222,7 +223,7 @@ export function runUpdate(request: UpdateRequest) {
       > => {
         try {
           const ui = await import("../manager/ui.js");
-          return { outcome: await ui.stopManager(request.home ?? ui.selectedHome()) };
+          return { outcome: await ui.stopManager(request.home ?? selectedHome()) };
         } catch (error) {
           return { error: error instanceof Error ? error.message : String(error) };
         }
@@ -272,7 +273,7 @@ export function runUpdate(request: UpdateRequest) {
           relaunched = yield* Effect.tryPromise({
             try: async () => {
               const ui = await import("../manager/ui.js");
-              await ui.ensureManager(request.home ?? ui.selectedHome(), 0);
+              await ui.ensureManager(request.home ?? selectedHome(), 0);
               return true;
             },
             catch: () => new Error("manager relaunch failed"),

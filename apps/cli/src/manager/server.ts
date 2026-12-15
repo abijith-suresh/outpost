@@ -4,7 +4,6 @@ import { realpath } from "node:fs/promises";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import path from "node:path";
 import { Writable } from "node:stream";
-import { StringDecoder } from "node:string_decoder";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -12,6 +11,7 @@ import { ApplicationInvocation, type Invocation } from "../application/context.j
 import { RecordedInventory } from "../application/inventory.js";
 import { type CliBuildInfo, getCliBuildInfo } from "../build-info.js";
 import { commandTokens, findCommandPrefix } from "../command-spec.js";
+import { selectedHome } from "../home.js";
 import { run as runCliProgram } from "../program.js";
 import {
   type CliStreamRequest,
@@ -22,7 +22,6 @@ import {
 } from "./control.js";
 import { ManagerOperations } from "./operations.js";
 import { RemoteBranchListings } from "./remote-branches.js";
-import { selectedHome, WARM_RUNTIME_ENV } from "./runtime.js";
 import {
   ManagerSession,
   parseJsonBytes,
@@ -45,6 +44,11 @@ export type ManagerOptions = {
 };
 
 const UUID_PATTERN = /^[0-9a-f-]{36}$/;
+/** Control bodies are read in full before their MAC is checked, so each route bounds them. */
+const CONTROL_BODY_LIMITS: Record<string, number> = {
+  "/control/v1/cli": 512 * 1024,
+  "/control/v1/cli-cancel": 256,
+};
 
 function parseCliControlRequest(raw: unknown): CliStreamRequest {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw))
@@ -65,7 +69,6 @@ function parseCliControlRequest(raw: unknown): CliStreamRequest {
     throw new RequestFailure(400, "invalid-input", "Invalid CLI request.");
   const env: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(value.env as Record<string, unknown>)) {
-    if (k === WARM_RUNTIME_ENV) continue;
     if (typeof v === "string") env[k] = v;
     else if (v !== undefined)
       throw new RequestFailure(400, "invalid-input", "Invalid CLI environment.");
@@ -100,12 +103,11 @@ export async function createManager(
   const home = await realpath(context.home).catch(() => path.resolve(context.home));
   const cliInfo = options.cliInfo ?? getCliBuildInfo();
   const inventory = new RecordedInventory(home);
-  const pinnedEnv = { ...context.environment };
-  delete pinnedEnv[WARM_RUNTIME_ENV];
-  const pinned = { ...context, home, environment: Object.freeze(pinnedEnv) };
+  const pinned = { ...context, home };
   const operations = new ManagerOperations(inventory, pinned);
   const branchListings = new RemoteBranchListings(inventory, pinned);
   const activeCli = new Map<string, { abort: AbortController; done: Promise<void> }>();
+  const active = () => operations.busy || activeCli.size > 0;
   let origin = "";
   let session: ManagerSession;
   let draining = false;
@@ -137,6 +139,90 @@ export async function createManager(
         server.closeIdleConnections();
       });
     })());
+  /** Runs one CLI command and streams its output as signed, sequenced NDJSON frames. */
+  const streamCli = async (
+    payload: CliStreamRequest,
+    response: ServerResponse,
+    key: ControlKey,
+    nonce: string
+  ) => {
+    touch();
+    const abort = new AbortController();
+    let resolveDone!: () => void;
+    const done = new Promise<void>((resolve) => {
+      resolveDone = resolve;
+    });
+    activeCli.set(payload.requestId, { abort, done });
+    response.on("close", () => {
+      if (!response.writableFinished) abort.abort();
+    });
+    response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8" });
+    response.flushHeaders();
+    let seq = 0;
+    const sendFrame = (
+      frame:
+        | { type: "start" }
+        | { type: "stdout" | "stderr"; data: string }
+        | { type: "exit"; exitCode: number }
+    ) => {
+      if (response.destroyed || response.writableEnded) return;
+      const current = seq++;
+      const signedPayload =
+        frame.type === "start" ? "" : frame.type === "exit" ? String(frame.exitCode) : frame.data;
+      const mac = controlFrameProof(key, nonce, current, frame.type, signedPayload);
+      response.write(`${JSON.stringify({ seq: current, ...frame, mac })}\n`);
+    };
+    // Console writes strings, so frames carry whole characters.
+    const streamFor = (type: "stdout" | "stderr") =>
+      new Writable({
+        decodeStrings: false,
+        write(data: string, _encoding, callback) {
+          sendFrame({ type, data });
+          callback();
+        },
+      });
+    const stdout = streamFor("stdout");
+    const stderr = streamFor("stderr");
+    const colorMode =
+      payload.env.NO_COLOR !== undefined && payload.env.NO_COLOR !== ""
+        ? false
+        : payload.env.FORCE_COLOR !== undefined &&
+            payload.env.FORCE_COLOR !== "" &&
+            payload.env.FORCE_COLOR !== "0"
+          ? true
+          : payload.tty.stdoutIsTTY;
+    const cliInvocation: Invocation = {
+      home: selectedHome(payload.env),
+      cwd: payload.cwd,
+      environment: Object.freeze({ ...payload.env }),
+    };
+    sendFrame({ type: "start" });
+    let exitCode = 1;
+    try {
+      exitCode = await Effect.runPromise(
+        runCliProgram(payload.argv, cliInfo.version).pipe(
+          Effect.provideService(Console.Console, new NodeConsole({ stdout, stderr, colorMode })),
+          Effect.provideService(ApplicationInvocation, cliInvocation),
+          Effect.provide(NodeServices.layer)
+        ),
+        { signal: abort.signal }
+      );
+    } catch (error) {
+      if (abort.signal.aborted) exitCode = 130;
+      else
+        sendFrame({
+          type: "stderr",
+          data: `${error instanceof Error ? error.message : String(error)}\n`,
+        });
+    } finally {
+      sendFrame({ type: "exit", exitCode });
+      if (!response.destroyed && !response.writableEnded)
+        await new Promise<void>((resolve) => response.end(() => resolve()));
+      touch();
+      activeCli.delete(payload.requestId);
+      resolveDone();
+    }
+  };
   const seenNonces = new Map<string, number>();
   const server: Server = createServer(
     {
@@ -162,15 +248,7 @@ export async function createManager(
           if (!key || url.search) throw new RequestFailure(404, "not-found", "Unknown resource.");
           // The MAC binds the exact body bytes, so read them (bounded per
           // route) before verifying, then parse the verified bytes below.
-          const bodyLimit =
-            url.pathname === "/control/v1/cli"
-              ? 512 * 1024
-              : url.pathname === "/control/v1/cli-cancel"
-                ? 256
-                : url.pathname.startsWith("/control/v1/")
-                  ? 64
-                  : 8192;
-          const rawBody = await readBodyBytes(request, bodyLimit);
+          const rawBody = await readBodyBytes(request, CONTROL_BODY_LIMITS[url.pathname] ?? 64);
           const nonce = verifyControl(request, key, url.pathname, seenNonces, rawBody);
           if (!nonce) throw new RequestFailure(404, "not-found", "Unknown resource.");
           const reply = (data: unknown) => {
@@ -181,12 +259,10 @@ export async function createManager(
           };
           if (url.pathname === "/control/v1/cli") {
             const payload = parseCliControlRequest(parseJsonBytes(rawBody));
-            const tokens = commandTokens(payload.argv);
-            const spec = findCommandPrefix(tokens);
             if (
               payload.argv.includes("--help") ||
               payload.argv.includes("--version") ||
-              spec?.execution === "cold"
+              findCommandPrefix(commandTokens(payload.argv))?.execution === "cold"
             )
               throw new RequestFailure(
                 400,
@@ -205,128 +281,18 @@ export async function createManager(
               throw new RequestFailure(400, "invalid-input", "CLI home mismatch.");
             if (draining) return reply({ status: "stopping" });
             if (payload.version !== cliInfo.version || payload.buildId !== cliInfo.buildId)
-              return reply({
-                status: "mismatch",
-                version: cliInfo.version,
-                buildId: cliInfo.buildId,
-                active: operations.busy || activeCli.size > 0,
-              });
+              return reply({ status: "mismatch", active: active() });
             if (activeCli.has(payload.requestId))
               throw new RequestFailure(409, "request-conflict", "Duplicate CLI request ID.");
-
-            touch();
-            const abort = new AbortController();
-            let resolveDone!: () => void;
-            const done = new Promise<void>((resolve) => {
-              resolveDone = resolve;
-            });
-            activeCli.set(payload.requestId, { abort, done });
-            response.on("close", () => {
-              if (!response.writableFinished) abort.abort();
-            });
-            response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8" });
-            response.flushHeaders();
-            let seq = 0;
-            const sendFrame = (
-              frame:
-                | { type: "start" }
-                | { type: "stdout" | "stderr"; data: string }
-                | { type: "exit"; exitCode: number }
-            ) => {
-              if (response.destroyed || response.writableEnded) return;
-              const current = seq++;
-              const signedPayload =
-                frame.type === "start"
-                  ? ""
-                  : frame.type === "exit"
-                    ? String(frame.exitCode)
-                    : frame.data;
-              const mac = controlFrameProof(key, nonce, current, frame.type, signedPayload);
-              response.write(`${JSON.stringify({ seq: current, ...frame, mac })}\n`);
-            };
-            const streamFor = (stream: "stdout" | "stderr") => {
-              const decoder = new StringDecoder("utf8");
-              const writable = new Writable({
-                write(chunk, _encoding, callback) {
-                  const text = decoder.write(
-                    Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string)
-                  );
-                  if (text) sendFrame({ type: stream, data: text });
-                  callback();
-                },
-                final(callback) {
-                  const text = decoder.end();
-                  if (text) sendFrame({ type: stream, data: text });
-                  callback();
-                },
-              });
-              return writable;
-            };
-            const stdoutStream = streamFor("stdout");
-            const stderrStream = streamFor("stderr");
-            const colorMode =
-              payload.env.NO_COLOR !== undefined && payload.env.NO_COLOR !== ""
-                ? false
-                : payload.env.FORCE_COLOR !== undefined &&
-                    payload.env.FORCE_COLOR !== "" &&
-                    payload.env.FORCE_COLOR !== "0"
-                  ? true
-                  : payload.tty.stdoutIsTTY;
-            const customConsole = new NodeConsole({
-              stdout: stdoutStream,
-              stderr: stderrStream,
-              colorMode,
-            });
-            const cliInvocation: Invocation = {
-              home: selectedHome(payload.env),
-              cwd: payload.cwd,
-              environment: Object.freeze({ ...payload.env }),
-            };
-            sendFrame({ type: "start" });
-            let exitCode = 1;
-            try {
-              exitCode = await Effect.runPromise(
-                runCliProgram(payload.argv, cliInfo.version).pipe(
-                  Effect.provideService(Console.Console, customConsole),
-                  Effect.provideService(ApplicationInvocation, cliInvocation),
-                  Effect.provide(NodeServices.layer)
-                ),
-                { signal: abort.signal }
-              );
-            } catch (error) {
-              if (abort.signal.aborted) exitCode = 130;
-              else {
-                const message = error instanceof Error ? error.message : String(error);
-                sendFrame({ type: "stderr", data: `${message}\n` });
-                exitCode = 1;
-              }
-            } finally {
-              await new Promise<void>((resolve) => stdoutStream.end(resolve));
-              await new Promise<void>((resolve) => stderrStream.end(resolve));
-              sendFrame({ type: "exit", exitCode });
-              if (!response.destroyed && !response.writableEnded) {
-                await new Promise<void>((resolve) =>
-                  (response as ServerResponse).end(() => resolve())
-                );
-              }
-              touch();
-              activeCli.delete(payload.requestId);
-              resolveDone();
-            }
-            return;
+            return await streamCli(payload, response, key, nonce);
           }
           if (url.pathname === "/control/v1/cli-cancel") {
-            const body = parseJsonBytes(rawBody);
-            if (
-              typeof body !== "object" ||
-              body === null ||
-              Array.isArray(body) ||
-              typeof (body as { requestId?: unknown }).requestId !== "string" ||
-              !UUID_PATTERN.test((body as { requestId: string }).requestId)
-            )
+            const requestId = (parseJsonBytes(rawBody) as { requestId?: unknown } | null)
+              ?.requestId;
+            if (typeof requestId !== "string" || !UUID_PATTERN.test(requestId))
               throw new RequestFailure(400, "invalid-input", "Invalid cancellation request.");
-            const entry = activeCli.get((body as { requestId: string }).requestId);
-            if (entry) entry.abort.abort();
+            const entry = activeCli.get(requestId);
+            entry?.abort.abort();
             return reply({ cancelled: Boolean(entry) });
           }
           if (JSON.stringify(parseJsonBytes(rawBody)) !== "{}")
@@ -334,18 +300,17 @@ export async function createManager(
           if (url.pathname === "/control/v1/ping")
             return reply({
               stopping: draining,
-              active: operations.busy || activeCli.size > 0,
+              active: active(),
               version: cliInfo.version,
               buildId: cliInfo.buildId,
             });
           if (url.pathname === "/control/v1/stop") {
-            reply({ stopping: true, active: operations.busy || activeCli.size > 0 });
+            reply({ stopping: true, active: active() });
             void stop();
             return;
           }
           if (url.pathname === "/control/v1/link") {
-            if (draining)
-              return reply({ stopping: true, active: operations.busy || activeCli.size > 0 });
+            if (draining) return reply({ stopping: true, active: active() });
             touch();
             return reply({ stopping: false, link: session.rotate() });
           }

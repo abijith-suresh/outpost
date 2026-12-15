@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
-import path from "node:path";
 import process from "node:process";
 import { type CliBuildInfo, getCliBuildInfo } from "./build-info.js";
 import {
@@ -10,13 +9,9 @@ import {
   parseCommandInput,
 } from "./command-spec.js";
 import { formatFailure, reasonDetails } from "./error-reasons.js";
-import {
-  type CliControlOutcome,
-  type CliStreamRequest,
-  sendCliControl,
-  sendControl,
-} from "./manager/control.js";
-import { readState, runtimeDirectory, type UiState, WARM_RUNTIME_ENV } from "./manager/runtime.js";
+import { selectedHome } from "./home.js";
+import { sendCliControl, sendControl } from "./manager/control.js";
+import { readState, runtimeDirectory, type UiState } from "./manager/runtime.js";
 import { ensureManager } from "./manager/ui.js";
 
 export function isDaemonDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -75,12 +70,8 @@ export async function runWarm(
   }
 
   const cwd = options.cwd ?? process.cwd();
-  // Resolve a relative OUTPOST_HOME against the caller's cwd, never the
-  // daemon's: the absolute path is what gets forwarded below.
-  const home = path.resolve(
-    cwd,
-    env.OUTPOST_HOME ?? path.join(env.HOME ?? env.USERPROFILE ?? cwd, ".outpost")
-  );
+  // Resolve a relative OUTPOST_HOME against the caller's cwd, never the daemon's.
+  const home = selectedHome(env, cwd);
   if (!homeExists(home)) return undefined;
 
   const buildInfo = options.buildInfo ?? getCliBuildInfo();
@@ -114,101 +105,81 @@ export async function runWarm(
   process.on("SIGINT", handleSignal);
   process.on("SIGTERM", handleSignal);
 
-  const executeOn = async (state: UiState): Promise<CliControlOutcome> => {
+  /**
+   * Runs the command on one manager: its exit code, "replace" when that manager is stale or
+   * from another build and idle, or undefined to run cold instead.
+   */
+  const attempt = async (state: UiState): Promise<number | "replace" | undefined> => {
     const requestId = randomUUID();
-    const requestEnv: Record<string, string | undefined> = {};
-    for (const [k, v] of Object.entries(env)) {
-      if (v !== undefined && k !== WARM_RUNTIME_ENV) requestEnv[k] = v;
-    }
-    // Forward the absolute home: the daemon would resolve a relative value
-    // against its own cwd and refuse the request as a home mismatch.
-    if (env.OUTPOST_HOME !== undefined) requestEnv.OUTPOST_HOME = home;
-    const payload: CliStreamRequest = {
-      version: buildInfo.version,
-      buildId: buildInfo.buildId,
-      requestId,
-      argv: [...argv],
-      cwd,
-      env: requestEnv,
-      tty: {
-        stdoutIsTTY: Boolean(process.stdout.isTTY),
-        stderrIsTTY: Boolean(process.stderr.isTTY),
-        stdinIsTTY: Boolean(process.stdin.isTTY),
+    const outcome = await sendCliControl(
+      state.port,
+      { secret: state.secret },
+      {
+        version: buildInfo.version,
+        buildId: buildInfo.buildId,
+        requestId,
+        argv: [...argv],
+        cwd,
+        // The daemon would resolve a relative home against its own cwd.
+        env: { ...env, OUTPOST_HOME: home },
+        tty: {
+          stdoutIsTTY: Boolean(process.stdout.isTTY),
+          stderrIsTTY: Boolean(process.stderr.isTTY),
+          stdinIsTTY: Boolean(process.stdin.isTTY),
+        },
       },
-    };
-    return await sendCliControl(state.port, { secret: state.secret }, payload, {
-      onStdout,
-      onStderr,
-      onHandle: (abort) => {
-        activeRequest = { port: state.port, secret: state.secret, requestId, abort };
-      },
-    });
-  };
-
-  try {
-    let state: UiState | undefined;
-    const selected = await runtimeDirectory(home, false).catch(() => undefined);
-    if (selected) {
-      const current = await readState(selected.runtime);
-      if (current === "invalid") return undefined;
-      state = current;
-    }
-
-    let outcome: CliControlOutcome | undefined;
-    let shouldRestartOrSpawn = state === undefined;
-
-    if (state) {
-      outcome = await executeOn(state);
-      activeRequest = undefined;
-      if (cancelledExitCode !== undefined) return cancelledExitCode;
-      if (outcome.kind === "exit") return outcome.exitCode;
-      if (outcome.kind === "mismatch") {
-        if (outcome.active) return undefined;
-        shouldRestartOrSpawn = true;
-      } else if (outcome.kind === "busy") {
+      {
+        onStdout,
+        onStderr,
+        onHandle: (abort) => {
+          activeRequest = { port: state.port, secret: state.secret, requestId, abort };
+        },
+      }
+    );
+    activeRequest = undefined;
+    if (cancelledExitCode !== undefined) return cancelledExitCode;
+    switch (outcome.kind) {
+      case "exit":
+        return outcome.exitCode;
+      case "mismatch":
+        return outcome.active ? undefined : "replace";
+      case "stopping":
+      case "gone":
+      case "foreign":
+        return "replace";
+      case "busy": {
+        // Managers from before the CLI channel refuse it unsigned; their ping names the build.
         const ping = await sendControl(state.port, { secret: state.secret }, "ping", 1500);
         if (
-          ping.kind === "ok" &&
-          (ping.data.version !== buildInfo.version || ping.data.buildId !== buildInfo.buildId)
-        ) {
-          if (ping.data.active === true) return undefined;
-          shouldRestartOrSpawn = true;
-        } else {
+          ping.kind !== "ok" ||
+          (ping.data.version === buildInfo.version && ping.data.buildId === buildInfo.buildId)
+        )
           return undefined;
-        }
-      } else if (
-        outcome.kind === "stopping" ||
-        outcome.kind === "gone" ||
-        outcome.kind === "foreign"
-      ) {
-        shouldRestartOrSpawn = true;
-      } else if (outcome.kind === "aborted") {
+        return ping.data.active === true ? undefined : "replace";
+      }
+      case "aborted":
         if (!outcome.started || (!isMutation && !outcome.wroteOutput)) return undefined;
         writeMidRequestError(spec, asJson, onStderr);
         return 1;
-      } else {
-        // unresponsive
+      case "unresponsive":
         return undefined;
-      }
     }
+  };
 
-    if (shouldRestartOrSpawn) {
-      if (cancelledExitCode !== undefined) return cancelledExitCode;
-      const spawned = await ensureManager(home, 0, options.child, buildInfo).catch(() => undefined);
-      if (!spawned) return undefined;
-      if (cancelledExitCode !== undefined) return cancelledExitCode;
-      outcome = await executeOn(spawned);
-      activeRequest = undefined;
-      if (cancelledExitCode !== undefined) return cancelledExitCode;
-      if (outcome.kind === "exit") return outcome.exitCode;
-      if (outcome.kind === "aborted" && outcome.started && (isMutation || outcome.wroteOutput)) {
-        writeMidRequestError(spec, asJson, onStderr);
-        return 1;
-      }
-      return undefined;
+  try {
+    const selected = await runtimeDirectory(home, false).catch(() => undefined);
+    const state = selected && (await readState(selected.runtime));
+    if (state === "invalid") return undefined;
+    if (state) {
+      const result = await attempt(state);
+      if (result !== "replace") return result;
     }
-
-    return undefined;
+    if (cancelledExitCode !== undefined) return cancelledExitCode;
+    const spawned = await ensureManager(home, 0, options.child, buildInfo).catch(() => undefined);
+    if (!spawned) return undefined;
+    if (cancelledExitCode !== undefined) return cancelledExitCode;
+    const result = await attempt(spawned);
+    return result === "replace" ? undefined : result;
   } catch {
     return undefined;
   } finally {
