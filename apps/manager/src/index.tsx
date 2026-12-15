@@ -1,10 +1,9 @@
-import { createEffect, createSignal, For, onCleanup, Show, untrack } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
 import { render } from "solid-js/web";
 import {
   ApiError,
   api,
   consumeProof,
-  forgetSession,
   type Operation,
   type OperationInput,
   pair,
@@ -17,18 +16,55 @@ import {
   type Workspace,
   type WorkspaceStatus,
 } from "./api";
+import { Icon, type IconName } from "./icons";
+import { createTagField, TagInput } from "./tags";
 import "./style.css";
+
+type Section = "repositories" | "workspaces" | "settings";
+type Appearance = "system" | "light" | "dark";
+/** Where a problem is shown: next to the setting it concerns, or at the top of the page. */
+type Place = "page" | "root" | "guidance";
+type Problem = { text: string; place: Place; action?: { label: string; run: () => void } };
+type Toast = { id: number; text: string };
+
+const SECTIONS: ReadonlyArray<{ id: Section; label: string; icon: IconName }> = [
+  { id: "repositories", label: "Repositories", icon: "repositories" },
+  { id: "workspaces", label: "Workspaces", icon: "workspaces" },
+  { id: "settings", label: "Settings", icon: "settings" },
+];
+const PENDING: ReadonlyArray<Operation["state"]> = [
+  "submitting",
+  "accepted",
+  "running",
+  "draining",
+];
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Confirm button text for each dialog: idle, then while its action runs. */
+const CONFIRM: Record<string, readonly [string, string]> = {
+  add: ["Add repository", "Adding…"],
+  create: ["Create workspace", "Creating…"],
+  edit: ["Save changes", "Saving…"],
+  unregister: ["Unregister", "Unregistering…"],
+  clear: ["Remove guidance", "Removing…"],
+  stop: ["Stop manager", "Stop manager"],
+};
+const NEW_LINK = "Get a new pairing link from Outpost to continue.";
 
 function App() {
   const [session, setSession] = createSignal(false),
-    [section, setSection] = createSignal<"repositories" | "workspaces" | "settings">(
-      "repositories"
-    );
+    [stopped, setStopped] = createSignal(false),
+    [section, setSection] = createSignal<Section>("repositories");
+  // Appearance and layout choices last for this page only: nothing is written to browser storage.
+  const [appearance, setAppearance] = createSignal<Appearance>("system"),
+    [collapsed, setCollapsed] = createSignal(false),
+    [menu, setMenu] = createSignal(false);
   const [snapshot, setSnapshot] = createSignal<Snapshot>(),
     [stale, setStale] = createSignal(""),
-    [error, setError] = createSignal("");
+    [problem, setProblem] = createSignal<Problem>(),
+    [toasts, setToasts] = createSignal<Toast[]>([]);
   const [detail, setDetail] = createSignal<RecordedWorkspace>(),
     [settings, setSettings] = createSignal<Settings>(),
+    [settingsLoadError, setSettingsLoadError] = createSignal(""),
     [dialog, setDialog] = createSignal("");
   const [status, setStatus] = createSignal<WorkspaceStatus>(),
     [statusRevision, setStatusRevision] = createSignal("");
@@ -36,33 +72,40 @@ function App() {
     [createSelected, setCreateSelected] = createSignal<string[]>([]),
     [createTicket, setCreateTicket] = createSignal(""),
     [createType, setCreateType] = createSignal("feat"),
-    [createTags, setCreateTags] = createSignal(""),
     [createBase, setCreateBase] = createSignal(""),
     [createBranch, setCreateBranch] = createSignal(""),
     [createOffline, setCreateOffline] = createSignal(false),
     [createRoot, setCreateRoot] = createSignal("");
+  const createTags = createTagField(),
+    addTags = createTagField(),
+    editTags = createTagField();
   const [selected, setSelected] = createSignal(""),
     [source, setSource] = createSignal(""),
     [repoId, setRepoId] = createSignal(""),
     [remoteName, setRemoteName] = createSignal(""),
     [baseBranch, setBaseBranch] = createSignal(""),
     [path, setPath] = createSignal(""),
-    [tags, setTags] = createSignal(""),
     [instructions, setInstructions] = createSignal("");
   const [operation, setOperation] = createSignal<Operation>(),
+    [active, setActive] = createSignal<OperationInput>(),
     [busy, setBusy] = createSignal(false),
-    [menu, setMenu] = createSignal(false);
+    [cancelling, setCancelling] = createSignal(false);
   const [search, setSearch] = createSignal("");
   const [tagFilter, setTagFilter] = createSignal("");
   const [groupTags, setGroupTags] = createSignal(false);
   const [repoDetail, setRepoDetail] = createSignal("");
   const [repoActions, setRepoActions] = createSignal("");
+  const [fieldErrors, setFieldErrors] = createSignal<{ source?: string }>({});
+  const [dialogError, setDialogError] = createSignal<Omit<Problem, "place">>();
+  const [dialogRevision, setDialogRevision] = createSignal<string>();
   const writable = () => !!snapshot() && snapshot()?.state !== "invalid";
   const list = (value: string) =>
     value
       .split(",")
       .map((item) => item.trim())
       .filter(Boolean);
+  const repoById = (handle: string) =>
+    snapshot()?.repositories.find((repo) => repo.handle === handle);
   const visibleRepositories = () => {
     const terms = list(tagFilter());
     const repos = (snapshot()?.repositories ?? []).filter(
@@ -84,23 +127,35 @@ function App() {
         }))
       );
   };
-  const [fieldErrors, setFieldErrors] = createSignal<{ source?: string }>({});
-  const [dialogError, setDialogError] = createSignal("");
-  let loadedPages = 1;
-  const [dialogRevision, setDialogRevision] = createSignal<string>();
+  createEffect(() => {
+    const choice = appearance();
+    if (choice === "system") delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = choice;
+  });
+
+  /* ---------- Feedback ---------- */
+
+  let toastId = 0;
+  const notify = (text: string) => setToasts((old) => [...old.slice(-2), { id: ++toastId, text }]);
+  const dismissToast = (id: number) => setToasts((old) => old.filter((toast) => toast.id !== id));
+  const fail = (text: string, place: Place = "page", action?: Problem["action"]) =>
+    setProblem({ text, place, ...(action ? { action } : {}) });
+  const message = (e: unknown) => (e instanceof Error ? e.message : "Request failed.");
   async function copyPath(value: string | undefined) {
     if (!value) return;
     try {
       await navigator.clipboard.writeText(value);
+      notify("Copied.");
     } catch {
-      setError("Clipboard unavailable. Select the recorded value and copy it manually.");
+      fail("Clipboard unavailable. Select the recorded value and copy it manually.");
     }
   }
+
+  /* ---------- Recorded inventory ---------- */
+
+  let loadedPages = 1;
   let controller: AbortController | undefined;
-  let pollTimer: number | undefined;
-  let activeInput: OperationInput | undefined;
-  let activeRevision = "";
-  const message = (e: unknown) => (e instanceof Error ? e.message : "Request failed.");
+  let disposed = false;
   async function load(cursor?: string) {
     if (section() === "settings" || !session()) return;
     controller?.abort();
@@ -162,7 +217,11 @@ function App() {
       if (scheduled !== undefined) clearTimeout(scheduled);
       controller?.abort();
     });
-    if (!paired || view === "settings") return;
+    if (!paired) return;
+    if (view === "settings") {
+      void loadSettings();
+      return;
+    }
     const tick = async () => {
       if (stopped) return;
       if (document.visibilityState === "visible" && !untrack(dialog)) await load();
@@ -176,21 +235,28 @@ function App() {
   };
   document.addEventListener("visibilitychange", visibility);
   onCleanup(() => {
+    disposed = true;
     controller?.abort();
-    if (pollTimer) clearTimeout(pollTimer);
     document.removeEventListener("visibilitychange", visibility);
   });
+
+  /* ---------- Pairing ---------- */
+
   const repair = () => {
     const proof = consumeProof();
     if (proof)
       void pair(proof)
-        .then(() => setSession(true))
-        .catch((e) => setError(message(e)));
+        .then(() => {
+          setProblem(undefined);
+          setSession(true);
+        })
+        .catch((e) => fail(message(e)));
   };
   const expired = () => {
     setSession(false);
     setSettings(undefined);
-    setError("Session expired. Request a new pairing link in the terminal.");
+    setBusy(false);
+    fail(`This page is no longer paired with the manager. ${NEW_LINK}`);
   };
   window.addEventListener("hashchange", repair);
   window.addEventListener("outpost:session-expired", expired);
@@ -199,55 +265,170 @@ function App() {
     window.removeEventListener("outpost:session-expired", expired);
   });
   repair();
-  async function follow(op: Operation) {
-    setOperation(op);
-    if (
-      activeInput?.kind === "inspect-workspace" &&
-      activeInput.handle === detail()?.handle &&
-      op.result?.kind === "workspace-status"
-    ) {
-      setStatus(op.result);
-      setStatusRevision(activeRevision);
-    }
-    if (["accepted", "running", "draining"].includes(op.state)) {
-      pollTimer = window.setTimeout(async () => {
-        try {
-          await follow(await api.operation(op.id));
-        } catch {
-          setOperation({
-            ...op,
-            state: "unknown",
-            message: "The outcome is unknown. Do not resubmit automatically.",
-          });
-          setBusy(false);
-        }
-      }, 1000);
-    } else {
-      setBusy(false);
-      if (section() === "settings") {
-        try {
-          const latest = await api.settings();
-          setSettings(latest);
-          if (op.state === "succeeded") {
-            if (activeInput?.kind === "set-future-root") setPath(latest.worktreesRoot);
-            if (
-              activeInput?.kind === "set-instructions" ||
-              activeInput?.kind === "clear-instructions"
-            )
-              setInstructions(latest.extraInstructions);
-          }
-        } catch (e) {
-          setError(message(e));
-        }
-      } else void load();
+
+  /* ---------- Settings ---------- */
+
+  /**
+   * Fields the user has not edited follow the latest saved value; edited fields keep their text.
+   * `force` replaces a field after its own save so it shows what was stored.
+   */
+  async function loadSettings(force?: "root" | "guidance") {
+    try {
+      const previous = settings();
+      const latest = await api.settings();
+      setSettings(latest);
+      setSettingsLoadError("");
+      if (!previous || force === "root" || path() === previous.worktreesRoot)
+        setPath(latest.worktreesRoot);
+      if (!previous || force === "guidance" || instructions() === previous.extraInstructions)
+        setInstructions(latest.extraInstructions);
+    } catch (e) {
+      setSettingsLoadError(message(e));
     }
   }
+  const rootChanged = () => !!settings() && path().trim() !== settings()?.worktreesRoot;
+  const guidanceChanged = () => !!settings() && instructions() !== settings()?.extraInstructions;
+  const separator = (root: string) => (/^[A-Za-z]:\\|^\\\\/.test(root) ? "\\" : "/");
+  const exampleRoot = () => {
+    const draft = path().trim();
+    const root = /^(?:[A-Za-z]:[\\/]|[\\/])/.test(draft)
+      ? draft
+      : (settings()?.worktreesRoot ?? "");
+    return root.replace(/[\\/]+$/, "");
+  };
+
+  /* ---------- Operations ---------- */
+
+  function progressLabel(input: OperationInput | undefined) {
+    const repo = (handle: string) => repoById(handle)?.id ?? "repository";
+    switch (input?.kind) {
+      case "add-repository":
+        return "Adding repository…";
+      case "set-repository":
+        return `Saving changes to ${repo(input.handle)}…`;
+      case "unregister":
+        return `Unregistering ${repo(input.handle)}…`;
+      case "create-workspace":
+        return input.offline
+          ? `Creating ${input.ticket} from bases fetched earlier…`
+          : `Creating ${input.ticket}: fetching the latest bases and adding worktrees…`;
+      case "inspect-workspace":
+        return "Checking workspace status…";
+      case "set-future-root":
+        return "Saving worktrees root…";
+      case "set-instructions":
+        return "Saving guidance…";
+      case "clear-instructions":
+        return "Removing guidance…";
+      default:
+        return "Working…";
+    }
+  }
+  const placeOf = (input: OperationInput): Place =>
+    input.kind === "set-future-root"
+      ? "root"
+      : input.kind === "set-instructions" || input.kind === "clear-instructions"
+        ? "guidance"
+        : "page";
+
+  /**
+   * Polls until the action settles. The first check comes almost at once so quick edits finish
+   * without a fixed wait; the interval then doubles up to one second for long actions.
+   */
+  async function settle(op: Operation) {
+    let delay = 40;
+    while (PENDING.includes(op.state) && !disposed) {
+      await wait(delay);
+      delay = Math.min(delay * 2, 1000);
+      try {
+        op = await api.operation(op.id);
+      } catch {
+        return {
+          ...op,
+          state: "unknown",
+          message: "Lost contact with the manager, so the outcome is unknown.",
+        } satisfies Operation;
+      }
+      if (operation()?.id === op.id) setOperation(op);
+    }
+    return op;
+  }
+
+  /** Reports a refusal where the user is looking: inside the open dialog or next to the setting. */
+  function refuse(text: string, input: OperationInput, inDialog: string, code?: string) {
+    const action =
+      code === "stale-state"
+        ? inDialog
+          ? { label: "Reload latest values", run: () => void reloadDialog() }
+          : { label: "Reload settings", run: () => void loadSettings() }
+        : undefined;
+    if (inDialog && dialog() === inDialog) setDialogError({ text, ...(action ? { action } : {}) });
+    else fail(text, placeOf(input), action);
+  }
+
+  async function finish(input: OperationInput, op: Operation, inDialog: string) {
+    setBusy(false);
+    // An expired pairing already explains itself; a lost poll must not replace that message.
+    if (!session()) return;
+    const userCancelled = cancelling();
+    setCancelling(false);
+    if (op.state === "succeeded") {
+      if (input.kind === "inspect-workspace" && op.result?.kind === "workspace-status") {
+        if (input.handle === detail()?.handle) {
+          setStatus(op.result);
+          setStatusRevision(activeRevision);
+        }
+      } else if (placeOf(input) !== "page") await loadSettings(placeOf(input) as "root");
+      else await load();
+      setOperation(undefined);
+      if (inDialog && dialog() === inDialog) closeDialog();
+      const result = op.result;
+      if (result?.kind === "workspace-created")
+        notify(
+          `Created ${result.ticket} on ${result.branch} with ${result.memberCount} ${result.memberCount === 1 ? "repository" : "repositories"}.`
+        );
+      else if (input.kind !== "inspect-workspace") notify(op.message ?? "Done.");
+      return;
+    }
+    if (placeOf(input) === "page") void load();
+    if (op.state === "failed") {
+      setOperation(undefined);
+      if (userCancelled && /cancel/i.test(op.message ?? "")) {
+        notify(op.message ?? "Cancelled.");
+        return;
+      }
+      refuse(op.message ?? "The action was refused. Nothing was changed.", input, inDialog);
+      return;
+    }
+    // Unknown: never retried automatically. The user checks the outcome deliberately.
+    setOperation(op);
+    if (inDialog && dialog() === inDialog) closeDialog();
+    fail(
+      `${op.message ?? "The outcome is unknown."} Check the outcome before trying again.`,
+      "page",
+      { label: "Check outcome", run: () => void checkOutcome(input, op.id) }
+    );
+  }
+
+  async function checkOutcome(input: OperationInput, id: string) {
+    setProblem(undefined);
+    try {
+      const op = await api.operation(id);
+      setOperation(op);
+      if (PENDING.includes(op.state)) setBusy(true);
+      await finish(input, await settle(op), "");
+    } catch (e) {
+      fail(message(e), "page", { label: "Check outcome", run: () => void checkOutcome(input, id) });
+    }
+  }
+
+  let activeRevision = "";
   async function submit(
     input: OperationInput,
     revision = dialogRevision() ?? snapshot()?.revision
   ) {
     if (!revision || busy()) return;
-    const submittedDialog = dialog();
+    const inDialog = dialog();
     if (input.kind === "add-repository") {
       const control = [...input.source].some(
         (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127
@@ -267,60 +448,63 @@ function App() {
           (input.selection.handles.length === 0 || input.selection.handles.includes(r.handle)) &&
           input.selection.tags.every((t) => r.tags.includes(t))
       );
-      let problem = "";
-      if (!input.ticket.trim()) problem = "Enter a ticket.";
-      else if (!input.type && !input.branch) problem = "Enter a branch type or an exact branch.";
+      let issue = "";
+      if (!input.ticket.trim()) issue = "Enter a ticket.";
+      else if (!input.type && !input.branch) issue = "Enter a branch type or an exact branch.";
       else if (!input.selection.handles.length && !input.selection.tags.length)
-        problem = "Select repositories or enter tags.";
-      else if (!matches.length) problem = "No repositories match the selection and tags.";
-      if (problem) {
-        setDialogError(problem);
+        issue = "Select repositories or enter tags.";
+      else if (!matches.length) issue = "No repositories match the selection and tags.";
+      if (issue) {
+        setDialogError({ text: issue });
         return;
       }
     }
-    setDialogError("");
+    setDialogError(undefined);
+    if (problem()?.place === placeOf(input) || problem()?.place === "page") setProblem(undefined);
     const requestId = crypto.randomUUID();
-    setOperation({
-      id: requestId,
-      state: "submitting",
-      message: "Waiting for the manager to admit this request.",
-    });
-    setBusy(true);
-    activeInput = input;
+    setActive(input);
     activeRevision = revision;
-    setError("");
+    setOperation({ id: requestId, state: "submitting" });
+    setBusy(true);
+    let op: Operation;
     try {
-      const accepted = await api.submit(revision, input, requestId);
-      if (accepted.state === "failed") {
-        if (operation()?.id === requestId) setOperation(accepted);
-        setBusy(false);
-        if (dialog() === submittedDialog)
-          setDialogError(
-            accepted.message ?? "Action refused. Check the entered fields and selected state."
-          );
-        else setError(accepted.message ?? "Action refused.");
-        return;
-      }
-      if (dialog() === submittedDialog) closeDialog();
-      await follow(accepted);
+      op = await api.submit(revision, input, requestId);
     } catch (e) {
-      setBusy(false);
       if (e instanceof ApiError) {
-        if (operation()?.id === requestId)
-          setOperation({ id: requestId, state: "failed", message: message(e) });
-        if (dialog() === submittedDialog) setDialogError(message(e));
-        else setError(message(e));
+        setBusy(false);
+        setOperation(undefined);
+        refuse(e.message, input, inDialog, e.code);
         return;
       }
       if (e instanceof UnknownOperationFailure) {
-        setOperation({ id: e.requestId, state: "unknown", message: e.message });
-        if (dialog() === submittedDialog) closeDialog();
+        await finish(input, { id: e.requestId, state: "unknown", message: e.message }, inDialog);
+        return;
       }
-      setError(
-        `Request outcome may be unknown. ${message(e)} Reload before deliberately submitting again.`
-      );
+      setBusy(false);
+      setOperation(undefined);
+      refuse(message(e), input, inDialog);
+      return;
+    }
+    setOperation(op);
+    // Creating can take a while, so it continues on the page. Quick actions finish in the dialog.
+    if (input.kind === "create-workspace" && dialog() === inDialog) closeDialog();
+    await finish(input, await settle(op), inDialog);
+  }
+  async function cancelActive() {
+    const op = operation();
+    if (!op?.id) return;
+    setCancelling(true);
+    try {
+      const latest = await api.cancel(op.id);
+      if (operation()?.id === latest.id) setOperation(latest);
+    } catch (e) {
+      setCancelling(false);
+      fail(message(e));
     }
   }
+
+  /* ---------- Dialogs ---------- */
+
   function openWorkspace(workspace: RecordedWorkspace) {
     setStatus(undefined);
     setDetail(workspace);
@@ -336,34 +520,72 @@ function App() {
           throw new Error("Repository list changed or exceeds the selection limit. Use the CLI.");
         repos.push(...page.repositories);
       }
-      const settings = await api.settings();
-      if (settings.revision !== revision || page.state === "invalid")
+      const current = await api.settings();
+      if (current.revision !== revision || page.state === "invalid")
         throw new Error("Recorded state changed. Reload and try again.");
       setCreateRepos(repos);
       setCreateSelected([]);
       setCreateTicket("");
       setCreateType("feat");
-      setCreateTags("");
+      createTags.reset();
       setCreateBase("");
       setCreateBranch("");
       setCreateOffline(false);
-      setCreateRoot(settings.worktreesRoot);
+      setCreateRoot(current.worktreesRoot);
       openDialog("create");
       setDialogRevision(revision);
     } catch (e) {
-      setError(message(e));
+      fail(message(e));
     }
   }
-  async function editSettings() {
+  function openEdit(repo: Repository) {
+    setBaseBranch(repo.baseBranch ?? "");
+    editTags.reset(repo.tags);
+    openDialog("edit", repo.handle);
+  }
+  /** After a stale refusal: fetch the latest revision and, for edits, the latest saved values. */
+  async function reloadDialog() {
     try {
-      const s = await api.settings();
-      setSettings(s);
-      setPath(s.worktreesRoot);
-      setInstructions(s.extraInstructions);
+      const latest = await api.snapshot("repositories");
+      setSnapshot(latest);
+      setDialogRevision(latest.revision);
+      if (dialog() === "edit") {
+        const repo = latest.repositories.find((r) => r.handle === selected());
+        if (!repo) {
+          setDialogError({ text: "This repository is no longer registered." });
+          return;
+        }
+        setBaseBranch(repo.baseBranch ?? "");
+        editTags.reset(repo.tags);
+        setDialogError({ text: "Loaded the latest saved values. Reapply your change and save." });
+      } else setDialogError({ text: "Reloaded. Review and confirm again." });
     } catch (e) {
-      setError(message(e));
+      setDialogError({ text: message(e) });
     }
   }
+  /** The edit dialog sends only real changes: never a base that was left alone. */
+  const editChanges = () => {
+    const repo = repoById(selected());
+    const old = repo?.tags ?? [];
+    const next = editTags.tags();
+    const base = baseBranch().trim();
+    const baseChanged = base !== (repo?.baseBranch ?? "");
+    return {
+      baseChanged,
+      base,
+      add: next.filter((t) => !old.includes(t)),
+      remove: old.filter((t) => !next.includes(t)),
+    };
+  };
+  const editHasChanges = () => {
+    const change = editChanges();
+    return (
+      change.baseChanged ||
+      change.add.length > 0 ||
+      change.remove.length > 0 ||
+      editTags.draft().trim() !== ""
+    );
+  };
   let dialogTrigger: HTMLElement | undefined;
   function openDialog(kind: string, handle = "") {
     setDialogRevision(snapshot()?.revision ?? settings()?.revision);
@@ -374,145 +596,256 @@ function App() {
       ?.querySelector<HTMLButtonElement>(".mobile-actions-toggle");
     if (mobileTrigger?.getClientRects().length) dialogTrigger = mobileTrigger;
     setRepoActions("");
+    setMenu(false);
     setSelected(handle);
-    setDialogError("");
+    setDialogError(undefined);
     setFieldErrors({});
     setDialog(kind);
-    setError("");
   }
   function closeDialog() {
-    queueMicrotask(() => dialogTrigger?.isConnected && dialogTrigger.focus());
+    // A refresh can re-render the row that opened the dialog, so find its replacement by key.
+    const key = dialogTrigger?.dataset.focusKey;
+    queueMicrotask(() => {
+      const target = dialogTrigger?.isConnected
+        ? dialogTrigger
+        : key
+          ? document.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(key)}"]`)
+          : null;
+      // When the row is gone (unregistered), keep focus in the page rather than on <body>.
+      (target ?? (key ? main : undefined))?.focus();
+    });
     setDialog("");
   }
+  async function confirmDialog() {
+    const d = dialog();
+    const optional = (value: string) => value.trim() || undefined;
+    if (d === "create") {
+      if (!createTags.commit()) return document.getElementById("create-tags")?.focus();
+      const branch = optional(createBranch());
+      void submit({
+        kind: "create-workspace",
+        ticket: createTicket().trim(),
+        selection: { handles: createSelected(), tags: createTags.tags() },
+        ...(branch ? { branch } : { type: optional(createType()) }),
+        base: optional(createBase()),
+        offline: createOffline(),
+      });
+    } else if (d === "add") {
+      if (!addTags.commit()) return document.getElementById("add-tags")?.focus();
+      void submit({
+        kind: "add-repository",
+        source: source().trim(),
+        id: optional(repoId()),
+        remote: optional(remoteName()),
+        base: optional(baseBranch()),
+        tags: addTags.tags(),
+      });
+    } else if (d === "edit") {
+      if (!editTags.commit()) return document.getElementById("edit-tags")?.focus();
+      const change = editChanges();
+      if (!change.baseChanged && !change.add.length && !change.remove.length) {
+        closeDialog();
+        return;
+      }
+      void submit({
+        kind: "set-repository",
+        handle: selected(),
+        ...(change.baseChanged && change.base ? { base: change.base } : {}),
+        clearBase: change.baseChanged && !change.base,
+        add: change.add,
+        remove: change.remove,
+      });
+    } else if (d === "clear") void submit({ kind: "clear-instructions" }, settings()?.revision);
+    else if (d === "unregister") void submit({ kind: "unregister", handle: selected() });
+    else if (d === "stop") {
+      if (busy()) return;
+      closeDialog();
+      try {
+        await api.stop();
+        setStopped(true);
+      } catch (e) {
+        fail(
+          e instanceof ApiError
+            ? e.message
+            : "The stop request got no answer. The manager may already be stopping."
+        );
+      }
+    }
+  }
+  const confirmLabel = () => CONFIRM[dialog()]?.[busy() && dialog() !== "stop" ? 1 : 0];
+
+  /* ---------- Navigation ---------- */
+
+  let menuToggle: HTMLButtonElement | undefined;
+  let menuPanel: HTMLDivElement | undefined;
+  let main: HTMLElement | undefined;
+  function go(item: Section) {
+    setSection(item);
+    setMenu(false);
+  }
   createEffect(() => {
-    if (dialog())
-      queueMicrotask(() => document.querySelector<HTMLDialogElement>("dialog")?.showModal());
+    if (!menu()) return;
+    queueMicrotask(() => menuPanel?.querySelector<HTMLElement>("button, input")?.focus());
+    const outside = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (!menuPanel?.contains(target) && !menuToggle?.contains(target)) setMenu(false);
+    };
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !dialog()) closeMenu();
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", onEscape);
+    onCleanup(() => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", onEscape);
+    });
   });
+  const closeMenu = () => {
+    setMenu(false);
+    menuToggle?.focus();
+  };
+  const navButtons = (compact: boolean) => (
+    <For each={SECTIONS}>
+      {(item) => (
+        <button
+          type="button"
+          class="nav-item"
+          aria-current={section() === item.id ? "page" : undefined}
+          title={compact && collapsed() ? item.label : undefined}
+          onClick={() => go(item.id)}
+        >
+          <Icon name={item.icon} />
+          <span class="label">{item.label}</span>
+        </button>
+      )}
+    </For>
+  );
+  const stopButton = (compact: boolean) => (
+    <button
+      type="button"
+      class="nav-item"
+      title={compact && collapsed() ? "Stop manager" : undefined}
+      onClick={() => openDialog("stop")}
+    >
+      <Icon name="power" />
+      <span class="label">Stop manager</span>
+    </button>
+  );
+
   return (
     <>
       <Show
-        when={session()}
+        when={session() && !stopped()}
         fallback={
           <main class="pair">
-            <h1>Outpost</h1>
-            <h2>Connect to the manager</h2>
-            <p>
-              Use the pairing link shown in the terminal. Press p in the manager terminal for a new
-              link.
-            </p>
-            <Show when={error()}>
-              <p role="alert">{error()}</p>
+            <Brand />
+            <Show
+              when={stopped()}
+              fallback={
+                <>
+                  <h1>Connect to the manager</h1>
+                  <p>
+                    Open this page from the pairing link Outpost gave you when it started the
+                    manager. Each link pairs one page.
+                  </p>
+                </>
+              }
+            >
+              <h1>Manager stopped</h1>
+              <p>
+                The manager is shutting down. It exits after any action still in progress ends. Your
+                repositories, workspaces and settings stay as they are.
+              </p>
+              <p>You can close this tab. Start the manager again from Outpost when you need it.</p>
+            </Show>
+            <Show when={problem()}>
+              {(p) => (
+                <p class="notice" role="alert">
+                  {p().text}
+                </p>
+              )}
             </Show>
           </main>
         }
       >
-        <div class="shell">
-          <aside>
-            <Brand />
-            <nav aria-label="Main navigation">
-              <For each={["repositories", "workspaces", "settings"] as const}>
-                {(item) => (
-                  <button
-                    type="button"
-                    classList={{ active: section() === item }}
-                    onClick={() => {
-                      setSection(item);
-                      setMenu(false);
-                      setSettings(undefined);
-                    }}
-                  >
-                    {item[0].toUpperCase() + item.slice(1)}
-                  </button>
-                )}
-              </For>
-            </nav>
+        <div class="shell" classList={{ collapsed: collapsed() }}>
+          <button type="button" class="skip" onClick={() => main?.focus()}>
+            Skip to content
+          </button>
+          <aside id="sidebar" aria-label="Sidebar">
+            <div class="aside-head">
+              <Brand />
+              <button
+                type="button"
+                class="icon-button"
+                aria-label={collapsed() ? "Expand sidebar" : "Collapse sidebar"}
+                title={collapsed() ? "Expand sidebar" : "Collapse sidebar"}
+                aria-expanded={!collapsed()}
+                aria-controls="sidebar"
+                onClick={() => setCollapsed(!collapsed())}
+              >
+                <Icon name="sidebar" />
+              </button>
+            </div>
+            <nav aria-label="Main navigation">{navButtons(true)}</nav>
             <div class="aside-actions">
-              <button type="button" onClick={() => openDialog("signout")}>
-                Sign out
-              </button>
-              <button type="button" onClick={() => openDialog("stop")}>
-                Stop manager
-              </button>
+              <AppearancePicker name="appearance" value={appearance()} onChange={setAppearance} />
+              {stopButton(true)}
             </div>
           </aside>
           <header class="mobile">
-            <Brand />
-            <button type="button" onClick={() => setMenu(!menu())} aria-expanded={menu()}>
+            <button
+              ref={menuToggle}
+              type="button"
+              class="menu-toggle"
+              aria-expanded={menu()}
+              aria-controls="mobile-menu"
+              onClick={() => setMenu(!menu())}
+            >
+              <Icon name={menu() ? "x" : "menu"} />
               Menu
             </button>
+            <Brand />
             <Show when={menu()}>
-              <nav>
-                <For each={["repositories", "workspaces", "settings"] as const}>
-                  {(item) => (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSection(item);
-                        setMenu(false);
-                        setSettings(undefined);
-                      }}
-                    >
-                      {item[0].toUpperCase() + item.slice(1)}
-                    </button>
-                  )}
-                </For>
-                <button type="button" onClick={() => openDialog("signout")}>
-                  Sign out
-                </button>
-                <button type="button" onClick={() => openDialog("stop")}>
-                  Stop manager
-                </button>
-              </nav>
-            </Show>
-          </header>
-          <main>
-            <Show when={error()}>
-              <div class="notice" role="alert">
-                {error()}{" "}
-                <button type="button" onClick={() => setError("")}>
-                  Dismiss
-                </button>
+              <div ref={menuPanel} id="mobile-menu" class="mobile-panel">
+                <nav aria-label="Main navigation">{navButtons(false)}</nav>
+                <AppearancePicker
+                  name="appearance-mobile"
+                  value={appearance()}
+                  onChange={setAppearance}
+                />
+                {stopButton(false)}
               </div>
             </Show>
-            <Show when={operation()}>
-              {(op) => (
-                <div class="notice" role="status">
-                  Operation: {op().state}. {op().message} {(() => {
-                    const result = op().result;
-                    return result?.kind === "workspace-created"
-                      ? ` ${result.ticket}: ${result.memberCount} repositories.`
-                      : "";
-                  })()}
-                  <Show when={op().state === "unknown" && op().id}>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          await follow(await api.operation(op().id));
-                        } catch (e) {
-                          setError(message(e));
-                        }
-                      }}
-                    >
-                      Check outcome
-                    </button>
-                  </Show>
-                  <Show when={busy() && op().id && !dialog()}>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          await follow(await api.cancel(op().id));
-                        } catch (e) {
-                          setError(message(e));
-                        }
-                      }}
-                    >
-                      Cancel operation
-                    </button>
-                  </Show>
-                </div>
-              )}
+          </header>
+          <main ref={main} tabindex="-1">
+            <Show when={problem()?.place === "page" && problem()}>
+              {(p) => <ProblemNotice problem={p()} onDismiss={() => setProblem(undefined)} />}
+            </Show>
+            <Show
+              when={
+                busy() &&
+                !dialog() &&
+                placeOf(active()!) === "page" &&
+                active()?.kind !== "inspect-workspace"
+              }
+            >
+              <div class="progress" role="status">
+                <span class="spinner" aria-hidden="true" />
+                <span>
+                  {operation()?.state === "draining" ? "Cancelling…" : progressLabel(active())}
+                </span>
+                <Show
+                  when={
+                    operation()?.id &&
+                    (operation()?.state === "running" || operation()?.state === "accepted")
+                  }
+                >
+                  <button type="button" onClick={() => void cancelActive()}>
+                    Cancel
+                  </button>
+                </Show>
+              </div>
             </Show>
             <Show when={section() === "repositories"}>
               <div class="title">
@@ -527,7 +860,7 @@ function App() {
                       setRepoId("");
                       setRemoteName("");
                       setBaseBranch("");
-                      setTags("");
+                      addTags.reset();
                       openDialog("add");
                     }}
                   >
@@ -538,7 +871,7 @@ function App() {
               <p class="muted">
                 Registered remotes. Each store is created by the first workspace that uses it.
               </p>
-              <SnapshotNotice snapshot={snapshot()} stale={stale()} />
+              <SnapshotNotice snapshot={snapshot()} stale={stale()} retry={() => void load()} />
               <div class="filters">
                 <label>
                   Search loaded repositories
@@ -561,7 +894,7 @@ function App() {
                 </button>
               </div>
               <div class="list">
-                <Show when={snapshot()} fallback={<p>Loading recorded repositories...</p>}>
+                <Show when={snapshot()} fallback={<p>Loading recorded repositories…</p>}>
                   <For
                     each={visibleRepositories()}
                     fallback={
@@ -609,7 +942,9 @@ function App() {
                                 )}
                               </div>
                               <Show when={r.tags.length > 0}>
-                                <div class="meta">Tags: {r.tags.join(", ")}</div>
+                                <ul class="chips static" aria-label={`Tags for ${r.id}`}>
+                                  <For each={r.tags}>{(tag) => <li class="chip">{tag}</li>}</For>
+                                </ul>
                               </Show>
                             </div>
                             <fieldset
@@ -627,6 +962,7 @@ function App() {
                               <button
                                 type="button"
                                 class="mobile-actions-toggle"
+                                data-focus-key={`${r.handle}:actions`}
                                 aria-label={`Actions for ${r.id}`}
                                 aria-expanded={repoActions() === r.handle}
                                 onClick={() =>
@@ -641,17 +977,15 @@ function App() {
                               >
                                 <button
                                   type="button"
+                                  data-focus-key={`${r.handle}:edit`}
                                   disabled={busy() || !writable()}
-                                  onClick={() => {
-                                    setBaseBranch(r.baseBranch ?? "");
-                                    setTags(r.tags.join(", "));
-                                    openDialog("edit", r.handle);
-                                  }}
+                                  onClick={() => openEdit(r)}
                                 >
                                   Edit
                                 </button>
                                 <button
                                   type="button"
+                                  data-focus-key={`${r.handle}:unregister`}
                                   disabled={busy() || !writable()}
                                   onClick={() => openDialog("unregister", r.handle)}
                                 >
@@ -710,11 +1044,17 @@ function App() {
                         );
                       }}
                     >
-                      Check status
+                      <Show
+                        when={busy() && active()?.kind === "inspect-workspace"}
+                        fallback="Check status"
+                      >
+                        <span class="spinner" aria-hidden="true" />
+                        Checking…
+                      </Show>
                     </button>
                     <Show when={status()}>
                       {(r) => (
-                        <div class="notice">
+                        <div class="notice" classList={{ ok: r().ready, warn: !r().ready }}>
                           <p>
                             Status: {r().ready ? "ready" : "needs attention"} · Checked{" "}
                             {r().checkedAt}
@@ -795,9 +1135,9 @@ function App() {
                 <p class="muted">
                   Recorded workspace metadata. Current working state is not checked.
                 </p>
-                <SnapshotNotice snapshot={snapshot()} stale={stale()} />
+                <SnapshotNotice snapshot={snapshot()} stale={stale()} retry={() => void load()} />
                 <div class="list">
-                  <Show when={snapshot()} fallback={<p>Loading recorded workspaces...</p>}>
+                  <Show when={snapshot()} fallback={<p>Loading recorded workspaces…</p>}>
                     <For each={snapshot()?.workspaces} fallback={<p>No workspaces recorded.</p>}>
                       {(w) => (
                         <div class="row">
@@ -829,66 +1169,147 @@ function App() {
             </Show>
             <Show when={section() === "settings"}>
               <h1>Settings</h1>
-              <p class="muted">Changes apply to future workspaces.</p>
+              <p class="muted">
+                Settings apply to workspaces you create after saving. Existing workspaces keep their
+                folders and their AGENTS.md.
+              </p>
+              <Show when={settingsLoadError()}>
+                <div class="notice" role="alert">
+                  Settings could not be loaded. {settingsLoadError()}
+                  <button type="button" onClick={() => void loadSettings()}>
+                    Try again
+                  </button>
+                </div>
+              </Show>
               <Show
                 when={settings()}
                 fallback={
-                  <button type="button" onClick={() => void editSettings()}>
-                    Open settings editor
-                  </button>
+                  <Show when={!settingsLoadError()}>
+                    <p class="muted">Loading settings…</p>
+                  </Show>
                 }
               >
                 {(s) => (
                   <>
-                    <section>
-                      <h2>Worktree root</h2>
-                      <p class="muted">
-                        New workspaces only. Existing workspace paths stay unchanged.
+                    <section aria-labelledby="root-heading">
+                      <h2 id="root-heading">Worktrees root</h2>
+                      <p>
+                        The folder where Outpost creates new ticket workspaces. Each ticket gets its
+                        own folder here, with one worktree per repository inside it.
                       </p>
-                      <label for="worktree-root">Absolute path</label>
+                      <Show when={exampleRoot()}>
+                        {(root) => (
+                          <p class="example">
+                            For example, creating TCK-1234 for pricing-service makes{" "}
+                            <code>
+                              {[root(), "TCK-1234", "pricing-service"].join(separator(root()))}
+                            </code>
+                            .
+                          </p>
+                        )}
+                      </Show>
+                      <label for="worktree-root">Folder path</label>
                       <input
                         id="worktree-root"
+                        aria-describedby="worktree-root-hint"
+                        spellcheck={false}
                         value={path()}
                         onInput={(e) => setPath(e.currentTarget.value)}
                       />
-                      <button
-                        type="button"
-                        disabled={busy()}
-                        onClick={() =>
-                          void submit(
-                            { kind: "set-future-root", absolutePath: path() },
-                            s().revision
-                          )
-                        }
-                      >
-                        Save root
-                      </button>
-                    </section>
-                    <section>
-                      <h2>Extra guidance</h2>
-                      <label for="instructions">Plaintext guidance</label>
-                      <textarea
-                        id="instructions"
-                        value={instructions()}
-                        onInput={(e) => setInstructions(e.currentTarget.value)}
-                      />
-                      <h3>Pending plaintext</h3>
-                      <pre>{instructions()}</pre>
+                      <p id="worktree-root-hint" class="hint">
+                        Use a full path. Existing workspaces stay where they are.
+                      </p>
+                      <Show when={problem()?.place === "root" && problem()}>
+                        {(p) => (
+                          <ProblemNotice problem={p()} onDismiss={() => setProblem(undefined)} />
+                        )}
+                      </Show>
                       <div class="actions">
                         <button
                           type="button"
-                          disabled={busy()}
+                          class="primary"
+                          disabled={busy() || !rootChanged() || !path().trim()}
                           onClick={() =>
                             void submit(
-                              { kind: "set-instructions", text: instructions() },
+                              { kind: "set-future-root", absolutePath: path().trim() },
                               s().revision
                             )
                           }
                         >
-                          Save guidance
+                          {busy() && active()?.kind === "set-future-root" ? "Saving…" : "Save root"}
                         </button>
-                        <button type="button" disabled={busy()} onClick={() => openDialog("clear")}>
-                          Clear guidance
+                        <Show when={rootChanged()}>
+                          <button
+                            type="button"
+                            disabled={busy()}
+                            onClick={() => setPath(s().worktreesRoot)}
+                          >
+                            Undo changes
+                          </button>
+                        </Show>
+                      </div>
+                    </section>
+                    <section aria-labelledby="guidance-heading">
+                      <h2 id="guidance-heading">Extra guidance</h2>
+                      <p>
+                        Notes for coding agents. Outpost adds this text to the AGENTS.md file at the
+                        top of each new workspace folder, under an “Additional Instructions”
+                        heading.
+                      </p>
+                      <p class="example">
+                        For example: <code>Run npm test in each repository before committing.</code>
+                      </p>
+                      <label for="instructions">Guidance text</label>
+                      <textarea
+                        id="instructions"
+                        aria-describedby="instructions-hint"
+                        placeholder="Run npm test in each repository before committing."
+                        value={instructions()}
+                        onInput={(e) => setInstructions(e.currentTarget.value)}
+                      />
+                      <p id="instructions-hint" class="hint">
+                        Saved exactly as written. Only workspaces created after you save get it. To
+                        stop adding it, choose Remove guidance, or empty the box and save.
+                      </p>
+                      <Show when={problem()?.place === "guidance" && problem()}>
+                        {(p) => (
+                          <ProblemNotice problem={p()} onDismiss={() => setProblem(undefined)} />
+                        )}
+                      </Show>
+                      <div class="actions">
+                        <button
+                          type="button"
+                          class="primary"
+                          disabled={busy() || !guidanceChanged()}
+                          onClick={() =>
+                            void submit(
+                              instructions()
+                                ? { kind: "set-instructions", text: instructions() }
+                                : { kind: "clear-instructions" },
+                              s().revision
+                            )
+                          }
+                        >
+                          {busy() && active()?.kind === "set-instructions"
+                            ? "Saving…"
+                            : "Save guidance"}
+                        </button>
+                        <Show when={guidanceChanged()}>
+                          <button
+                            type="button"
+                            disabled={busy()}
+                            onClick={() => setInstructions(s().extraInstructions)}
+                          >
+                            Undo changes
+                          </button>
+                        </Show>
+                        <button
+                          type="button"
+                          class="danger"
+                          disabled={busy() || !s().extraInstructions}
+                          onClick={() => openDialog("clear")}
+                        >
+                          Remove guidance
                         </button>
                       </div>
                     </section>
@@ -899,12 +1320,17 @@ function App() {
           </main>
         </div>
       </Show>
+      <div class="toasts" role="status" aria-live="polite">
+        <For each={toasts()}>
+          {(toast) => <ToastItem toast={toast} onDismiss={() => dismissToast(toast.id)} />}
+        </For>
+      </div>
       <Show when={dialog()}>
         <dialog
           aria-labelledby="action-title"
           ref={(element) =>
             queueMicrotask(() => {
-              if (element.isConnected) element.showModal();
+              if (element.isConnected && !element.open) element.showModal();
             })
           }
           onCancel={closeDialog}
@@ -918,20 +1344,17 @@ function App() {
                   create: "Create workspace",
                   edit: "Edit repository",
                   unregister: "Unregister repository",
-                  clear: "Clear guidance",
-                  stop: "Stop manager",
-                  signout: "Sign out",
+                  clear: "Remove guidance",
+                  stop: "Stop the manager",
                 } as Record<string, string>
               )[dialog()]
             }
           </h2>
           <Show when={selected()}>
-            <p>{snapshot()?.repositories.find((repo) => repo.handle === selected())?.id}</p>
+            <p class="dialog-subject">{repoById(selected())?.id}</p>
           </Show>
           <Show when={dialogError()}>
-            <p class="notice" role="alert">
-              {dialogError()}
-            </p>
+            {(p) => <ProblemNotice problem={{ ...p(), place: "page" }} />}
           </Show>
           <Show when={dialog() === "add"}>
             <p>
@@ -941,37 +1364,43 @@ function App() {
             <label for="source">Remote URL or clone path</label>
             <input
               id="source"
+              spellcheck={false}
               aria-invalid={!!fieldErrors().source}
               aria-describedby={fieldErrors().source ? "source-error" : undefined}
               value={source()}
               onInput={(e) => setSource(e.currentTarget.value)}
             />
             <Show when={fieldErrors().source}>
-              <p id="source-error" role="alert">
+              <p id="source-error" class="field-error" role="alert">
                 {fieldErrors().source}
               </p>
             </Show>
             <label for="repo-id">Repository id (optional)</label>
             <input
               id="repo-id"
+              spellcheck={false}
               value={repoId()}
               onInput={(e) => setRepoId(e.currentTarget.value)}
             />
             <label for="remote">Remote name (optional)</label>
             <input
               id="remote"
+              aria-describedby="remote-hint"
+              spellcheck={false}
               value={remoteName()}
               onInput={(e) => setRemoteName(e.currentTarget.value)}
             />
-            <p>Specify a remote when a clone path has more than one.</p>
+            <p id="remote-hint" class="hint">
+              Only needed when a clone path has more than one remote.
+            </p>
             <label for="base">Default base branch (optional)</label>
             <input
               id="base"
+              spellcheck={false}
               value={baseBranch()}
               onInput={(e) => setBaseBranch(e.currentTarget.value)}
             />
-            <label for="tags">Tags, separated by commas (optional)</label>
-            <input id="tags" value={tags()} onInput={(e) => setTags(e.currentTarget.value)} />
+            <TagInput id="add-tags" label="Tags (optional)" field={addTags} />
           </Show>
           <Show when={dialog() === "create"}>
             <p>
@@ -981,12 +1410,14 @@ function App() {
             <label for="create-ticket">Ticket</label>
             <input
               id="create-ticket"
+              spellcheck={false}
               value={createTicket()}
               onInput={(e) => setCreateTicket(e.currentTarget.value)}
             />
             <label for="create-type">Branch type</label>
             <input
               id="create-type"
+              spellcheck={false}
               value={createType()}
               onInput={(e) => setCreateType(e.currentTarget.value)}
             />
@@ -1011,28 +1442,30 @@ function App() {
                 )}
               </For>
             </fieldset>
-            <label for="create-tags">Require tags, separated by commas (optional)</label>
-            <input
+            <TagInput
               id="create-tags"
-              value={createTags()}
-              onInput={(e) => setCreateTags(e.currentTarget.value)}
+              label="Require tags (optional)"
+              field={createTags}
+              hint="Only repositories with every tag listed here are used. Press Enter or comma to add a tag."
             />
             <details>
               <summary>Base and branch options</summary>
               <label for="create-branch">Exact branch (optional, replaces the branch type)</label>
               <input
                 id="create-branch"
+                spellcheck={false}
                 value={createBranch()}
                 onInput={(e) => setCreateBranch(e.currentTarget.value)}
               />
               <label for="create-base">Base branch (optional)</label>
               <input
                 id="create-base"
+                spellcheck={false}
                 value={createBase()}
                 onInput={(e) => setCreateBase(e.currentTarget.value)}
               />
               <p>Without a base, each repository uses its default base or the remote HEAD.</p>
-              <label>
+              <label class="check">
                 <input
                   type="checkbox"
                   checked={createOffline()}
@@ -1044,14 +1477,18 @@ function App() {
           </Show>
           <Show when={dialog() === "edit"}>
             <p>Changes apply to future workspaces. Existing workspaces keep their bases.</p>
-            <label for="edit-base">Default base branch (empty follows the remote HEAD)</label>
+            <label for="edit-base">Default base branch</label>
             <input
               id="edit-base"
+              aria-describedby="edit-base-hint"
+              spellcheck={false}
               value={baseBranch()}
               onInput={(e) => setBaseBranch(e.currentTarget.value)}
             />
-            <label for="tags">Tags, separated by commas</label>
-            <input id="tags" value={tags()} onInput={(e) => setTags(e.currentTarget.value)} />
+            <p id="edit-base-hint" class="hint">
+              Leave empty to follow the remote HEAD.
+            </p>
+            <TagInput id="edit-tags" label="Tags" field={editTags} />
           </Show>
           <Show when={dialog() === "unregister"}>
             <p>
@@ -1059,96 +1496,50 @@ function App() {
               by a workspace cannot be unregistered.
             </p>
           </Show>
-          <Show when={dialog() === "stop"}>
-            <p>Stop the manager and drain active work?</p>
+          <Show when={dialog() === "clear"}>
+            <p>
+              Workspaces created from now on will not include this guidance. Existing workspaces
+              keep their AGENTS.md as it is.
+            </p>
           </Show>
-          <Show when={busy() && operation()?.id && dialog() !== "stop" && dialog() !== "signout"}>
-            <div class="actions">
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    await follow(await api.cancel(operation()!.id));
-                  } catch (e) {
-                    setDialogError(message(e));
-                  }
-                }}
-              >
-                Cancel operation
-              </button>
-              <button type="button" onClick={() => openDialog("stop")}>
-                Stop manager
-              </button>
-            </div>
+          <Show when={dialog() === "stop"}>
+            <p>
+              Stopping shuts down this local manager and closes this page's connection. Your
+              repositories, workspaces and settings stay as they are.
+            </p>
+            <Show
+              when={busy()}
+              fallback={<p>The manager exits after any action still in progress ends.</p>}
+            >
+              <p class="notice warn">
+                An action from this page is still running. Wait for it to finish before stopping.
+              </p>
+            </Show>
+          </Show>
+          <Show when={busy() && dialog() !== "stop"}>
+            <p class="progress inline" role="status">
+              <span class="spinner" aria-hidden="true" />
+              {operation()?.state === "draining" ? "Cancelling…" : progressLabel(active())}
+            </p>
           </Show>
           <div class="dialog-actions">
             <button type="button" onClick={closeDialog}>
-              {busy() ? "Close dialog" : "Cancel"}
+              {busy() && dialog() !== "stop" ? "Close" : "Cancel"}
             </button>
             <button
               type="button"
               class="primary"
-              disabled={busy() && dialog() !== "stop" && dialog() !== "signout"}
-              onClick={async () => {
-                const d = dialog();
-                const optional = (value: string) => value.trim() || undefined;
-                if (d === "create") {
-                  const branch = optional(createBranch());
-                  void submit({
-                    kind: "create-workspace",
-                    ticket: createTicket().trim(),
-                    selection: { handles: createSelected(), tags: list(createTags()) },
-                    ...(branch ? { branch } : { type: optional(createType()) }),
-                    base: optional(createBase()),
-                    offline: createOffline(),
-                  });
-                } else if (d === "add")
-                  void submit({
-                    kind: "add-repository",
-                    source: source().trim(),
-                    id: optional(repoId()),
-                    remote: optional(remoteName()),
-                    base: optional(baseBranch()),
-                    tags: list(tags()),
-                  });
-                else if (d === "edit") {
-                  const repo = snapshot()?.repositories.find((r) => r.handle === selected());
-                  const old = repo?.tags ?? [];
-                  const next = list(tags());
-                  const base = baseBranch().trim();
-                  const changed = base !== (repo?.baseBranch ?? "");
-                  void submit({
-                    kind: "set-repository",
-                    handle: selected(),
-                    ...(changed && base ? { base } : {}),
-                    clearBase: changed && !base,
-                    add: next.filter((t) => !old.includes(t)),
-                    remove: old.filter((t) => !next.includes(t)),
-                  });
-                } else if (d === "clear")
-                  void submit({ kind: "clear-instructions" }, settings()?.revision);
-                else if (d === "unregister")
-                  void submit({ kind: "unregister", handle: selected() });
-                else if (d === "signout") {
-                  try {
-                    await api.signOut();
-                  } catch {}
-                  forgetSession();
-                  setSession(false);
-                  closeDialog();
-                } else if (d === "stop") {
-                  closeDialog();
-                  setBusy(true);
-                  setOperation({ id: "", state: "draining", message: "Stopping manager..." });
-                  try {
-                    await api.stop();
-                  } catch {
-                    setError("Manager stop was requested. The response was lost.");
-                  }
-                }
+              classList={{
+                danger: dialog() === "unregister" || dialog() === "clear" || dialog() === "stop",
               }}
+              aria-busy={busy() && dialog() !== "stop"}
+              disabled={busy() || (dialog() === "edit" && !editHasChanges())}
+              onClick={() => void confirmDialog()}
             >
-              Confirm
+              <Show when={busy() && dialog() !== "stop"}>
+                <span class="spinner" aria-hidden="true" />
+              </Show>
+              {confirmLabel()}
             </button>
           </div>
         </dialog>
@@ -1163,8 +1554,90 @@ function Brand() {
         <path d="M5 22V3" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
         <path class="flag" d="M6 3.5h12l-3 4 3 4H6z" />
       </svg>
-      Outpost
+      <span class="label">Outpost</span>
     </strong>
+  );
+}
+function AppearancePicker(props: {
+  name: string;
+  value: Appearance;
+  onChange: (value: Appearance) => void;
+}) {
+  const options: ReadonlyArray<{ value: Appearance; label: string; icon: IconName }> = [
+    { value: "system", label: "System", icon: "system" },
+    { value: "light", label: "Light", icon: "sun" },
+    { value: "dark", label: "Dark", icon: "moon" },
+  ];
+  return (
+    <fieldset class="appearance">
+      <legend>Appearance</legend>
+      <div class="segmented">
+        <For each={options}>
+          {(option) => (
+            <label title={option.label}>
+              <input
+                type="radio"
+                name={props.name}
+                value={option.value}
+                checked={props.value === option.value}
+                onChange={() => props.onChange(option.value)}
+              />
+              <Icon name={option.icon} />
+              <span class="label">{option.label}</span>
+            </label>
+          )}
+        </For>
+      </div>
+    </fieldset>
+  );
+}
+function ProblemNotice(props: { problem: Problem; onDismiss?: () => void }) {
+  return (
+    <div class="notice problem" role="alert">
+      <Icon name="alert" />
+      <p>{props.problem.text}</p>
+      <div class="notice-actions">
+        <Show when={props.problem.action}>
+          {(action) => (
+            <button type="button" onClick={() => action().run()}>
+              {action().label}
+            </button>
+          )}
+        </Show>
+        <Show when={props.onDismiss}>
+          {(dismiss) => (
+            <button type="button" onClick={() => dismiss()()}>
+              Dismiss
+            </button>
+          )}
+        </Show>
+      </div>
+    </div>
+  );
+}
+/** A short success message. It closes itself after a few seconds unless pointed at or focused. */
+function ToastItem(props: { toast: Toast; onDismiss: () => void }) {
+  let timer: number | undefined;
+  const start = (ms: number) => {
+    clearTimeout(timer);
+    timer = window.setTimeout(props.onDismiss, ms);
+  };
+  onMount(() => start(6000));
+  onCleanup(() => clearTimeout(timer));
+  return (
+    <div
+      class="toast"
+      onPointerEnter={() => clearTimeout(timer)}
+      onPointerLeave={() => start(3000)}
+      onFocusIn={() => clearTimeout(timer)}
+      onFocusOut={() => start(3000)}
+    >
+      <Icon name="check" />
+      <span>{props.toast.text}</span>
+      <button type="button" class="icon-button" aria-label="Dismiss" onClick={props.onDismiss}>
+        <Icon name="x" size={14} />
+      </button>
+    </div>
   );
 }
 function recorded(workspace: Workspace) {
@@ -1188,13 +1661,20 @@ function memberSummary(m: StatusMember) {
     : "";
   return `${m.id} (${m.state}): worktree ${m.worktree}${m.worktree === "present" ? `, ${branch}` : ""}${changes}`;
 }
-function SnapshotNotice(props: { snapshot: Snapshot | undefined; stale: string }) {
+function SnapshotNotice(props: {
+  snapshot: Snapshot | undefined;
+  stale: string;
+  retry: () => void;
+}) {
   return (
     <>
       <Show when={props.stale}>
         <div class="notice" role="alert">
           Could not update recorded metadata.{" "}
           {props.snapshot && `Last observed ${props.snapshot.observedAt}.`} {props.stale}
+          <button type="button" onClick={() => props.retry()}>
+            Try again
+          </button>
         </div>
       </Show>
       <Show when={props.snapshot && props.snapshot.state !== "ok"}>
