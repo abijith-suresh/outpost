@@ -27,17 +27,20 @@ const invalidState = (runtime: string) =>
   new UiError(
     `Outpost UI state at ${statePath(runtime)} is unreadable or from another release. Stop the UI that wrote it, or remove that file if no UI is running.`
   );
-const unresponsive = (state: UiState, runtime: string) =>
+const unresponsive = (state: UiState, runtime: string, reply: ControlReply) =>
   new UiError(
-    `The Outpost UI on port ${state.port} is not responding. Its state is kept at ${statePath(runtime)}; retry, or end process ${state.pid} after confirming it is Outpost.`
+    reply.kind === "busy"
+      ? `The Outpost UI on port ${state.port} is busy. Its state is kept; retry in a moment.`
+      : `The Outpost UI on port ${state.port} is not responding. Its state is kept at ${statePath(runtime)}; retry, or end process ${state.pid} after confirming it is Outpost.`
   );
+/** Only a refused connection or an unproven 200 shows the recorded instance is gone. */
+const stale = (reply: ControlReply) => reply.kind === "gone" || reply.kind === "foreign";
 
 /** Polls until our listener is gone. True when it stopped within the wait. */
 async function waitGone(state: UiState, waitMs: number) {
   const deadline = Date.now() + waitMs;
   while (Date.now() < deadline) {
-    const reply = await control(state, "ping", 2000);
-    if (reply.kind === "gone" || reply.kind === "foreign") return true;
+    if (stale(await control(state, "ping", 2000))) return true;
     await delay(200);
   }
   return false;
@@ -86,11 +89,13 @@ async function spawnManager(
       // An instance that lost the publish race exits; the winner was checked above.
       if (exit !== undefined)
         throw new UiError(
-          "The Outpost UI could not start. Check the selected home and bundled assets; existing state is preserved."
+          `The Outpost UI could not start (child exit ${exit}). Check the selected home and bundled assets; existing state is preserved.`
         );
       await delay(50);
     }
-    throw new UiError("The Outpost UI did not become ready in time. Existing state is preserved.");
+    throw new UiError(
+      `The Outpost UI did not become ready within ${READY_MS / 1000} seconds. Existing state is preserved.`
+    );
   } finally {
     if (!ready && exit === undefined) process_.kill();
     process_.unref();
@@ -122,7 +127,7 @@ export async function ensureManager(home: string, port: number, child = CHILD) {
           );
         return current;
       }
-      if (reply.kind === "unresponsive") throw unresponsive(current, runtime);
+      if (!stale(reply)) throw unresponsive(current, runtime, reply);
       // Nothing that holds this key answers on the port: the recorded instance is gone.
       await removeState(runtime, current.instance);
     }
@@ -152,7 +157,7 @@ export async function stopManager(home: string): Promise<StopOutcome> {
   if (current === "invalid") throw invalidState(runtime);
   if (!current) return "not-running";
   const reply = await control(current, "stop");
-  if (reply.kind === "unresponsive") throw unresponsive(current, runtime);
+  if (reply.kind !== "ok" && !stale(reply)) throw unresponsive(current, runtime, reply);
   if (reply.kind !== "ok") {
     await removeState(runtime, current.instance);
     return "not-running";

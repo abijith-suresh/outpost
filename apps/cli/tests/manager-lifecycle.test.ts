@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, statSync, utimesSync } from "node:fs";
 import { createServer as createHttpServer, type IncomingHttpHeaders } from "node:http";
 import { createRequire } from "node:module";
-import { createServer as createNetServer } from "node:net";
+import { connect, createServer as createNetServer, type Socket } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
@@ -215,6 +215,66 @@ it("never sends the key to a different listener on a stale port or trusts its re
   }
 });
 
+it("treats an overloaded manager as busy, never as stale", async () => {
+  const selected = home();
+  const state = await start(selected);
+  // Sixteen pairing requests that never send their bodies fill the request limit.
+  const held: Socket[] = [];
+  const origin = `127.0.0.1:${state.port}`;
+  for (let i = 0; i < 16; i++) {
+    const socket = connect(state.port, "127.0.0.1");
+    socket.on("error", () => {});
+    socket.write(
+      `POST /api/v1/pair HTTP/1.1\r\nHost: ${origin}\r\nOrigin: http://${origin}\r\nX-Outpost-Manager: 1\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n`
+    );
+    held.push(socket);
+  }
+  try {
+    let reply = await sendControl(state.port, { secret: state.secret }, "ping");
+    for (let i = 0; i < 40 && reply.kind !== "busy"; i++) {
+      await delay(25);
+      reply = await sendControl(state.port, { secret: state.secret }, "ping");
+    }
+    expect(reply.kind).toBe("busy");
+    await expect(ensureManager(selected, 0, child)).rejects.toThrow(/is busy/);
+    await expect(stopManager(selected)).rejects.toThrow(/is busy/);
+    expect(await readState(runtime(selected))).toEqual(state);
+    expect(alive(state.pid)).toBe(true);
+  } finally {
+    for (const socket of held) socket.destroy();
+  }
+  // Once the load clears, the same manager answers; no second one was started.
+  let again: UiState | undefined;
+  for (let i = 0; i < 40 && !again; i++)
+    again = await start(selected).catch(() => delay(25).then(() => undefined));
+  expect(again?.instance).toBe(state.instance);
+});
+
+it("rejects malformed or unsigned control replies without throwing", async () => {
+  const replies: Array<[number, Record<string, string>]> = [
+    [200, { "X-Outpost-Proof": "\u00e9".repeat(64) }],
+    [200, { "X-Outpost-Proof": "zz" }],
+    [200, {}],
+    [503, {}],
+  ];
+  let next = 0;
+  const impostor = createHttpServer((_request, response) => {
+    const [status, headers] = replies[next++] as [number, Record<string, string>];
+    response.writeHead(status, { "Content-Type": "application/json", ...headers });
+    response.end('{"ok":true,"data":{}}');
+  });
+  await new Promise<void>((resolve) => impostor.listen(0, "127.0.0.1", resolve));
+  try {
+    const port = (impostor.address() as { port: number }).port;
+    const kinds = [];
+    for (let i = 0; i < replies.length; i++)
+      kinds.push((await sendControl(port, newControlKey(), "ping")).kind);
+    expect(kinds).toEqual(["foreign", "foreign", "foreign", "busy"]);
+  } finally {
+    impostor.close();
+  }
+});
+
 it("accepts control only with a fresh proof and never from a browser context", async () => {
   const selected = createTempDir("outpost-ui-control-");
   const key = newControlKey();
@@ -226,7 +286,8 @@ it("accepts control only with a fresh proof and never from a browser context", a
   );
   try {
     expect((await sendControl(manager.port, key, "ping")).kind).toBe("ok");
-    expect((await sendControl(manager.port, newControlKey(), "ping")).kind).toBe("foreign");
+    // An unsigned refusal is never treated as proof that the listener is stale.
+    expect((await sendControl(manager.port, newControlKey(), "ping")).kind).toBe("busy");
     const ping = (headers: Record<string, string>) =>
       fetch(`${manager.origin}/control/v1/ping`, {
         method: "POST",

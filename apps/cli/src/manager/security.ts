@@ -40,7 +40,7 @@ export class ManagerSession {
       throw new RequestFailure(
         401,
         "pairing-invalid",
-        "Pairing expired or unavailable. Request a new link in the terminal."
+        "Pairing expired or unavailable. Run outpost ui for a new link."
       );
     this.proof = "";
     this.bearer = token();
@@ -57,10 +57,10 @@ export class ManagerSession {
       this.now() - this.touched >= 1200000
     ) {
       this.signOut();
-      throw new RequestFailure(401, "session-expired", "Pair again using the terminal link.");
+      throw new RequestFailure(401, "session-expired", "Run outpost ui for a new link.");
     }
     if (!equal(value ?? "", `Bearer ${this.bearer}`))
-      throw new RequestFailure(401, "session-expired", "Pair again using the terminal link.");
+      throw new RequestFailure(401, "session-expired", "Run outpost ui for a new link.");
     this.touched = this.now();
   }
 }

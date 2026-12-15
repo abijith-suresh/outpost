@@ -12,16 +12,23 @@ export type ControlReply =
   | { kind: "ok"; data: Record<string, unknown> }
   /** Nothing listens on the port. */
   | { kind: "gone" }
-  /** Something answered without proving it holds this key. */
+  /** Something answered 200 without proving it holds this key: not our manager. */
   | { kind: "foreign" }
+  /** An unsigned refusal, such as our manager's own overload 503. Never proof of staleness. */
+  | { kind: "busy" }
   /** Our listener may exist but did not answer in time. */
   | { kind: "unresponsive" };
 
 const HEADER = "x-outpost-control";
 const mac = (secret: string, ...parts: string[]) =>
   createHmac("sha256", Buffer.from(secret, "hex")).update(parts.join("\0")).digest("hex");
-const equal = (a: string, b: string) =>
-  a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const HEX = /^[0-9a-f]{64}$/;
+/** Compares MACs as exact 32-byte values; anything that is not one is unequal, never a throw. */
+const equal = (a: unknown, b: string) =>
+  typeof a === "string" &&
+  HEX.test(a) &&
+  HEX.test(b) &&
+  timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
 
 export const newControlKey = (): ControlKey => ({ secret: randomBytes(32).toString("hex") });
 
@@ -88,6 +95,9 @@ export function sendControl(
         },
       },
       (incoming) => {
+        // Our manager signs every control reply it reaches. An unsigned refusal can come from
+        // its own overload or stopping guards, so it never counts as proof of a stale listener.
+        if (incoming.statusCode !== 200) return done({ kind: "busy" });
         const chunks: Buffer[] = [];
         let size = 0;
         incoming.on("data", (chunk: Buffer) => {
@@ -97,15 +107,10 @@ export function sendControl(
         });
         incoming.on("error", () => done({ kind: "unresponsive" }));
         incoming.on("end", () => {
-          const text = Buffer.concat(chunks).toString("utf8");
-          const proof = incoming.headers["x-outpost-proof"];
-          if (
-            incoming.statusCode !== 200 ||
-            typeof proof !== "string" ||
-            !equal(proof, controlProof(key, nonce, text))
-          )
-            return done({ kind: "foreign" });
           try {
+            const text = Buffer.concat(chunks).toString("utf8");
+            if (!equal(incoming.headers["x-outpost-proof"], controlProof(key, nonce, text)))
+              return done({ kind: "foreign" });
             const parsed = JSON.parse(text) as { ok?: unknown; data?: unknown };
             if (parsed.ok !== true || typeof parsed.data !== "object" || parsed.data === null)
               return done({ kind: "foreign" });
