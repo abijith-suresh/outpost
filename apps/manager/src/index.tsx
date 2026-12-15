@@ -48,7 +48,7 @@ const CONFIRM: Record<string, readonly [string, string]> = {
   clear: ["Remove guidance", "Removing…"],
   stop: ["Stop manager", "Stop manager"],
 };
-const NEW_LINK = "Get a new pairing link from Outpost to continue.";
+const NEW_LINK = "Get a fresh link from the CLI.";
 
 function App() {
   const [session, setSession] = createSignal(false),
@@ -744,10 +744,7 @@ function App() {
               fallback={
                 <>
                   <h1>Connect to the manager</h1>
-                  <p>
-                    Open this page from the pairing link Outpost gave you when it started the
-                    manager. Each link pairs one page.
-                  </p>
+                  <p>Open this page from a pairing link. Each link pairs one page. {NEW_LINK}</p>
                 </>
               }
             >
