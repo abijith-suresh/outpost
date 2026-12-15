@@ -61,7 +61,7 @@ export function TagInput(props: { id: string; label: string; field: TagField; hi
     });
   };
   return (
-    <div class="tag-field">
+    <div>
       <label for={props.id}>{props.label}</label>
       <div class="tag-box" classList={{ invalid: !!props.field.error() }}>
         <Show when={props.field.tags().length > 0}>
