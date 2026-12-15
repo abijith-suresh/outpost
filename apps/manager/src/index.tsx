@@ -158,7 +158,7 @@ function App() {
   let controller: AbortController | undefined;
   let disposed = false;
   async function load(cursor?: string) {
-    if (section() === "settings" || !session()) return;
+    if (section() === "settings" || !session() || stopped()) return;
     controller?.abort();
     const c = new AbortController();
     controller = c;
@@ -207,18 +207,19 @@ function App() {
   createEffect(() => {
     const view = section();
     const paired = session();
+    const halted = stopped();
     controller?.abort();
     setSnapshot(undefined);
     loadedPages = 1;
     setDetail(undefined);
-    let stopped = false;
+    let cancelled = false;
     let scheduled: number | undefined;
     onCleanup(() => {
-      stopped = true;
+      cancelled = true;
       if (scheduled !== undefined) clearTimeout(scheduled);
       controller?.abort();
     });
-    if (!paired) return;
+    if (!paired || halted) return;
     if (view === "settings") {
       // Untracked: loading reads and writes settings(), which must not re-run this effect.
       // Unsaved edits keep the revision they were made against, so a change made elsewhere
@@ -229,13 +230,14 @@ function App() {
       return;
     }
     const tick = async () => {
-      if (stopped) return;
+      if (cancelled) return;
       if (document.visibilityState === "visible" && !untrack(dialog)) await load();
-      if (!stopped) scheduled = window.setTimeout(tick, 5000);
+      if (!cancelled) scheduled = window.setTimeout(tick, 5000);
     };
     void tick();
   });
   const visibility = () => {
+    if (stopped()) return;
     if (document.visibilityState === "hidden") controller?.abort();
     else void load();
   };
