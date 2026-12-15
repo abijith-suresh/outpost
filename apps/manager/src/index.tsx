@@ -4,8 +4,10 @@ import {
   ApiError,
   api,
   consumeProof,
+  fetchSnapshotPages,
   type Operation,
   type OperationInput,
+  onSessionExpired,
   pair,
   type RecordedWorkspace,
   type Repository,
@@ -40,14 +42,21 @@ const PENDING: ReadonlyArray<Operation["state"]> = [
   "draining",
 ];
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-/** Confirm button text for each dialog: idle, then while its action runs. */
-const CONFIRM: Record<string, readonly [string, string]> = {
-  add: ["Add repository", "Adding…"],
-  create: ["Create workspace", "Creating…"],
-  edit: ["Save changes", "Saving…"],
-  unregister: ["Unregister", "Unregistering…"],
-  clear: ["Remove guidance", "Removing…"],
-  stop: ["Stop manager", "Stop manager"],
+/** Everything the dialog chrome needs per kind: title, confirm text (idle, then busy), danger styling. */
+const DIALOGS: Record<
+  string,
+  { title: string; confirm: readonly [string, string]; danger?: boolean }
+> = {
+  add: { title: "Add repository", confirm: ["Add repository", "Adding…"] },
+  create: { title: "Create workspace", confirm: ["Create workspace", "Creating…"] },
+  edit: { title: "Edit repository", confirm: ["Save changes", "Saving…"] },
+  unregister: {
+    title: "Unregister repository",
+    confirm: ["Unregister", "Unregistering…"],
+    danger: true,
+  },
+  clear: { title: "Remove guidance", confirm: ["Remove guidance", "Removing…"], danger: true },
+  stop: { title: "Stop the manager", confirm: ["Stop manager", "Stop manager"], danger: true },
 };
 const NEW_LINK = "Run outpost ui for a new link.";
 
@@ -163,21 +172,12 @@ function App() {
     const c = new AbortController();
     controller = c;
     try {
-      let data = await api.snapshot(section() as "repositories" | "workspaces", cursor, c.signal);
-      if (!cursor)
-        for (let page = 1; page < loadedPages && data.nextCursor; page++) {
-          const next = await api.snapshot(
-            section() as "repositories" | "workspaces",
-            data.nextCursor,
-            c.signal
-          );
-          data = {
-            ...next,
-            repositories: [...data.repositories, ...next.repositories],
-            workspaces: [...data.workspaces, ...next.workspaces],
-          };
-        }
-      else loadedPages++;
+      const data = await fetchSnapshotPages(section() as "repositories" | "workspaces", {
+        cursor,
+        maxPages: cursor ? 1 : loadedPages,
+        signal: c.signal,
+      });
+      if (cursor) loadedPages++;
       if (c.signal.aborted) return;
       setSnapshot((old) =>
         !cursor &&
@@ -262,7 +262,7 @@ function App() {
     fail(`This page is no longer paired with the manager. ${NEW_LINK}`);
   };
   window.addEventListener("hashchange", repair);
-  window.addEventListener("outpost:session-expired", expired);
+  onSessionExpired(expired);
   repair();
 
   /* ---------- Settings ---------- */
@@ -535,15 +535,14 @@ function App() {
   }
   async function openCreate() {
     try {
-      let page = await api.snapshot("repositories");
+      const page = await fetchSnapshotPages("repositories", {
+        stable: {
+          maxItems: 128,
+          message: "Repository list changed or exceeds the selection limit. Use the CLI.",
+        },
+      });
       const revision = page.revision;
-      const repos = [...page.repositories];
-      while (page.nextCursor) {
-        page = await api.snapshot("repositories", page.nextCursor);
-        if (page.revision !== revision || repos.length + page.repositories.length > 128)
-          throw new Error("Repository list changed or exceeds the selection limit. Use the CLI.");
-        repos.push(...page.repositories);
-      }
+      const repos = page.repositories;
       const current = await api.settings();
       if (current.revision !== revision || page.state === "invalid")
         throw new Error("Recorded state changed. Reload and try again.");
@@ -706,7 +705,7 @@ function App() {
       }
     }
   }
-  const confirmLabel = () => CONFIRM[dialog()]?.[busy() && dialog() !== "stop" ? 1 : 0];
+  const confirmLabel = () => DIALOGS[dialog()]?.confirm[busy() && dialog() !== "stop" ? 1 : 0];
 
   /* ---------- Navigation ---------- */
 
@@ -850,9 +849,7 @@ function App() {
             </Show>
           </header>
           <main ref={main} tabindex="-1">
-            <Show when={problem()?.place === "page" && problem()}>
-              {(p) => <ProblemNotice problem={p()} onDismiss={() => setProblem(undefined)} />}
-            </Show>
+            <ProblemAt place="page" problem={problem()} onDismiss={() => setProblem(undefined)} />
             <Show
               when={
                 busy() &&
@@ -1250,11 +1247,11 @@ function App() {
                       <p id="worktree-root-hint" class="hint">
                         Use a full path. Existing workspaces stay where they are.
                       </p>
-                      <Show when={problem()?.place === "root" && problem()}>
-                        {(p) => (
-                          <ProblemNotice problem={p()} onDismiss={() => setProblem(undefined)} />
-                        )}
-                      </Show>
+                      <ProblemAt
+                        place="root"
+                        problem={problem()}
+                        onDismiss={() => setProblem(undefined)}
+                      />
                       <div class="actions">
                         <button
                           type="button"
@@ -1302,11 +1299,11 @@ function App() {
                         Saved exactly as written. Only workspaces created after you save get it. To
                         stop adding it, choose Remove guidance, or empty the box and save.
                       </p>
-                      <Show when={problem()?.place === "guidance" && problem()}>
-                        {(p) => (
-                          <ProblemNotice problem={p()} onDismiss={() => setProblem(undefined)} />
-                        )}
-                      </Show>
+                      <ProblemAt
+                        place="guidance"
+                        problem={problem()}
+                        onDismiss={() => setProblem(undefined)}
+                      />
                       <div class="actions">
                         <button
                           type="button"
@@ -1367,20 +1364,7 @@ function App() {
           onCancel={closeDialog}
           onClose={closeDialog}
         >
-          <h2 id="action-title">
-            {
-              (
-                {
-                  add: "Add repository",
-                  create: "Create workspace",
-                  edit: "Edit repository",
-                  unregister: "Unregister repository",
-                  clear: "Remove guidance",
-                  stop: "Stop the manager",
-                } as Record<string, string>
-              )[dialog()]
-            }
-          </h2>
+          <h2 id="action-title">{DIALOGS[dialog()]?.title}</h2>
           <Show when={selected()}>
             <p class="dialog-subject">{repoById(selected())?.id}</p>
           </Show>
@@ -1563,9 +1547,7 @@ function App() {
             <button
               type="button"
               class="primary"
-              classList={{
-                danger: dialog() === "unregister" || dialog() === "clear" || dialog() === "stop",
-              }}
+              classList={{ danger: !!DIALOGS[dialog()]?.danger }}
               aria-busy={busy() && dialog() !== "stop"}
               disabled={busy() || (dialog() === "edit" && !editHasChanges())}
               onClick={() => void confirmDialog()}
@@ -1623,6 +1605,14 @@ function AppearancePicker(props: {
         </For>
       </div>
     </fieldset>
+  );
+}
+/** Shows the current problem only when it belongs at `place`. */
+function ProblemAt(props: { place: Place; problem: Problem | undefined; onDismiss?: () => void }) {
+  return (
+    <Show when={props.problem?.place === props.place ? props.problem : undefined}>
+      {(problem) => <ProblemNotice problem={problem()} onDismiss={props.onDismiss} />}
+    </Show>
   );
 }
 function ProblemNotice(props: { problem: Problem; onDismiss?: () => void }) {

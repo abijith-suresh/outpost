@@ -108,12 +108,20 @@ export class ApiError extends Error {
     super(message);
   }
 }
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : "Request failed.";
+}
 export class UnknownOperationFailure extends Error {
   constructor(readonly requestId: string) {
     super("Response lost. Check this operation outcome before taking another action.");
   }
 }
 let bearer = "";
+let sessionExpired: (() => void) | undefined;
+/** Registers the one handler told when the manager ends this page's session. */
+export function onSessionExpired(handler: () => void) {
+  sessionExpired = handler;
+}
 export function consumeProof(): string | null {
   const p = new URLSearchParams(location.hash.slice(1)).get("pair");
   history.replaceState(null, "", location.pathname + location.search);
@@ -123,22 +131,13 @@ async function request<T>(
   path: string,
   method = "GET",
   body?: unknown,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  extraHeaders?: Record<string, string>
 ): Promise<T> {
   const headers: Record<string, string> = { "X-Outpost-Manager": "1" };
   if (bearer) headers.Authorization = `Bearer ${bearer}`;
   if (method === "POST") headers["Content-Type"] = "application/json";
-  if (
-    path === "/operations" &&
-    typeof body === "object" &&
-    body !== null &&
-    "operation" in body &&
-    typeof body.operation === "object" &&
-    body.operation !== null &&
-    "kind" in body.operation &&
-    body.operation.kind === "set-instructions"
-  )
-    headers["X-Outpost-Body"] = "instructions";
+  if (extraHeaders) Object.assign(headers, extraHeaders);
   const response = await fetch(`/api/v1${path}`, {
     method,
     headers,
@@ -150,7 +149,7 @@ async function request<T>(
   if (!envelope.ok) {
     if (envelope.error.code === "session-expired") {
       bearer = "";
-      window.dispatchEvent(new Event("outpost:session-expired"));
+      sessionExpired?.();
     }
     throw new ApiError(envelope.error.code, envelope.error.message);
   }
@@ -174,7 +173,14 @@ export const api = {
     request<BranchListing>("/remote-branches", "POST", query, signal),
   submit: async (revision: string, operation: OperationInput, requestId: string) => {
     try {
-      return await request<Operation>("/operations", "POST", { requestId, revision, operation });
+      return await request<Operation>(
+        "/operations",
+        "POST",
+        { requestId, revision, operation },
+        // The server requires this header to accept a set-instructions operation.
+        undefined,
+        operation.kind === "set-instructions" ? { "X-Outpost-Body": "instructions" } : undefined
+      );
     } catch (error) {
       if (error instanceof ApiError) throw error;
       throw new UnknownOperationFailure(requestId);
@@ -185,3 +191,37 @@ export const api = {
     request<Operation>(`/operations/${encodeURIComponent(id)}/cancel`, "POST", {}),
   stop: () => request<void>("/stop", "POST", {}),
 };
+
+/**
+ * Fetches successive snapshot pages and merges them into one snapshot.
+ *
+ * With `stable`, a later page from a different revision, or a merged list over `maxItems`,
+ * is rejected instead of merged: callers acting on the whole list (the create-workspace
+ * picker) must not see a list that changed while it was being fetched.
+ */
+export async function fetchSnapshotPages(
+  section: "repositories" | "workspaces",
+  options: {
+    cursor?: string;
+    maxPages?: number;
+    signal?: AbortSignal;
+    stable?: { maxItems: number; message: string };
+  } = {}
+): Promise<Snapshot> {
+  let merged = await api.snapshot(section, options.cursor, options.signal);
+  const revision = merged.revision;
+  const maxPages = options.maxPages ?? Number.POSITIVE_INFINITY;
+  for (let page = 1; page < maxPages && merged.nextCursor; page++) {
+    const next = await api.snapshot(section, merged.nextCursor, options.signal);
+    const repositories = [...merged.repositories, ...next.repositories];
+    const workspaces = [...merged.workspaces, ...next.workspaces];
+    if (
+      options.stable &&
+      (next.revision !== revision ||
+        repositories.length + workspaces.length > options.stable.maxItems)
+    )
+      throw new Error(options.stable.message);
+    merged = { ...next, repositories, workspaces };
+  }
+  return merged;
+}
