@@ -22,10 +22,13 @@ const EXCLUDED_COMMANDS = new Set(["skill", "update", "ui", "manage", "describe"
  * harness (possibly behind a PTY), where a human cannot answer.
  */
 export function isAgentEnvironment(environment: NodeJS.ProcessEnv): boolean {
+  if (environment.CURSOR_EXTENSION_HOST_ROLE === "agent-exec") return true;
   for (const key of Object.keys(environment)) {
     if (
+      key === "AI_AGENT" ||
       key === "CLAUDECODE" ||
-      key === "CLAUDE_CODE_ENTRYPOINT" ||
+      key === "CLAUDE_CODE" ||
+      key.startsWith("CLAUDE_CODE_") ||
       key === "CODEX" ||
       key.startsWith("CODEX_") ||
       key.startsWith("OPENCODE") ||
@@ -33,6 +36,11 @@ export function isAgentEnvironment(environment: NodeJS.ProcessEnv): boolean {
       key.startsWith("GEMINI_CLI_") ||
       key === "CURSOR_AGENT" ||
       key.startsWith("CURSOR_AGENT_") ||
+      key === "CURSOR_TRACE_ID" ||
+      key === "ANTIGRAVITY_AGENT" ||
+      key === "AUGMENT_AGENT" ||
+      key === "REPL_ID" ||
+      key.startsWith("COPILOT_") ||
       key.startsWith("AIDER_") ||
       key === "AIDER"
     )

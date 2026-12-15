@@ -102,10 +102,11 @@ warning with exit 0). It changes nothing beyond what the code says, and
   npm configuration, then retry.
 - `manager-stop-failed`: the manager UI could not be stopped cleanly (it is
   still finishing an active action, or did not answer). Nothing was
-  installed. Stop it with Ctrl+C there, then run update again.
+  installed. Run `outpost ui stop`, then run update again.
 - `install-failed`: npm did not install the target. The message says whether
   the UI was stopped (and restarted when the previous binary still answers).
-  Recovery: `npm install -g @abijith-suresh/outpost@<data.from>`.
+  Recovery: `npm install -g @abijith-suresh/outpost@<data.reportedVersion>`
+  (the version the entry actually reports; fall back to `<data.from>`).
 - `verify-failed`: the new files landed (`updated: true`) but the installed
   binary did not report the target version. Recovery:
   `npm install -g @abijith-suresh/outpost@<data.to>`.

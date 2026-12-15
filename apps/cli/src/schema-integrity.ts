@@ -23,6 +23,6 @@ export const SCHEMA_ASSET_SHA256: Readonly<Record<string, string>> = {
   "skill-install.output.json": "7c8d717050b0628cf6a17be8ef240f9eaca36dc6a2bb29aaec8643c631210c30",
   "skill-remove.output.json": "e22508d2ee7c530d5ffdedbb1e430fadf3631652a4f0336ff218277e7bac2ad0",
   "skill-status.output.json": "dfdf82b9c834124831c228bedbb241e563fe99cd10792d09bc61e67378f0f7bf",
-  "update.output.json": "d2445f8c04b4f2b2e695c2597f030fea7e27650fa685f764411013c0afb0d543",
+  "update.output.json": "5849bd9801c9e6a80c3a3a28c4c332076eef98fd13fca70879af704386ac06f4",
   "describe.output.json": "0e08ab99b129fd9fbf39b1ba205299cc695a5e09582b0d74e925e902919421cf",
 };

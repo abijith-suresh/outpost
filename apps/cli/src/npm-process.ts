@@ -62,9 +62,14 @@ export function npmCliCandidates(
   ];
 }
 
-/** Fallback `.cmd` shell spawn is only allowed with fully validated args. */
+/**
+ * Fallback `.cmd` shell spawn is only allowed with fully validated args:
+ * no whitespace (cmd.exe would split the argument) and no shell syntax.
+ */
 export function isSafeShellArgument(value: string): boolean {
-  return value.length > 0 && !/[%^&|<>"]/u.test(value) && !/[\r\n\0]/u.test(value);
+  return (
+    value.length > 0 && !/\s/u.test(value) && !/[%^&|<>"]/u.test(value) && !/[\r\n\0]/u.test(value)
+  );
 }
 
 export function assertSafeShellArguments(kind: Toolchain, args: readonly string[]): void {

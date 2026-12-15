@@ -1,6 +1,7 @@
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import type { CommandOutput, JsonErrorEnvelope } from "./types.js";
+import { compareVersions } from "./version.js";
 
 export function jsonErrorEnvelope(
   command: string | null,
@@ -133,7 +134,9 @@ function renderText(output: CommandOutput): string[] {
       return [`Exported ${output.data.files.length} skill files to ${output.data.skillPath}`];
     case "skill install":
       return [
-        `Installed the outpost agent skill (${output.data.installedVersion ?? output.data.cliVersion}).`,
+        output.data.installed
+          ? `Installed the outpost agent skill (${output.data.installedVersion ?? output.data.cliVersion}).`
+          : "Installed the outpost agent skill for the picked agents; no canonical copy landed in ~/.agents/skills.",
       ];
     case "skill remove":
       return ["Removed the outpost agent skill."];
@@ -156,9 +159,12 @@ function renderText(output: CommandOutput): string[] {
             : "unknown install method";
       const stoppedNote = data.managerStopped ? " The Outpost UI was stopped." : "";
       if (data.check && data.code !== "update-check-failed") {
-        const headline = data.updateAvailable
-          ? `Update available: outpost ${data.from} → ${data.to} (${data.channel} channel, ${method}).`
-          : `No update available: outpost ${data.from} (${data.channel} channel, ${method}).`;
+        const headline =
+          data.updateAvailable && data.to !== null && compareVersions(data.to, data.from) < 0
+            ? `Channel switch available: outpost ${data.from} → ${data.to} (${data.channel} channel, ${method}).`
+            : data.updateAvailable
+              ? `Update available: outpost ${data.from} → ${data.to} (${data.channel} channel, ${method}).`
+              : `No update available: outpost ${data.from} (${data.channel} channel, ${method}).`;
         const note = data.code
           ? [`An actual update would currently be refused (${data.code}).`]
           : [];
@@ -180,11 +186,11 @@ function renderText(output: CommandOutput): string[] {
         return [`Could not check the ${data.channel} channel for updates. Nothing was changed.`];
       if (data.code === "manager-stop-failed")
         return [
-          "Could not stop the Outpost UI cleanly, so nothing was updated. Stop it with Ctrl+C there, then run update again.",
+          "Could not stop the Outpost UI cleanly, so nothing was updated. Run outpost ui stop, then run update again.",
         ];
       if (data.code === "install-failed")
         return [
-          `npm install of outpost ${data.to ?? ""} failed.${stoppedNote} Recovery command: npm install -g @abijith-suresh/outpost@${data.from}`,
+          `npm install of outpost ${data.to ?? ""} failed.${stoppedNote} Recovery command: npm install -g @abijith-suresh/outpost@${data.reportedVersion ?? data.from}`,
         ];
       if (data.code === "verify-failed")
         return [

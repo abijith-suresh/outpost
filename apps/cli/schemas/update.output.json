@@ -51,6 +51,16 @@
             "managerStopped": {
               "type": "boolean"
             },
+            "reportedVersion": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "code": {
               "anyOf": [
                 {
@@ -81,7 +91,8 @@
             "installMethod",
             "updated",
             "skillRefreshed",
-            "managerStopped"
+            "managerStopped",
+            "reportedVersion"
           ],
           "additionalProperties": true
         },
@@ -143,6 +154,16 @@
             "managerStopped": {
               "type": "boolean"
             },
+            "reportedVersion": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "code": {
               "anyOf": [
                 {
@@ -173,7 +194,8 @@
             "installMethod",
             "updated",
             "skillRefreshed",
-            "managerStopped"
+            "managerStopped",
+            "reportedVersion"
           ],
           "additionalProperties": true
         },

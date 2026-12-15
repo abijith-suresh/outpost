@@ -15,12 +15,60 @@ export const SKILLS_CLI_VERSION = "1.11.0";
 
 export const SKILL_NAME = "outpost";
 
+/** The Skills CLI's universal agent id (verified in skills@1.11.0's AGENT_SPECS). */
+export const UNIVERSAL_AGENT_ID = "universal";
+
+const AGENT_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+
+/** Keep only plausible agent ids, deduped in first-seen order. */
+export function sanitizeAgentIds(ids: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const id of ids) {
+    if (!AGENT_ID_PATTERN.test(id) || seen.has(id)) continue;
+    seen.add(id);
+    result.push(id);
+  }
+  return result;
+}
+
+/** The host coding agent, from the environment the Skills CLI was launched in. */
+export function hostAgentId(environment: NodeJS.ProcessEnv): string | undefined {
+  const keys = Object.keys(environment);
+  if (keys.some((key) => key === "CLAUDECODE" || key.startsWith("CLAUDE_CODE")))
+    return "claude-code";
+  if (keys.some((key) => key === "CODEX" || key.startsWith("CODEX_"))) return "codex";
+  if (
+    keys.some((key) => key.startsWith("OPENCODE")) ||
+    environment.AI_AGENT?.trim().toLowerCase() === "opencode"
+  )
+    return "opencode";
+  if (keys.some((key) => key.startsWith("COPILOT_"))) return "github-copilot";
+  return undefined;
+}
+
+/**
+ * Bounded non-interactive agent list — never bare `-y` (which would install
+ * to every agent) and never `--agent *`. Replays an installed preference's
+ * picks plus the universal target so the canonical copy exists; otherwise
+ * falls back to universal plus the host agent.
+ */
+export function boundedSkillAgents(
+  preference: SkillPreference | null,
+  environment: NodeJS.ProcessEnv = process.env
+): string[] {
+  if (preference?.choice === "installed")
+    return sanitizeAgentIds([...(preference.agents ?? []), UNIVERSAL_AGENT_ID]);
+  const host = hostAgentId(environment);
+  return sanitizeAgentIds([UNIVERSAL_AGENT_ID, ...(host ? [host] : [])]);
+}
+
 /**
  * The one base flag set for `skills add`. Interactive runs add no `--agent`
  * and no `-y`, so the Skills CLI shows its own agent picker; non-interactive
- * runs append any stored `--agent` picks (never `*`) plus `-y`. `--copy`
- * keeps the installed skill working after the package is replaced by an
- * update and avoids Windows symlink issues.
+ * runs append a bounded `--agent` list plus `-y`. `--copy` keeps the
+ * installed skill working after the package is replaced by an update and
+ * avoids Windows symlink issues.
  */
 export const SKILL_INSTALL_BASE_FLAGS = ["-g", "--skill", "*", "--copy", "--no-telemetry"] as const;
 
@@ -30,8 +78,8 @@ export function skillInstallArgs(
 ) {
   const tail: string[] = [];
   if (!selection.interactive) {
-    if (selection.agents && selection.agents.length > 0) tail.push("--agent", ...selection.agents);
-    tail.push("-y");
+    const agents = sanitizeAgentIds(selection.agents ?? []);
+    tail.push("--agent", ...(agents.length > 0 ? agents : [UNIVERSAL_AGENT_ID]), "-y");
   }
   return [
     "--yes",
@@ -93,10 +141,71 @@ export function parseLastSelectedAgents(text: string): string[] {
   try {
     const raw = JSON.parse(text) as { lastSelectedAgents?: unknown };
     if (!Array.isArray(raw.lastSelectedAgents)) return [];
-    return raw.lastSelectedAgents.filter((agent): agent is string => typeof agent === "string");
+    return sanitizeAgentIds(
+      raw.lastSelectedAgents.filter((agent): agent is string => typeof agent === "string")
+    );
   } catch {
     return [];
   }
+}
+
+export type SkillLockSnapshot = {
+  /** Raw `lastSelectedAgents` value, for change detection. */
+  agentsJson: string;
+  agents: string[];
+  /** Serialized `skills[outpost]` lock entry, or null when absent. */
+  entryJson: string | null;
+};
+
+/**
+ * Stable stringify mirroring the Skills CLI's `stringifyLock`: object keys
+ * sorted recursively, so a lock merely re-sorted on disk (which skills ≥1.10
+ * does when the picker is submitted, before the confirm step) does not look
+ * like a changed entry.
+ */
+export function stableStringifyLockEntry(entry: unknown): string {
+  return JSON.stringify(
+    entry,
+    (_, value: unknown) =>
+      value && typeof value === "object" && !Array.isArray(value)
+        ? Object.fromEntries(
+            Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
+              a < b ? -1 : a > b ? 1 : 0
+            )
+          )
+        : value,
+    2
+  );
+}
+
+/**
+ * Snapshot of the Skills CLI lock fields install success depends on. The
+ * Skills CLI exits 0 even when its picker/confirm is cancelled, so a landed
+ * install is proved by outpost's lock entry being new or changed.
+ */
+export function parseSkillLockSnapshot(text: string): SkillLockSnapshot {
+  try {
+    const raw = JSON.parse(text) as { lastSelectedAgents?: unknown; skills?: unknown };
+    const entry =
+      typeof raw.skills === "object" && raw.skills !== null
+        ? (raw.skills as Record<string, unknown>)[SKILL_NAME]
+        : undefined;
+    return {
+      agentsJson: JSON.stringify(raw.lastSelectedAgents ?? null),
+      agents: parseLastSelectedAgents(text),
+      entryJson:
+        typeof entry === "object" && entry !== null ? stableStringifyLockEntry(entry) : null,
+    };
+  } catch {
+    return { agentsJson: "null", agents: [], entryJson: null };
+  }
+}
+
+export function skillLockEntryChanged(
+  before: SkillLockSnapshot,
+  after: SkillLockSnapshot
+): boolean {
+  return after.entryJson !== null && after.entryJson !== before.entryJson;
 }
 
 type SkillStatus = ResultData["skill status"];
@@ -109,7 +218,8 @@ function statusData(
 ): SkillStatus {
   return {
     installed: physicallyInstalled,
-    installedVersion: preference?.choice === "installed" ? preference.version : null,
+    installedVersion:
+      physicallyInstalled && preference?.choice === "installed" ? preference.version : null,
     cliVersion,
     choice: preference?.choice ?? null,
     agents: preference?.agents ?? [],
@@ -176,6 +286,30 @@ function operationFailed(verb: "install" | "remove", detail: string) {
   );
 }
 
+/** Lock files larger than this are treated as unreadable (fail closed). */
+export const SKILL_LOCK_MAX_BYTES = 1024 * 1024;
+
+const EMPTY_LOCK_SNAPSHOT: SkillLockSnapshot = { agentsJson: "null", agents: [], entryJson: null };
+
+/**
+ * Bounded lock read: stat first, require a regular file, cap at
+ * `SKILL_LOCK_MAX_BYTES`. Oversize, non-regular, missing or unreadable locks
+ * yield an empty snapshot, so an oversize lock can never read as "landed".
+ */
+function readLockSnapshot(
+  fs: FileSystem.FileSystem,
+  lockFile: string
+): Effect.Effect<SkillLockSnapshot> {
+  return Effect.gen(function* () {
+    const info = yield* fs.stat(lockFile).pipe(Effect.catch(() => Effect.succeed(null)));
+    if (!info || info.type !== "File" || info.size > BigInt(SKILL_LOCK_MAX_BYTES))
+      return EMPTY_LOCK_SNAPSHOT;
+    const text = yield* fs.readFileString(lockFile).pipe(Effect.catch(() => Effect.succeed("")));
+    if (Buffer.byteLength(text, "utf8") > SKILL_LOCK_MAX_BYTES) return EMPTY_LOCK_SNAPSHOT;
+    return parseSkillLockSnapshot(text);
+  });
+}
+
 export type SkillInstallOptions = {
   asJson?: boolean;
   home?: string;
@@ -191,8 +325,10 @@ export function installSkill(version: string, options: SkillInstallOptions = {})
       options.interactive ??
       (process.stdin.isTTY === true && process.stdout.isTTY === true && !options.asJson);
     const previous = yield* readSkillPreference(options.home);
-    const agents = interactive ? undefined : (previous?.agents ?? []);
+    const agents = interactive ? undefined : boundedSkillAgents(previous, process.env);
     const args = skillInstallArgs(GUIDANCE_PATHS.skillDirectory, { interactive, agents });
+    const lockFile = skillLockPath(process.env, path.join);
+    const before = yield* readLockSnapshot(fs, lockFile);
     const result = yield* Effect.tryPromise({
       try: () =>
         interactive
@@ -203,12 +339,24 @@ export function installSkill(version: string, options: SkillInstallOptions = {})
     if (result.exitCode !== 0)
       return yield* Effect.fail(operationFailed("install", result.stderr || result.stdout));
 
-    let pickedAgents = agents ?? [];
-    if (interactive) {
-      const lockFile = skillLockPath(process.env, path.join);
-      const text = yield* fs.readFileString(lockFile).pipe(Effect.catch(() => Effect.succeed("")));
-      pickedAgents = parseLastSelectedAgents(text);
-    }
+    // The Skills CLI exits 0 on picker/confirm cancellation too. The install
+    // only landed if outpost's lock entry is new or changed; otherwise store
+    // nothing and fail.
+    const after = yield* readLockSnapshot(fs, lockFile);
+    if (!skillLockEntryChanged(before, after))
+      return yield* Effect.fail(
+        operationFailed(
+          "install",
+          "the Skills CLI finished without installing outpost (the picker or confirmation may have been cancelled)"
+        )
+      );
+
+    // Store the picked agents only when the picker actually changed them.
+    const pickedAgents = interactive
+      ? after.agentsJson !== before.agentsJson
+        ? after.agents
+        : []
+      : (agents ?? []);
 
     // Only claim success once the skill copy has actually landed; an agent
     // picked in the Skills CLI may live outside the canonical directory, so

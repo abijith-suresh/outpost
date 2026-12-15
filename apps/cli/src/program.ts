@@ -238,6 +238,8 @@ export function run(
         asJson
       );
     const name = spec.path.join(" ");
+    // Any fresh cold CLI spawned from the manager must delete
+    // OUTPOST_WARM_RUNTIME from the child environment, or this guard refuses it.
     if (spec.execution === "cold" && process.env[WARM_RUNTIME_ENV] === "1")
       return yield* printError(
         name,

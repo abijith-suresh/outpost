@@ -33,7 +33,8 @@ output schemas. Read [commands](references/commands.md) for syntax and
   the new binary, and refreshes the agent skill when the stored choice is
   installed. The channel is inferred from the installed version (`-dev.`
   means `dev`, otherwise `stable`); `--channel dev|stable` switches it.
-- An update refusal is data with exit 1 and a `code`: `no-stable-release`
+- An update refusal is data with exit 1 and a `code` (`--check` still exits
+  0 for a refusal, unless the lookup itself failed): `no-stable-release`
   (placeholder target), `downgrade` (older target on the inferred channel;
   pass `--channel` explicitly to switch), or `unsupported-install` (not a
   global npm install; run the printed
