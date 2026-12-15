@@ -16,6 +16,7 @@ import {
   type Workspace,
   type WorkspaceStatus,
 } from "./api";
+import { BranchPicker, type BranchTarget } from "./branches";
 import { Icon, type IconName } from "./icons";
 import { createTagField, TagInput } from "./tags";
 import "./style.css";
@@ -48,7 +49,7 @@ const CONFIRM: Record<string, readonly [string, string]> = {
   clear: ["Remove guidance", "Removing…"],
   stop: ["Stop manager", "Stop manager"],
 };
-const NEW_LINK = "Get a fresh link from the CLI.";
+const NEW_LINK = "Run outpost ui for a new link.";
 
 function App() {
   const [session, setSession] = createSignal(false),
@@ -315,9 +316,13 @@ function App() {
     const repo = (handle: string) => repoById(handle)?.id ?? "repository";
     switch (input?.kind) {
       case "add-repository":
-        return "Adding repository…";
+        return input.base
+          ? `Checking ${input.base} on the remote and adding the repository…`
+          : "Adding repository…";
       case "set-repository":
-        return `Saving changes to ${repo(input.handle)}…`;
+        return input.base
+          ? `Checking ${input.base} on the remote and saving ${repo(input.handle)}…`
+          : `Saving changes to ${repo(input.handle)}…`;
       case "unregister":
         return `Unregistering ${repo(input.handle)}…`;
       case "create-workspace":
@@ -368,12 +373,20 @@ function App() {
 
   /** Reports a refusal where the user is looking: inside the open dialog or next to the setting. */
   function refuse(text: string, input: OperationInput, inDialog: string, code?: string) {
+    const baseField = input.kind === "add-repository" ? "base" : "edit-base";
     const action =
       code === "stale-state"
         ? inDialog
           ? { label: "Reload latest values", run: () => void reloadDialog() }
           : { label: "Reload settings", run: () => void loadSettings() }
-        : undefined;
+        : code === "fetch-failed" && inDialog
+          ? { label: "Retry", run: () => void submit(input) }
+          : code === "base-missing" && inDialog
+            ? {
+                label: "Choose another branch",
+                run: () => document.getElementById(baseField)?.focus(),
+              }
+            : undefined;
     if (inDialog && dialog() === inDialog) setDialogError({ text, ...(action ? { action } : {}) });
     else fail(text, placeOf(input), action);
   }
@@ -410,7 +423,12 @@ function App() {
         notify(op.message ?? "Cancelled.");
         return;
       }
-      refuse(op.message ?? "The action was refused. Nothing was changed.", input, inDialog);
+      refuse(
+        op.message ?? "The action was refused. Nothing was changed.",
+        input,
+        inDialog,
+        op.reason
+      );
       return;
     }
     // Unknown: never retried automatically. The user checks the outcome deliberately.
@@ -579,6 +597,16 @@ function App() {
       setDialogError({ text: message(e) });
     }
   }
+  /** The Add dialog lists branches of the remote typed so far, once a source is entered. */
+  const addBranchTarget = (): BranchTarget => {
+    const typed = source().trim();
+    const remote = remoteName().trim();
+    if (!typed) return { key: "", reason: "Enter the remote URL or clone path first." };
+    return {
+      key: `source:${typed}\n${remote}`,
+      query: { source: typed, ...(remote ? { remote } : {}) },
+    };
+  };
   /** The edit dialog sends only real changes: never a base that was left alone. */
   const editChanges = () => {
     const repo = repoById(selected());
@@ -1372,7 +1400,8 @@ function App() {
           <Show when={dialog() === "add"}>
             <p>
               Records the remote only. Nothing is cloned or fetched until a workspace uses it. A
-              clone path is read once for its remote URL and is not changed.
+              clone path is read once for its remote URL and is not changed. A default base is
+              checked once on the remote before it is saved.
             </p>
             <label for="source">Remote URL or clone path</label>
             <input
@@ -1406,12 +1435,13 @@ function App() {
             <p id="remote-hint" class="hint">
               Only needed when a clone path has more than one remote.
             </p>
-            <label for="base">Default base branch (optional)</label>
-            <input
+            <BranchPicker
               id="base"
-              spellcheck={false}
+              label="Default base branch (optional)"
               value={baseBranch()}
-              onInput={(e) => setBaseBranch(e.currentTarget.value)}
+              onChange={setBaseBranch}
+              target={addBranchTarget()}
+              hint="New workspaces start from this branch. Leave it on the remote default to follow the remote HEAD. A single workspace can still use another base."
             />
             <TagInput id="add-tags" label="Tags (optional)" field={addTags} />
           </Show>
@@ -1477,7 +1507,10 @@ function App() {
                 value={createBase()}
                 onInput={(e) => setCreateBase(e.currentTarget.value)}
               />
-              <p>Without a base, each repository uses its default base or the remote HEAD.</p>
+              <p>
+                Without a base, each repository uses its default base or the remote HEAD. A base
+                here applies to this workspace only, for example master for a hotfix.
+              </p>
               <label class="check">
                 <input
                   type="checkbox"
@@ -1490,17 +1523,15 @@ function App() {
           </Show>
           <Show when={dialog() === "edit"}>
             <p>Changes apply to future workspaces. Existing workspaces keep their bases.</p>
-            <label for="edit-base">Default base branch</label>
-            <input
+            <BranchPicker
               id="edit-base"
-              aria-describedby="edit-base-hint"
-              spellcheck={false}
+              label="Default base branch"
               value={baseBranch()}
-              onInput={(e) => setBaseBranch(e.currentTarget.value)}
+              onChange={setBaseBranch}
+              target={{ key: `repo:${selected()}`, query: { handle: selected() } }}
+              saved={repoById(selected())?.baseBranch ?? null}
+              hint="Choose “Use remote default” to follow the remote HEAD. A new base is checked on the remote when you save; tag changes never contact it."
             />
-            <p id="edit-base-hint" class="hint">
-              Leave empty to follow the remote HEAD.
-            </p>
             <TagInput id="edit-tags" label="Tags" field={editTags} />
           </Show>
           <Show when={dialog() === "unregister"}>

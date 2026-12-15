@@ -119,7 +119,7 @@
                       },
                       "network": {
                         "type": "string",
-                        "enum": ["none", "fetch"]
+                        "enum": ["none", "verify", "fetch"]
                       },
                       "sideEffects": {
                         "type": "array",
@@ -262,7 +262,7 @@
                 },
                 "network": {
                   "type": "string",
-                  "enum": ["none", "fetch"]
+                  "enum": ["none", "verify", "fetch"]
                 },
                 "sideEffects": {
                   "type": "array",

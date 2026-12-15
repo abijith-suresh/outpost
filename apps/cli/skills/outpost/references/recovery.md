@@ -6,8 +6,8 @@ Decide from the JSON `reason`, never from message text. Messages and
 | Reason | Next step |
 | --- | --- |
 | `lock-held` | Another Outpost command is running. Wait and retry. If `outpost doctor --json` reports a lock whose process is gone, confirm with the user before deleting the reported lock file. |
-| `fetch-failed` | Network or access failure. Nothing was created. Retry when the remote is reachable. Use `--offline` only if the user accepts cached bases. |
-| `base-missing` | The base branch does not exist on the remote, or `--offline` has no cached copy. Check the name or run an online create. |
+| `fetch-failed` | Network or access failure. Nothing was created or saved. Retry when the remote is reachable. Use `--offline` only if the user accepts cached bases. |
+| `base-missing` | The base branch does not exist on the remote, or `--offline` has no cached copy. Nothing was saved. Check the name or run an online create. |
 | `branch-exists` | A local branch with that name already exists in the store. Pick another `--type` or `--branch`. Outpost never resets or adopts it. |
 | `workspace-exists` | Use `outpost status <ticket> --json`. A folder Outpost did not record is never adopted; choose another ticket or move the folder. |
 | `repo-exists` | The id or URL is already registered, or a kept store for that id points at a different URL. Reuse the registered id or pass a different `--id`. |

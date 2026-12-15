@@ -30,6 +30,10 @@ export type Snapshot = {
   workspaces: Workspace[];
   nextCursor: string | null;
 };
+/** A remote's live branches for the base picker. Never cached by the manager. */
+export type BranchListing = { branches: string[]; head: string | null; truncated: boolean };
+/** A remote not registered yet (as typed in Add), or a registered repository. */
+export type BranchQuery = { source: string; remote?: string } | { handle: string };
 export type Settings = { revision: string; worktreesRoot: string; extraInstructions: string };
 export type OperationInput =
   | {
@@ -169,6 +173,8 @@ export const api = {
       signal
     ),
   settings: () => request<Settings>("/settings"),
+  remoteBranches: (query: BranchQuery, signal?: AbortSignal) =>
+    request<BranchListing>("/remote-branches", "POST", query, signal),
   submit: async (revision: string, operation: OperationInput, requestId = crypto.randomUUID()) => {
     try {
       return await request<Operation>("/operations", "POST", { requestId, revision, operation });

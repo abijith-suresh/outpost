@@ -1,13 +1,29 @@
 import * as Effect from "effect/Effect";
+import * as ChildProcess from "effect/process/ChildProcess";
 import { commandResult, gitCommand } from "./child-process.js";
 import type { ErrorReason } from "./error-reasons.js";
 import { outpostError } from "./outpost-error.js";
 
-type GitOptions = { maxOutputBytes?: number };
+type GitOptions = {
+  maxOutputBytes?: number;
+  /** Extra variables for this Git child only, layered over the defaults of gitCommand. */
+  env?: Readonly<Record<string, string>>;
+};
 
 /** Runs system Git in `cwd`. Nonzero exits are returned, never thrown. */
 export function gitResult(cwd: string, args: ReadonlyArray<string>, options: GitOptions = {}) {
-  return commandResult(gitCommand("-C", cwd, ...args), options).pipe(
+  const base = gitCommand("-C", cwd, ...args);
+  const command =
+    options.env && base._tag === "StandardCommand"
+      ? ChildProcess.make(base.command, base.args, {
+          ...base.options,
+          env: { ...base.options.env, ...options.env },
+        })
+      : base;
+  return commandResult(
+    command,
+    options.maxOutputBytes === undefined ? {} : { maxOutputBytes: options.maxOutputBytes }
+  ).pipe(
     Effect.map((result) => ({
       exitCode: Number(result.exitCode),
       stdout: result.stdout.text,

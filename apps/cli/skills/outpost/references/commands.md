@@ -109,10 +109,10 @@ Side effects: worktrees, local-branches, remote-tracking-refs, workspace-metadat
 Usage:
   outpost repo add <source> [--id <id>] [--remote <name>] [--base <branch>] [--tag <tag> ...] [--dry-run] [--json]
 
-Register a repository by remote URL, or by a local clone whose remote URL is read; never clones or fetches
+Register a repository by remote URL, or by a local clone whose remote URL is read; never clones or fetches, and checks that a --base exists on the remote
 
   mutation: true
-  network: none
+  network: verify
   json output: yes
   dry-run: yes
 
@@ -122,13 +122,13 @@ Arguments:
 Options:
   --id <id>  Repository id (default: lowercase name from the URL)
   --remote <name>  Remote to read when the clone has several
-  --base <branch>  Default base branch (default: follow the remote HEAD)
+  --base <branch>  Default base branch; must exist on the remote (default: follow the remote HEAD)
   --tag <tag>  Tag (repeatable)
   --dry-run  Report what would happen without network access or writes
   --json  Output as JSON
 ```
 
-Network: none.
+Network: verify.
 Side effects: registry.
 
 ## repo list
@@ -160,21 +160,21 @@ Usage:
 Change a repository's default base or tags for future workspaces
 
   mutation: true
-  network: none
+  network: verify
   json output: yes
 
 Arguments:
   <id>  Repository id (required)
 
 Options:
-  --base <branch>  Default base branch
+  --base <branch>  Default base branch; a new one must exist on the remote
   --clear-base  Follow the remote HEAD again
   --add-tag <tag>  Tag to add (repeatable)
   --remove-tag <tag>  Tag to remove (repeatable)
   --json  Output as JSON
 ```
 
-Network: none.
+Network: verify.
 Side effects: registry.
 
 ## repo remove

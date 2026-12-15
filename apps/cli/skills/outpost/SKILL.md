@@ -59,6 +59,14 @@ New branches do not track their base. Work inside the member worktrees listed in
   different repository already using the id or URL is refused, never overwritten.
 - `--base <branch>` and `--tag <tag>` set defaults. Change them later with
   `outpost repo set <id> --base <branch> | --clear-base | --add-tag <t> | --remove-tag <t> --json`.
+- A new or changed default `--base` must exist on the remote: Outpost reads the
+  remote's branch list once before saving. `base-missing` means the branch does
+  not exist; `fetch-failed` means the remote could not be reached. Either way
+  nothing was saved. Tag changes, `--clear-base` and `--dry-run` never contact
+  the remote.
+- A repository can default to one branch, such as `develop`, while the remote
+  HEAD stays on another, such as `master`. Use `create --base master` for a
+  one-off ticket, such as a hotfix, instead of changing the default.
 
 Registration never clones or fetches. The first create sets up the store and fetches the base.
 

@@ -68,9 +68,10 @@ export function ensureStore(home: string, repo: Repository) {
   }).pipe(Effect.mapError(asOutpostError()));
 }
 
-function validateTransport(repo: Repository) {
-  return repo.remoteUrl.startsWith("file:")
-    ? validateWindowsGitPath(fileURLToPath(repo.remoteUrl), "cwd")
+/** A file remote becomes the working directory of upload-pack, so it must fit the Windows budget. */
+export function validateTransport(remoteUrl: string) {
+  return remoteUrl.startsWith("file:")
+    ? validateWindowsGitPath(fileURLToPath(remoteUrl), "cwd")
     : Effect.void;
 }
 
@@ -146,7 +147,7 @@ export function selectBase(
   return Effect.gen(function* () {
     if (options.offline) return yield* cachedBase(home, repo, options.base);
     const store = yield* ensureStore(home, repo);
-    yield* validateTransport(repo);
+    yield* validateTransport(repo.remoteUrl);
     const followHead = options.base === undefined && repo.baseBranch === undefined;
     const branch = options.base ?? repo.baseBranch ?? (yield* fetchRemoteHead(store, repo));
     const commit = yield* fetchBranch(store, repo, branch);
