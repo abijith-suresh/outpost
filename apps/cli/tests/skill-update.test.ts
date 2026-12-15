@@ -15,6 +15,7 @@ import {
 } from "../src/commands/skill.ts";
 import {
   compareVersions,
+  distTag,
   inferChannel,
   isGlobalNpmInstall,
   isPlaceholderVersion,
@@ -55,6 +56,14 @@ import {
 } from "./helpers.ts";
 
 setupAfterEach();
+
+/** Expectations derived from the actual package version, stamped or not. */
+const inferredChannel = inferChannel(version);
+const inferredDistTag = distTag(inferredChannel);
+const newerVersion = (() => {
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version);
+  return match ? `${Number(match[1]) + 1}.0.0` : "9.9.9";
+})();
 
 const fakeScriptLines = [
   "import fs from 'node:fs';",
@@ -612,7 +621,7 @@ describe("outpost update", () => {
     process.env.FAKE_NPM_VIEW = "0.0.0-0";
     const data = await partial("update");
     expect(data).toEqual({
-      channel: "stable",
+      channel: inferredChannel,
       from: version,
       to: "0.0.0-0",
       check: false,
@@ -625,7 +634,7 @@ describe("outpost update", () => {
     });
     validateAgainstSchema("update", { ok: false, command: "update", data, exitCode: 1 });
     expect(fakes.calls()).toEqual([
-      { kind: "npm", args: ["view", `${PACKAGE_NAME}@latest`, "version"] },
+      { kind: "npm", args: ["view", `${PACKAGE_NAME}@${inferredDistTag}`, "version"] },
       { kind: "npm", args: ["root", "-g"] },
     ]);
   });
@@ -653,13 +662,13 @@ describe("outpost update", () => {
     const root = createTempDir();
     const fakes = installFakes(root);
     useHome();
-    process.env.FAKE_NPM_VIEW = "0.0.99";
+    process.env.FAKE_NPM_VIEW = newerVersion;
     process.env.FAKE_NPM_ROOT = path.join(root, "elsewhere", "node_modules");
     const data = await ok("update", "--check");
     expect(data).toMatchObject({
-      channel: "stable",
+      channel: inferredChannel,
       from: version,
-      to: "0.0.99",
+      to: newerVersion,
       check: true,
       updateAvailable: true,
       installMethod: "unsupported",
@@ -668,7 +677,7 @@ describe("outpost update", () => {
       code: "unsupported-install",
     });
     expect(fakes.calls()).toEqual([
-      { kind: "npm", args: ["view", `${PACKAGE_NAME}@latest`, "version"] },
+      { kind: "npm", args: ["view", `${PACKAGE_NAME}@${inferredDistTag}`, "version"] },
       { kind: "npm", args: ["root", "-g"] },
     ]);
   });
@@ -676,7 +685,7 @@ describe("outpost update", () => {
   it("--check exits 1 only when the lookup itself fails", async () => {
     installFakes(createTempDir());
     useHome();
-    process.env.FAKE_NPM_VIEW = "0.0.99";
+    process.env.FAKE_NPM_VIEW = newerVersion;
     process.env.FAKE_NPM_VIEW_EXIT = "2";
     const out = vi.spyOn(console, "log").mockImplementation(() => undefined);
     vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -703,7 +712,7 @@ describe("outpost update", () => {
     const root = createTempDir();
     installFakes(root);
     useHome();
-    process.env.FAKE_NPM_VIEW = "0.0.99";
+    process.env.FAKE_NPM_VIEW = newerVersion;
     process.env.FAKE_NPM_ROOT = path.join(root, "elsewhere", "node_modules");
     const out = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -711,7 +720,7 @@ describe("outpost update", () => {
     err.mockClear();
     expect(await runCli(["update"])).toBe(1);
     expect(out.mock.calls.map((call) => String(call[0])).join("\n")).toContain(
-      `npm install -g ${PACKAGE_NAME}@0.0.99`
+      `npm install -g ${PACKAGE_NAME}@${newerVersion}`
     );
   });
 
@@ -729,7 +738,7 @@ describe("outpost update", () => {
     mkdirSync(packageRoot, { recursive: true });
     process.env.FAKE_PREFIX = prefix;
     process.env.FAKE_NPM_ROOT = globalRoot;
-    process.env.FAKE_NPM_VIEW = "0.0.99";
+    process.env.FAKE_NPM_VIEW = newerVersion;
 
     const data = await Effect.runPromise(
       runUpdate({ version, asJson: true, packageRoot, home }).pipe(
@@ -737,9 +746,9 @@ describe("outpost update", () => {
       )
     );
     expect(data).toEqual({
-      channel: "stable",
+      channel: inferredChannel,
       from: version,
-      to: "0.0.99",
+      to: newerVersion,
       check: false,
       updateAvailable: true,
       installMethod: "global-npm",
@@ -750,12 +759,12 @@ describe("outpost update", () => {
     const calls = fakes.calls();
     expect(calls).toContainEqual({
       kind: "npm",
-      args: ["view", `${PACKAGE_NAME}@latest`, "version"],
+      args: ["view", `${PACKAGE_NAME}@${inferredDistTag}`, "version"],
     });
     expect(calls).toContainEqual({ kind: "npm", args: ["root", "-g"] });
     expect(calls).toContainEqual({
       kind: "npm",
-      args: ["install", "-g", `${PACKAGE_NAME}@0.0.99`],
+      args: ["install", "-g", `${PACKAGE_NAME}@${newerVersion}`],
     });
     expect(calls).toContainEqual({ kind: "bundled", args: ["--version"] });
     expect(calls).toContainEqual({ kind: "bundled", args: ["skill", "install"] });
@@ -774,7 +783,7 @@ describe("outpost update", () => {
     mkdirSync(packageRoot, { recursive: true });
     process.env.FAKE_PREFIX = prefix;
     process.env.FAKE_NPM_ROOT = globalRoot;
-    process.env.FAKE_NPM_VIEW = "0.0.99";
+    process.env.FAKE_NPM_VIEW = newerVersion;
     return { fakes, home, prefix, globalRoot, packageRoot };
   }
 
@@ -788,12 +797,35 @@ describe("outpost update", () => {
       }).pipe(Effect.provide(NodeServices.layer))
     );
 
+  it("runs with a stamped dev version (the Publish dev-build shape)", async () => {
+    const fixture = updateFixture();
+    process.env.FAKE_NPM_VIEW = "1.0.0-dev.20261216.1";
+    const data = await Effect.runPromise(
+      runUpdate({
+        version: "1.0.0-dev.20261215.25",
+        asJson: true,
+        packageRoot: fixture.packageRoot,
+        home: fixture.home,
+      }).pipe(Effect.provide(NodeServices.layer))
+    );
+    expect(data).toMatchObject({
+      channel: "dev",
+      from: "1.0.0-dev.20261215.25",
+      to: "1.0.0-dev.20261216.1",
+      updated: true,
+    });
+    expect(fixture.fakes.calls()).toContainEqual({
+      kind: "npm",
+      args: ["view", `${PACKAGE_NAME}@dev`, "version"],
+    });
+  });
+
   it("install-failed reports the recovery command for the previous version", async () => {
     const fixture = updateFixture();
     process.env.FAKE_NPM_INSTALL_EXIT = "1";
     const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const data = await runFixtureUpdate(fixture);
-    expect(data).toMatchObject({ code: "install-failed", updated: false, to: "0.0.99" });
+    expect(data).toMatchObject({ code: "install-failed", updated: false, to: newerVersion });
     expect(err.mock.calls.map((call) => String(call[0])).join("\n")).toContain(
       `Recovery command: npm install -g ${PACKAGE_NAME}@${version}`
     );
@@ -803,7 +835,7 @@ describe("outpost update", () => {
     const fixture = updateFixture();
     process.env.FAKE_BUNDLED_VERSION = "0.0.0";
     const data = await runFixtureUpdate(fixture);
-    expect(data).toMatchObject({ code: "verify-failed", updated: true, to: "0.0.99" });
+    expect(data).toMatchObject({ code: "verify-failed", updated: true, to: newerVersion });
   });
 
   it("a failed skill refresh after a successful update is a warning (exit 0)", async () => {
@@ -835,7 +867,7 @@ describe("outpost update", () => {
     writeFileSync(path.join(uiDir, "state.json"), "{");
     process.env.FAKE_PREFIX = prefix;
     process.env.FAKE_NPM_ROOT = globalRoot;
-    process.env.FAKE_NPM_VIEW = "0.0.99";
+    process.env.FAKE_NPM_VIEW = newerVersion;
 
     const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const data = await Effect.runPromise(
@@ -843,7 +875,7 @@ describe("outpost update", () => {
         Effect.provide(NodeServices.layer)
       )
     );
-    expect(data).toMatchObject({ updated: false, code: "manager-stop-failed", to: "0.0.99" });
+    expect(data).toMatchObject({ updated: false, code: "manager-stop-failed", to: newerVersion });
     expect(err.mock.calls.map((call) => String(call[0])).join("\n")).toContain(
       "Stop it with Ctrl+C there, then run update again"
     );
