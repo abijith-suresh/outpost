@@ -1,5 +1,5 @@
 import { newControlKey } from "./control.js";
-import { publishState, removeState, runtimeDirectory } from "./runtime.js";
+import { publishState, recordExit, removeState, runtimeDirectory } from "./runtime.js";
 import { type Asset, createManager } from "./server.js";
 
 /** Stop after this long without a user action. Polling and reads never extend it. */
@@ -22,6 +22,15 @@ export const EXIT = {
  * diagnostics that could carry paths, links or keys; it reports only through its exit code.
  */
 export async function childMain(loadAssets: () => Promise<ReadonlyMap<string, Asset>>) {
+  const outcome = await serve(loadAssets);
+  if (outcome.code !== 0 && outcome.runtime && outcome.instance)
+    await recordExit(outcome.runtime, outcome.instance, outcome.code);
+  return outcome.code;
+}
+
+async function serve(
+  loadAssets: () => Promise<ReadonlyMap<string, Asset>>
+): Promise<{ code: number; runtime?: string; instance?: string }> {
   const [instanceFlag, portFlag] = process.argv.slice(2);
   const instance = instanceFlag?.startsWith(INSTANCE_ARGUMENT)
     ? instanceFlag.slice(INSTANCE_ARGUMENT.length)
@@ -37,12 +46,13 @@ export async function childMain(loadAssets: () => Promise<ReadonlyMap<string, As
     port > 65535 ||
     !home
   )
-    return EXIT.failed;
+    return { code: EXIT.failed };
   const selected = await runtimeDirectory(home, false).catch(() => undefined);
-  if (!selected) return EXIT.runtime;
+  if (!selected) return { code: EXIT.runtime };
   const { runtime } = selected;
+  const fail = (code: number) => ({ code, runtime, instance });
   const assets = await loadAssets().catch(() => undefined);
-  if (!assets) return EXIT.assets;
+  if (!assets) return fail(EXIT.assets);
   const control = newControlKey();
   let manager: Awaited<ReturnType<typeof createManager>>;
   try {
@@ -54,7 +64,7 @@ export async function childMain(loadAssets: () => Promise<ReadonlyMap<string, As
     );
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    return code === "EADDRINUSE" || code === "EACCES" ? EXIT.portUnavailable : EXIT.listen;
+    return fail(code === "EADDRINUSE" || code === "EACCES" ? EXIT.portUnavailable : EXIT.listen);
   }
   const closed = new Promise<void>((resolve) => manager.server.once("close", resolve));
   const stop = () => void manager.stop().catch(() => {});
@@ -72,8 +82,8 @@ export async function childMain(loadAssets: () => Promise<ReadonlyMap<string, As
   } catch {}
   if (!published) {
     await manager.stop().catch(() => {});
-    return published === false ? EXIT.alreadyPublished : EXIT.publish;
+    return fail(published === false ? EXIT.alreadyPublished : EXIT.publish);
   }
   await closed;
-  return 0;
+  return { code: 0 };
 }

@@ -12,6 +12,7 @@ import {
   removeState,
   runtimeDirectory,
   statePath,
+  takeExit,
   UiError,
   type UiState,
 } from "./runtime.js";
@@ -46,6 +47,71 @@ async function waitGone(state: UiState, waitMs: number) {
   return false;
 }
 
+/** One Windows command-line argument, quoted by the rules the C runtime parses. */
+export function quoteWindowsArgument(value: string) {
+  if (value && !/[\s"]/.test(value)) return value;
+  let quoted = '"';
+  let slashes = 0;
+  for (const character of value) {
+    if (character === "\\") slashes++;
+    else if (character === '"') {
+      quoted += `${"\\".repeat(slashes * 2 + 1)}"`;
+      slashes = 0;
+    } else {
+      quoted += `${"\\".repeat(slashes)}${character}`;
+      slashes = 0;
+    }
+  }
+  return `${quoted}${"\\".repeat(slashes * 2)}"`;
+}
+
+/**
+ * The script runs with values from its environment, never from its command line. Start-Process
+ * without redirection or -NoNewWindow uses ShellExecuteEx, which creates the manager without
+ * inheriting handles. A plain spawn would give the long-lived manager every inheritable handle
+ * the CLI itself inherited from cmd.exe and its callers, including a caller's output pipe, which
+ * then never closes.
+ */
+const WINDOWS_LAUNCH = [
+  "$ErrorActionPreference = 'Stop'",
+  "$file = $env:OUTPOST_UI_FILE",
+  "$arguments = $env:OUTPOST_UI_ARGUMENTS",
+  "Remove-Item Env:OUTPOST_UI_FILE, Env:OUTPOST_UI_ARGUMENTS",
+  "Start-Process -FilePath $file -ArgumentList $arguments -WindowStyle Hidden",
+].join("\n");
+
+function launch(home: string, args: string[]) {
+  const env = { ...process.env, OUTPOST_HOME: home };
+  if (process.platform !== "win32")
+    return spawn(process.execPath, args, {
+      cwd: home,
+      detached: true,
+      stdio: "ignore",
+      env,
+    });
+  // The manager's working directory is this short-lived launcher's, so it is set here.
+  return spawn(
+    "powershell.exe",
+    [
+      "-NoLogo",
+      "-NoProfile",
+      "-NonInteractive",
+      "-EncodedCommand",
+      Buffer.from(WINDOWS_LAUNCH, "utf16le").toString("base64"),
+    ],
+    {
+      cwd: home,
+      stdio: "ignore",
+      windowsHide: true,
+      env: {
+        ...env,
+        OUTPOST_UI_FILE: process.execPath,
+        OUTPOST_UI_ARGUMENTS: args.map(quoteWindowsArgument).join(" "),
+      },
+    }
+  );
+}
+
 async function spawnManager(
   home: string,
   runtime: string,
@@ -53,23 +119,23 @@ async function spawnManager(
   child: string
 ): Promise<UiState> {
   const instance = randomUUID();
-  const process_ = spawn(
-    process.execPath,
-    [child, `${INSTANCE_ARGUMENT}${instance}`, `${PORT_ARGUMENT}${port}`],
-    {
-      cwd: home,
-      detached: true,
-      stdio: "ignore",
-      windowsHide: true,
-      env: { ...process.env, OUTPOST_HOME: home },
-    }
-  );
-  let exit: number | undefined;
-  process_.once("error", () => {
-    exit = EXIT.failed;
-  });
-  process_.once("exit", (code) => {
-    exit = code ?? EXIT.failed;
+  const direct = process.platform !== "win32";
+  const launcher = launch(home, [
+    child,
+    `${INSTANCE_ARGUMENT}${instance}`,
+    `${PORT_ARGUMENT}${port}`,
+  ]);
+  // On POSIX the launcher is the manager; on Windows it only starts it and exits.
+  let launcherExit: number | undefined;
+  const launcherDone = new Promise<void>((resolve) => {
+    launcher.once("error", () => {
+      launcherExit = EXIT.failed;
+      resolve();
+    });
+    launcher.once("exit", (code) => {
+      launcherExit = code ?? EXIT.failed;
+      resolve();
+    });
   });
   let ready = false;
   try {
@@ -84,12 +150,21 @@ async function spawnManager(
           return state;
         }
       }
-      if (exit === EXIT.portUnavailable)
+      const recorded = await takeExit(runtime, instance);
+      const failure =
+        recorded !== undefined
+          ? `child exit ${recorded}`
+          : direct && launcherExit !== undefined
+            ? `child exit ${launcherExit}`
+            : !direct && launcherExit
+              ? `launcher exit ${launcherExit}`
+              : undefined;
+      if ((recorded ?? (direct ? launcherExit : undefined)) === EXIT.portUnavailable)
         throw new UiError(`Port ${port} is unavailable on 127.0.0.1. Choose another --port.`);
       // An instance that lost the publish race exits; the winner was checked above.
-      if (exit !== undefined)
+      if (failure)
         throw new UiError(
-          `The Outpost UI could not start (child exit ${exit}). Check the selected home and bundled assets; existing state is preserved.`
+          `The Outpost UI could not start (${failure}). Check the selected home and bundled assets; existing state is preserved.`
         );
       await delay(50);
     }
@@ -97,8 +172,16 @@ async function spawnManager(
       `The Outpost UI did not become ready within ${READY_MS / 1000} seconds. Existing state is preserved.`
     );
   } finally {
-    if (!ready && exit === undefined) process_.kill();
-    process_.unref();
+    if (direct) {
+      if (!ready && launcherExit === undefined) launcher.kill();
+    } else if (launcherExit === undefined) {
+      // The Windows launcher exits right after starting the manager. Wait for it, bounded, so
+      // this CLI never returns while it still holds the caller's inherited handles.
+      await Promise.race([launcherDone, delay(10_000)]);
+      if (launcherExit === undefined) launcher.kill();
+    }
+    launcher.unref();
+    await takeExit(runtime, instance);
   }
 }
 

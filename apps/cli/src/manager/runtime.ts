@@ -141,6 +141,27 @@ export async function publishState(runtime: string, state: UiState) {
   }
 }
 
+const exitPath = (runtime: string, instance: string) => path.join(runtime, `exit-${instance}`);
+
+/**
+ * A failed start records only its numeric exit code, because on Windows the launcher holds no
+ * handle to the manager it started.
+ */
+export async function recordExit(runtime: string, instance: string, code: number) {
+  await writeFile(exitPath(runtime, instance), String(code), { flag: "wx", mode: 0o600 }).catch(
+    () => {}
+  );
+}
+
+/** Reads and removes a recorded start failure for this instance. */
+export async function takeExit(runtime: string, instance: string) {
+  const file = exitPath(runtime, instance);
+  const text = await readFile(file, "utf8").catch(() => undefined);
+  if (text === undefined) return undefined;
+  await rm(file, { force: true }).catch(() => {});
+  return /^\d{1,3}$/.test(text) ? Number(text) : 1;
+}
+
 /** Removes state only while it still names this instance. */
 export async function removeState(runtime: string, instance: string) {
   const current = await readState(runtime);

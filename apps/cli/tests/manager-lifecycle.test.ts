@@ -7,9 +7,21 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { newControlKey, sendControl } from "../src/manager/control.ts";
-import { readState, statePath, UiError, type UiState } from "../src/manager/runtime.ts";
+import {
+  readState,
+  recordExit,
+  statePath,
+  takeExit,
+  UiError,
+  type UiState,
+} from "../src/manager/runtime.ts";
 import { createManager } from "../src/manager/server.ts";
-import { ensureManager, requestLink, stopManager } from "../src/manager/ui.ts";
+import {
+  ensureManager,
+  quoteWindowsArgument,
+  requestLink,
+  stopManager,
+} from "../src/manager/ui.ts";
 import {
   createTempDir,
   existsSync,
@@ -339,4 +351,23 @@ it("stops after idling, but not while an action is active", async () => {
   busy = false;
   await closed;
   expect(manager.server.listening).toBe(false);
+});
+
+it("quotes Windows launch arguments the way the C runtime parses them", () => {
+  expect(quoteWindowsArgument("--outpost-ui-port=0")).toBe("--outpost-ui-port=0");
+  expect(quoteWindowsArgument("C:\\Program Files\\outpost Ω\\child.js")).toBe(
+    '"C:\\Program Files\\outpost Ω\\child.js"'
+  );
+  expect(quoteWindowsArgument("C:\\dir with space\\")).toBe('"C:\\dir with space\\\\"');
+  expect(quoteWindowsArgument('a "b"')).toBe('"a \\"b\\""');
+  expect(quoteWindowsArgument("")).toBe('""');
+});
+
+it("hands a failed start's exit code to the launcher once", async () => {
+  const selected = createTempDir("outpost-ui-exit-");
+  const instance = "11111111-1111-1111-1111-111111111111";
+  expect(await takeExit(selected, instance)).toBeUndefined();
+  await recordExit(selected, instance, 2);
+  expect(await takeExit(selected, instance)).toBe(2);
+  expect(await takeExit(selected, instance)).toBeUndefined();
 });
