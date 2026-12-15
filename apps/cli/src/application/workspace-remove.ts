@@ -117,7 +117,7 @@ function memberBlockers(member: MemberInspection, request: RemoveRequest) {
   const blockers: RemoveBlocker[] = [];
   const add = (code: RemoveBlocker["code"], message: string) =>
     blockers.push({ member: member.id, code, message });
-  const own = (code: string) => member.blockers.find((blocker) => blocker.code === code);
+  const own = (code: string) => (member.blocker?.code === code ? member.blocker : undefined);
   const untrusted = own("untrusted");
   if (untrusted) {
     add("untrusted", untrusted.message);
