@@ -484,6 +484,113 @@ label.check {
   outline-offset: 0;
 }
 
+/* ---------- Branch picker ---------- */
+
+.branch-input {
+  position: relative;
+}
+.branch-input input {
+  padding-right: calc(var(--control-h) + var(--s-1));
+}
+.branch-toggle {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: calc(var(--control-h) - 6px);
+  min-height: calc(var(--control-h) - 6px);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+}
+.branch-toggle[aria-expanded="true"] .icon {
+  transform: rotate(180deg);
+}
+.branch-toggle .icon {
+  transition: transform calc(var(--fast) * var(--motion)) var(--ease);
+}
+.branch-list {
+  max-height: 15rem;
+  margin: var(--s-1) 0 0;
+  padding: var(--s-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: var(--elevation-sm);
+}
+.branch-list [role="option"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 var(--s-2);
+  padding: var(--s-1) var(--s-2);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.branch-list [role="option"].active {
+  background: var(--hover);
+  outline: 1px solid var(--control-border);
+}
+.branch-list [role="option"][aria-selected="true"] {
+  font-weight: 600;
+}
+.branch-list [role="option"].fallback {
+  border-bottom: 1px solid var(--border);
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.branch-note {
+  font-size: var(--text-small);
+  font-weight: 400;
+  color: var(--fg-muted);
+}
+.branch-status {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2);
+  font-size: var(--text-small);
+  color: var(--fg-muted);
+}
+.branch-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-2);
+  margin-top: var(--s-1);
+  font-size: var(--text-small);
+  color: var(--fg-muted);
+}
+.branch-meta:empty {
+  display: none;
+}
+.branch-meta .field-error {
+  margin: 0;
+}
+.link-button {
+  min-height: 1.5rem;
+  padding: 0 var(--s-1);
+  border: 0;
+  background: transparent;
+  color: var(--accent-ink);
+  font-size: var(--text-small);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.link-button:hover {
+  background: var(--hover);
+}
+@media (forced-colors: active) {
+  .branch-list [role="option"].active {
+    outline: 2px solid Highlight;
+  }
+}
+
 /* ---------- Shell ---------- */
 
 .shell {

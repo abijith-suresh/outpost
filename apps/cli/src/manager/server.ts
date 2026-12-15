@@ -8,6 +8,7 @@ import { ApplicationInvocation, type Invocation } from "../application/context.j
 import { RecordedInventory } from "../application/inventory.js";
 import { type ControlKey, controlProof, verifyControl } from "./control.js";
 import { ManagerOperations } from "./operations.js";
+import { RemoteBranchListings } from "./remote-branches.js";
 import {
   ManagerSession,
   RequestFailure,
@@ -36,6 +37,7 @@ export async function createManager(
   const inventory = new RecordedInventory(home);
   const pinned = { ...context, home, environment: Object.freeze({ ...context.environment }) };
   const operations = new ManagerOperations(inventory, pinned);
+  const branchListings = new RemoteBranchListings(inventory, pinned);
   let origin = "";
   let session: ManagerSession;
   let draining = false;
@@ -218,6 +220,21 @@ export async function createManager(
               extraInstructions: data.settings.extraInstructions,
             },
           });
+          return;
+        }
+        if (suffix === "remote-branches" && request.method === "POST") {
+          const body = await readJson(request);
+          // A closed page or a superseded request stops the Git child.
+          const abort = new AbortController();
+          const abandon = () => {
+            if (!response.writableEnded) abort.abort();
+          };
+          response.once("close", abandon);
+          try {
+            json(200, { ok: true, data: await branchListings.list(body, abort.signal) });
+          } finally {
+            response.off("close", abandon);
+          }
           return;
         }
         if (suffix === "operations" && request.method === "POST") {
