@@ -53,7 +53,8 @@ export function inspectStore(home: string, repo: Pick<Repository, "id" | "remote
     if (
       config.stdoutTruncated ||
       single("outpost.repository") !== repo.id ||
-      (bare !== "true" && bare !== "yes" && bare !== "on" && bare !== "1")
+      // Git reads a key without a value as true.
+      !["true", "yes", "on", "1", ""].includes(bare ?? "false")
     )
       return yield* Effect.fail(
         outpostError(

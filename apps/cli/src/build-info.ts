@@ -10,9 +10,10 @@ let cached: CliBuildInfo | undefined;
 
 /**
  * The version plus a fingerprint of this installation, so a rebuilt or reinstalled CLI never
- * talks to a background process started from other code. Every build and install rewrites the
- * compiled files, so their sizes and modification times identify it without reading them; the
- * package root keeps two checkouts apart.
+ * talks to a background process started from other code. A build rewrites the compiled files
+ * and a published install carries its own version, so file sizes and modification times
+ * identify the code without reading it; the package root keeps two checkouts apart. Throws
+ * when the compiled files change underfoot.
  */
 export function getCliBuildInfo(): CliBuildInfo {
   if (cached) return cached;

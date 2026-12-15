@@ -131,6 +131,19 @@ export function inspectMember(state: State, manifest: Manifest, member: Member) 
     const storeExists = yield* fs.exists(store);
     if (storeExists)
       result.branchTip = yield* resolveCommit(store, `refs/heads/${manifest.branch}`);
+    // Registration and locks are reported for every state; a missing folder can still be a
+    // registered, locked worktree (say on an unmounted drive), and removal must see that lock.
+    const key = yield* getCanonicalPortablePathKey(path);
+    const entries = storeExists
+      ? yield* listWorktrees(store).pipe(Effect.orElseSucceed(() => []))
+      : [];
+    let entry: WorktreeEntry | undefined;
+    for (const candidate of entries)
+      if (yield* sameWorktree(candidate, key)) {
+        entry = candidate;
+        result.registered = true;
+        result.locked = candidate.locked;
+      }
 
     if (member.state === "pending") {
       block(
@@ -148,19 +161,6 @@ export function inspectMember(state: State, manifest: Manifest, member: Member) 
       );
       return result;
     }
-    // A missing directory can still be a registered, locked worktree (say on an unmounted
-    // drive), and removal must see that lock.
-    const key = yield* getCanonicalPortablePathKey(path);
-    const entries = storeExists
-      ? yield* listWorktrees(store).pipe(Effect.orElseSucceed(() => []))
-      : [];
-    let entry: WorktreeEntry | undefined;
-    for (const candidate of entries)
-      if (yield* sameWorktree(candidate, key)) {
-        entry = candidate;
-        result.registered = true;
-        result.locked = candidate.locked;
-      }
     if (!exists) {
       result.worktree = "missing";
       block("missing", `${path} does not exist.`);

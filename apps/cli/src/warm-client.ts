@@ -74,7 +74,12 @@ export async function runWarm(
   const home = selectedHome(env, cwd);
   if (!homeExists(home)) return undefined;
 
-  const buildInfo = options.buildInfo ?? getCliBuildInfo();
+  let buildInfo: CliBuildInfo;
+  try {
+    buildInfo = options.buildInfo ?? getCliBuildInfo();
+  } catch {
+    return undefined;
+  }
   const asJson = argv.includes("--json");
   const isMutation = spec.mutation && !argv.includes("--dry-run");
   const onStdout = options.onStdout ?? ((chunk: string) => process.stdout.write(chunk));
