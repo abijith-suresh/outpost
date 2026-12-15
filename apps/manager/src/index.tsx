@@ -100,10 +100,11 @@ function App() {
   const [dialogError, setDialogError] = createSignal<Omit<Problem, "place">>();
   const [dialogRevision, setDialogRevision] = createSignal<string>();
   const writable = () => !!snapshot() && snapshot()?.state !== "invalid";
+  // Tags are stored lowercase, so filter terms are lowercased to match.
   const list = (value: string) =>
     value
       .split(",")
-      .map((item) => item.trim())
+      .map((item) => item.trim().toLowerCase())
       .filter(Boolean);
   const repoById = (handle: string) =>
     snapshot()?.repositories.find((repo) => repo.handle === handle);
