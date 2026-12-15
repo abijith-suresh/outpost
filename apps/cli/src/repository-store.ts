@@ -101,7 +101,6 @@ export function validateTransport(remoteUrl: string) {
     : Effect.void;
 }
 
-/** Asks the remote which branch HEAD names and caches it as refs/remotes/origin/HEAD. */
 function fetchRemoteHead(store: string, repo: Repository) {
   return Effect.gen(function* () {
     const result = yield* gitResult(store, ["ls-remote", "--symref", "origin", "HEAD"]);
@@ -124,7 +123,6 @@ function fetchRemoteHead(store: string, repo: Repository) {
   });
 }
 
-/** Offline counterpart: the default branch recorded by the last online create, if any. */
 function cachedRemoteHead(store: string) {
   return gitResult(store, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]).pipe(
     Effect.map((result) => {

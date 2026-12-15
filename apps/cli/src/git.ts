@@ -59,7 +59,6 @@ export function git(
   );
 }
 
-/** Resolves a ref to a commit, or null when it does not exist. */
 export function resolveCommit(repo: string, ref: string) {
   return gitResult(repo, [
     "rev-parse",
