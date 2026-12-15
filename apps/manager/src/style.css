@@ -510,8 +510,13 @@ label.check {
   transition: transform calc(var(--fast) * var(--motion)) var(--ease);
 }
 .branch-list {
+  position: absolute;
+  top: calc(100% + var(--s-1));
+  right: 0;
+  left: 0;
+  z-index: 2;
   max-height: 15rem;
-  margin: var(--s-1) 0 0;
+  margin: 0;
   padding: var(--s-1);
   overflow-y: auto;
   overscroll-behavior: contain;

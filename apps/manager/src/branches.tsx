@@ -225,61 +225,63 @@ export function BranchPicker(props: {
         >
           <Icon name="chevron" size={14} />
         </button>
+        <Show when={open()}>
+          {/* An overlay, so opening or closing it never moves the controls below. Pointer
+            presses keep focus in the text box, which owns the keyboard. */}
+          <div class="branch-list" onPointerDown={(event) => event.preventDefault()}>
+            <div
+              id={`${props.id}-list`}
+              role="listbox"
+              aria-label="Remote branches"
+              class="branch-options"
+            >
+              <For each={options()}>
+                {(option, index) => (
+                  <div
+                    id={optionId(index())}
+                    role="option"
+                    tabindex={-1}
+                    aria-selected={option.value === props.value.trim()}
+                    classList={{ active: index() === highlighted(), fallback: option.value === "" }}
+                    onPointerMove={() => setActive(index())}
+                    onClick={() => choose(option)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        choose(option);
+                      }
+                    }}
+                  >
+                    <span class={option.value ? "mono" : ""}>{option.label}</span>
+                    <Show when={option.note}>
+                      <span class="branch-note">{option.note}</span>
+                    </Show>
+                  </div>
+                )}
+              </For>
+            </div>
+            {/* Visual only: the status line below announces the same facts. */}
+            <div aria-hidden="true">
+              <Show when={loading()}>
+                <p class="branch-status">
+                  <span class="spinner" /> Loading branches…
+                </p>
+              </Show>
+              <Show when={current() && matchCount() === 0}>
+                <p class="branch-status">
+                  No loaded branch matches. You can still save this name; it is checked on the
+                  remote.
+                </p>
+              </Show>
+              <Show when={matchCount() > SHOWN}>
+                <p class="branch-status">
+                  Showing {SHOWN} of {matchCount()}. Type to narrow the list.
+                </p>
+              </Show>
+            </div>
+          </div>
+        </Show>
       </div>
-      <Show when={open()}>
-        {/* Pointer presses keep focus in the text box, which owns the keyboard. */}
-        <div class="branch-list" onPointerDown={(event) => event.preventDefault()}>
-          <div
-            id={`${props.id}-list`}
-            role="listbox"
-            aria-label="Remote branches"
-            class="branch-options"
-          >
-            <For each={options()}>
-              {(option, index) => (
-                <div
-                  id={optionId(index())}
-                  role="option"
-                  tabindex={-1}
-                  aria-selected={option.value === props.value.trim()}
-                  classList={{ active: index() === highlighted(), fallback: option.value === "" }}
-                  onPointerMove={() => setActive(index())}
-                  onClick={() => choose(option)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      choose(option);
-                    }
-                  }}
-                >
-                  <span class={option.value ? "mono" : ""}>{option.label}</span>
-                  <Show when={option.note}>
-                    <span class="branch-note">{option.note}</span>
-                  </Show>
-                </div>
-              )}
-            </For>
-          </div>
-          {/* Visual only: the status line below announces the same facts. */}
-          <div aria-hidden="true">
-            <Show when={loading()}>
-              <p class="branch-status">
-                <span class="spinner" /> Loading branches…
-              </p>
-            </Show>
-            <Show when={current() && matchCount() === 0}>
-              <p class="branch-status">
-                No loaded branch matches. You can still save this name; it is checked on the remote.
-              </p>
-            </Show>
-            <Show when={matchCount() > SHOWN}>
-              <p class="branch-status">
-                Showing {SHOWN} of {matchCount()}. Type to narrow the list.
-              </p>
-            </Show>
-          </div>
-        </div>
-      </Show>
       <p id={`${props.id}-hint`} class="hint">
         {props.hint}
       </p>
