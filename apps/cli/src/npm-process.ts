@@ -19,12 +19,13 @@ export type ToolchainResolution = {
   exists?: (candidate: string) => boolean;
 };
 
-function pathApi(platform: NodeJS.Platform) {
+/** Path functions for `platform`, so Windows resolution is testable anywhere. */
+export function pathApi(platform: NodeJS.Platform) {
   return platform === "win32" ? path.win32 : path.posix;
 }
 
-/** Dirs on PATH that contain an npm/npx shim for this platform. */
-export function toolchainShimDirs(platform: NodeJS.Platform, env: NodeJS.ProcessEnv): string[] {
+/** Directories on PATH, in order. */
+function toolchainShimDirs(platform: NodeJS.Platform, env: NodeJS.ProcessEnv): string[] {
   const api = pathApi(platform);
   const dirs = (env.PATH ?? "")
     .split(platform === "win32" ? ";" : ":")
@@ -44,7 +45,7 @@ function shimCandidates(dir: string, kind: Toolchain, platform: NodeJS.Platform)
  * its shim lives on PATH. Running it with this Node needs no shell at all,
  * so paths and arguments with spaces or shell metacharacters stay inert.
  */
-export function npmCliCandidates(
+function npmCliCandidates(
   shimDir: string,
   kind: Toolchain,
   platform: NodeJS.Platform = process.platform
@@ -72,19 +73,11 @@ export function isSafeShellArgument(value: string): boolean {
   );
 }
 
-export function assertSafeShellArguments(kind: Toolchain, args: readonly string[]): void {
-  for (const arg of args)
-    if (!isSafeShellArgument(arg))
-      throw new Error(
-        `Refusing to run ${kind}.cmd through a shell with an unsafe argument: ${JSON.stringify(arg)}`
-      );
-}
-
 /**
  * Resolve how to run npm/npx. Preference: this Node running the `*-cli.js`
  * that ships next to the PATH shim (no shell). Fallback: the bare shim name
  * (POSIX spawns it directly; Windows uses `.cmd` with a shell only after
- * every argument passes `assertSafeShellArguments`).
+ * every argument passes `isSafeShellArgument`, and throws otherwise).
  */
 export function toolchainInvocation(
   kind: Toolchain,
@@ -106,7 +99,11 @@ export function toolchainInvocation(
     break;
   }
   if (platform === "win32") {
-    assertSafeShellArguments(kind, args);
+    const unsafe = args.find((arg) => !isSafeShellArgument(arg));
+    if (unsafe !== undefined)
+      throw new Error(
+        `Refusing to run ${kind}.cmd through a shell with an unsafe argument: ${JSON.stringify(unsafe)}`
+      );
     return { command: `${kind}.cmd`, args, shell: true };
   }
   return { command: kind, args, shell: false };
@@ -127,23 +124,26 @@ export function binaryInvocation(
 
 export type CapturedProcess = { exitCode: number; stdout: string; stderr: string };
 
-type SpawnOptions = { timeoutMs?: number; env?: NodeJS.ProcessEnv };
-
+/**
+ * Runs a child and always resolves: a failure to resolve or spawn it, an error event or a
+ * timeout is exit code -1 with the reason in stderr. Inherited output is not captured.
+ */
 function spawnProcess(
-  invocation: ToolchainInvocation,
-  options: SpawnOptions,
-  captured: boolean
+  invocation: () => ToolchainInvocation,
+  timeoutMs: number,
+  inherit = false
 ): Promise<CapturedProcess> {
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawn>;
-    const env = { ...(options.env ?? process.env) };
+    const env = { ...process.env };
     delete env[WARM_RUNTIME_ENV];
     try {
-      child = spawn(invocation.command, [...invocation.args], {
-        shell: invocation.shell,
+      const { command, args, shell } = invocation();
+      child = spawn(command, [...args], {
+        shell,
         windowsHide: true,
         env,
-        stdio: captured ? ["ignore", "pipe", "pipe"] : ["inherit", "inherit", "inherit"],
+        stdio: inherit ? "inherit" : ["ignore", "pipe", "pipe"],
       });
     } catch (error) {
       resolve({
@@ -162,22 +162,18 @@ function spawnProcess(
       clearTimeout(timer);
       resolve(result);
     };
-    const timer = options.timeoutMs
-      ? setTimeout(() => {
-          child.kill("SIGTERM");
-          setTimeout(() => child.kill("SIGKILL"), 1_000).unref();
-          finish({ exitCode: -1, stdout, stderr: `${stderr}\nTimed out.`.trim() });
-        }, options.timeoutMs)
-      : undefined;
-    timer?.unref();
-    if (captured) {
-      child.stdout?.on("data", (chunk: Buffer) => {
-        stdout += chunk.toString();
-      });
-      child.stderr?.on("data", (chunk: Buffer) => {
-        stderr += chunk.toString();
-      });
-    }
+    const timer = setTimeout(() => {
+      child.kill("SIGTERM");
+      setTimeout(() => child.kill("SIGKILL"), 1_000).unref();
+      finish({ exitCode: -1, stdout, stderr: `${stderr}\nTimed out.`.trim() });
+    }, timeoutMs);
+    timer.unref();
+    child.stdout?.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString();
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
     child.on("error", (error) =>
       finish({ exitCode: -1, stdout, stderr: `${stderr}\n${error.message}`.trim() })
     );
@@ -185,39 +181,33 @@ function spawnProcess(
   });
 }
 
+/** Runs npm or npx, capturing output unless `inherit` hands the terminal to it. */
 export function runToolchain(
   kind: Toolchain,
   args: readonly string[],
-  options: SpawnOptions = {}
+  timeoutMs: number,
+  inherit = false
 ): Promise<CapturedProcess> {
-  return spawnProcess(toolchainInvocation(kind, args, { env: options.env }), options, true);
+  return spawnProcess(() => toolchainInvocation(kind, args), timeoutMs, inherit);
 }
 
-export function runToolchainInherited(
-  kind: Toolchain,
-  args: readonly string[],
-  options: SpawnOptions = {}
-): Promise<CapturedProcess> {
-  return spawnProcess(toolchainInvocation(kind, args, { env: options.env }), options, false);
-}
-
-export function runBinaryCaptured(
+/** Runs an installed binary or `.cmd` shim, capturing output. */
+export function runBinary(
   binary: string,
   args: readonly string[],
-  options: SpawnOptions = {}
+  timeoutMs: number
 ): Promise<CapturedProcess> {
-  return spawnProcess(binaryInvocation(binary, args), options, true);
+  return spawnProcess(() => binaryInvocation(binary, args), timeoutMs);
 }
 
-/** Run a JS entry point (e.g. an installed `dist/cli.js`) with this Node, never via a shell. */
-export function runEntryCaptured(
+/** Runs a JS entry point (e.g. an installed `dist/cli.js`) with this Node, never via a shell. */
+export function runEntry(
   entry: string,
   args: readonly string[],
-  options: SpawnOptions = {}
+  timeoutMs: number
 ): Promise<CapturedProcess> {
   return spawnProcess(
-    { command: process.execPath, args: [entry, ...args], shell: false },
-    options,
-    true
+    () => ({ command: process.execPath, args: [entry, ...args], shell: false }),
+    timeoutMs
   );
 }

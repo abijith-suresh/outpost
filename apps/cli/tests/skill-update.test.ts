@@ -20,7 +20,6 @@ import {
   UNIVERSAL_AGENT_ID,
 } from "../src/commands/skill.ts";
 import {
-  compareVersions,
   distTag,
   inferChannel,
   isGlobalNpmInstall,
@@ -31,18 +30,14 @@ import {
   runUpdate,
   updateExitCode,
 } from "../src/commands/update.ts";
-import {
-  assertSafeShellArguments,
-  binaryInvocation,
-  isSafeShellArgument,
-  toolchainInvocation,
-} from "../src/npm-process.ts";
+import { binaryInvocation, isSafeShellArgument, toolchainInvocation } from "../src/npm-process.ts";
 import {
   hostAgentId,
   parseSkillPromptAnswer,
   readPromptLine,
   shouldOfferSkill,
 } from "../src/skill-prompt.ts";
+import { compareVersions } from "../src/version.ts";
 import {
   createTempDir,
   existsSync,
@@ -335,7 +330,7 @@ describe("version, channel and install-detection helpers", () => {
         exists: noCli,
       })
     ).toThrow("unsafe argument");
-    expect(() => assertSafeShellArguments("npx", ["a&b"])).toThrow("unsafe argument");
+    expect(isSafeShellArgument("a&b")).toBe(false);
     expect(
       toolchainInvocation("npm", ["view", "x"], {
         platform: "linux",
@@ -364,9 +359,11 @@ describe("version, channel and install-detection helpers", () => {
   });
 
   it("resolves the Skills CLI lock path like skills@1.11.0", () => {
-    expect(skillLockPath({ HOME: "/home/u" })).toBe("/home/u/.agents/.skill-lock.json");
+    expect(skillLockPath({ HOME: "/home/u" })).toBe(
+      path.join("/home/u", ".agents/.skill-lock.json")
+    );
     expect(skillLockPath({ HOME: "/home/u", XDG_STATE_HOME: "/state" })).toBe(
-      "/state/skills/.skill-lock.json"
+      path.join("/state", "skills/.skill-lock.json")
     );
   });
 

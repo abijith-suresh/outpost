@@ -24,26 +24,6 @@ export function gitCommand(...args: ReadonlyArray<string>): ChildProcess.Command
   });
 }
 
-/** Invocation-local environment for the checked process boundary. No global mutation. */
-function pinCommandEnvironment(
-  command: ChildProcess.Command,
-  environment: Readonly<Record<string, string | undefined>>
-): ChildProcess.Command {
-  if (command._tag === "PipedCommand")
-    return ChildProcess.pipeTo(
-      pinCommandEnvironment(command.left, environment),
-      pinCommandEnvironment(command.right, environment),
-      command.options
-    );
-  const env = { ...environment, ...command.options.env };
-  delete env[WARM_RUNTIME_ENV];
-  return ChildProcess.make(command.command, command.args, {
-    ...command.options,
-    extendEnv: false,
-    env,
-  });
-}
-
 type CommandOptions = {
   /** Defaults to OUTPOST_GIT_TIMEOUT_MS, or 120 seconds. */
   timeoutMs?: number;
@@ -77,24 +57,30 @@ function executionError(description: string): PlatformError {
   return systemError({ _tag: "Unknown", module: "ChildProcess", method: "execute", description });
 }
 
-const terminationGraceMs = 1_000;
-
-/** Own a separate POSIX process group and escalate if SIGTERM is ignored.
- * Apply this to every member of a pipeline as well as ordinary Git commands.
+/**
+ * Applies the invocation's environment (without the warm-runtime marker) and the termination
+ * policy to every member of a pipeline: each owns a POSIX process group and gets SIGKILL if it
+ * ignores SIGTERM for a second. No global mutation.
  */
-function withTerminationPolicy(command: ChildProcess.Command): ChildProcess.Command {
-  if (command._tag === "PipedCommand") {
+function prepare(
+  command: ChildProcess.Command,
+  environment: Readonly<Record<string, string | undefined>>
+): ChildProcess.Command {
+  if (command._tag === "PipedCommand")
     return ChildProcess.pipeTo(
-      withTerminationPolicy(command.left),
-      withTerminationPolicy(command.right),
+      prepare(command.left, environment),
+      prepare(command.right, environment),
       command.options
     );
-  }
+  const env = { ...environment, ...command.options.env };
+  delete env[WARM_RUNTIME_ENV];
   return ChildProcess.make(command.command, command.args, {
     ...command.options,
+    extendEnv: false,
+    env,
     detached: process.platform !== "win32",
     killSignal: "SIGTERM",
-    forceKillAfter: terminationGraceMs,
+    forceKillAfter: 1_000,
   });
 }
 
@@ -123,12 +109,7 @@ export function commandResult(command: ChildProcess.Command, options: CommandOpt
     }
     return yield* Effect.scoped(
       Effect.gen(function* () {
-        const selected = yield* invocation;
-        const pinned = pinCommandEnvironment(
-          command,
-          Option.isSome(selected) ? selected.value.environment : process.env
-        );
-        const child = yield* withTerminationPolicy(pinned);
+        const child = yield* prepare(command, environment);
         const [stdout, stderr, exitCode] = yield* Effect.all(
           [
             capture(child.stdout, maxOutputBytes),

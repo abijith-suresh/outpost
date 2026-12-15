@@ -26,7 +26,7 @@ const absolutePath = AbsolutePathSchema;
  * Agent skill preference, kept in a separate `preferences.json` (never in the
  * versioned config) so older CLIs sharing this home are unaffected by it.
  */
-export const SkillPreferenceSchema = Schema.Struct({
+const SkillPreferenceSchema = Schema.Struct({
   choice: Schema.Literals(["installed", "declined"]),
   /** CLI version the choice was made with. */
   version: Schema.String,
@@ -254,22 +254,9 @@ export function writeRegistry(state: State, registry: Registry) {
 
 export const PREFERENCES_FILE = "preferences.json";
 
-function parseSkillPreference(raw: unknown): SkillPreference | null {
-  if (typeof raw !== "object" || raw === null) return null;
-  const skill = (raw as { skill?: unknown }).skill;
-  if (typeof skill !== "object" || skill === null) return null;
-  const { choice, version, at, agents } = skill as Record<string, unknown>;
-  if (choice !== "installed" && choice !== "declined") return null;
-  if (typeof version !== "string" || typeof at !== "string") return null;
-  return {
-    choice,
-    version,
-    at,
-    ...(Array.isArray(agents)
-      ? { agents: agents.filter((agent): agent is string => typeof agent === "string") }
-      : {}),
-  };
-}
+const decodePreferences = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ skill: SkillPreferenceSchema }))
+);
 
 /**
  * The stored agent skill preference from `preferences.json`, or null when the
@@ -281,17 +268,12 @@ export function readSkillPreference(home?: string) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const selected = home ?? (yield* resolveOutpostHome());
-    const file = path.join(selected, PREFERENCES_FILE);
-    if (!(yield* fs.exists(file))) return null;
-    const text = yield* fs.readFileString(file).pipe(Effect.catch(() => Effect.succeed("")));
-    let raw: unknown;
-    try {
-      raw = JSON.parse(text) as unknown;
-    } catch {
-      return null;
-    }
-    return parseSkillPreference(raw);
-  }).pipe(Effect.catch(() => Effect.succeed(null)));
+    const text = yield* fs.readFileString(path.join(selected, PREFERENCES_FILE));
+    return Option.match(decodePreferences(text), {
+      onNone: () => null,
+      onSome: (file) => file.skill,
+    });
+  }).pipe(Effect.orElseSucceed(() => null));
 }
 
 export function writeSkillPreference(

@@ -10,10 +10,10 @@ import { readSkillPreference } from "../config.js";
 import { selectedHome } from "../home.js";
 import {
   type CapturedProcess,
-  runBinaryCaptured,
-  runEntryCaptured,
+  pathApi,
+  runBinary,
+  runEntry,
   runToolchain,
-  runToolchainInherited,
 } from "../npm-process.js";
 import { outpostError } from "../outpost-error.js";
 import type { ResultData } from "../result-schemas.js";
@@ -46,12 +46,6 @@ export const STRICT_SEMVER =
 
 export function isValidVersion(version: string): boolean {
   return STRICT_SEMVER.test(version);
-}
-
-export { compareVersions } from "../version.js";
-
-function pathApi(platform: NodeJS.Platform) {
-  return platform === "win32" ? path.win32 : path.posix;
 }
 
 /** True when the running package is the global npm install under `npm root -g`. */
@@ -110,7 +104,7 @@ export function updateExitCode(data: Pick<UpdateData, "code" | "check">): 0 | 1 
   return data.code && !data.check && data.code !== "skill-refresh-failed" ? 1 : 0;
 }
 
-export type UpdateRequest = {
+type UpdateRequest = {
   version: string;
   channel?: string;
   check?: boolean;
@@ -119,13 +113,8 @@ export type UpdateRequest = {
   home?: string;
 };
 
-const captured = (run: () => Promise<CapturedProcess>) =>
-  Effect.tryPromise({
-    try: run,
-    catch: (error) => error as Error,
-  }).pipe(
-    Effect.catch((error) => Effect.succeed({ exitCode: -1, stdout: "", stderr: error.message }))
-  );
+/** The first non-empty line of a child's output, trimmed. */
+const firstLine = (text: string) => text.trim().split(/\r?\n/)[0]?.trim() ?? "";
 
 export function runUpdate(request: UpdateRequest) {
   return Effect.gen(function* () {
@@ -166,30 +155,17 @@ export function runUpdate(request: UpdateRequest) {
     const preference = yield* Effect.option(readSkillPreference(request.home));
     const skillInstalled = Option.isSome(preference) && preference.value?.choice === "installed";
 
-    const view = yield* captured(() =>
-      runToolchain("npm", ["view", `${PACKAGE_NAME}@${distTag(channel)}`, "version"], {
-        timeoutMs: 120_000,
-      })
+    const view = yield* Effect.promise(() =>
+      runToolchain("npm", ["view", `${PACKAGE_NAME}@${distTag(channel)}`, "version"], 120_000)
     );
-    if (view.exitCode !== 0) {
+    const target = firstLine(view.stdout);
+    if (view.exitCode !== 0 || !isValidVersion(target)) {
       yield* noteFailure(view);
-      return result({ code: "update-check-failed" satisfies UpdateCode });
-    }
-    const target = (
-      view.stdout
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .find(Boolean) ?? ""
-    ).trim();
-    if (!target || !isValidVersion(target)) {
-      yield* noteFailure(view);
-      return result({ code: "update-check-failed" satisfies UpdateCode });
+      return result({ code: "update-check-failed" });
     }
     // Install-method detection is read-only, so `--check` can report it for
     // any install method and an actual update can refuse before changing so.
-    const rootResult = yield* captured(() =>
-      runToolchain("npm", ["root", "-g"], { timeoutMs: 60_000 })
-    );
+    const rootResult = yield* Effect.promise(() => runToolchain("npm", ["root", "-g"], 60_000));
     const globalRoot = rootResult.stdout.trim();
     const packageRoot = realpathOf(request.packageRoot ?? defaultPackageRoot());
     const resolvedGlobalRoot = globalRoot ? realpathOf(globalRoot) : "";
@@ -201,7 +177,8 @@ export function runUpdate(request: UpdateRequest) {
     const comparison = compareVersions(target, from);
     const placeholder = isPlaceholderVersion(target);
     const updateAvailable = !placeholder && (comparison > 0 || (comparison < 0 && explicit));
-    if (comparison === 0) return result({ to: target, updateAvailable: false, installMethod });
+    const found = { to: target, updateAvailable, installMethod };
+    if (comparison === 0) return result({ ...found, updateAvailable: false });
     const refusal: UpdateCode | undefined = placeholder
       ? "no-stable-release"
       : comparison < 0 && !explicit
@@ -212,45 +189,30 @@ export function runUpdate(request: UpdateRequest) {
     if (refusal) {
       if (rootResult.exitCode !== 0 && refusal === "unsupported-install")
         yield* noteFailure(rootResult);
-      return result({ to: target, updateAvailable, installMethod, code: refusal });
+      return result({ ...found, code: refusal });
     }
-    if (request.check) return result({ to: target, updateAvailable, installMethod });
+    if (request.check) return result(found);
 
     // Stop the on-demand manager exactly as `outpost ui stop` does.
-    const stopped = yield* Effect.tryPromise({
-      try: async (): Promise<
-        { outcome: "not-running" | "stopped" | "finishing" } | { error: string }
-      > => {
-        try {
-          const ui = await import("../manager/ui.js");
-          return { outcome: await ui.stopManager(request.home ?? selectedHome()) };
-        } catch (error) {
-          return { error: error instanceof Error ? error.message : String(error) };
-        }
-      },
-      catch: (error) => error as Error,
-    });
+    const stopped = yield* Effect.promise(() =>
+      import("../manager/ui.js")
+        .then((ui) => ui.stopManager(request.home ?? selectedHome()))
+        .then(
+          (outcome) => ({ outcome }),
+          (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) })
+        )
+    );
     if ("error" in stopped) {
       yield* Console.error(
         `outpost update: could not stop the Outpost UI cleanly (${stopped.error}). Run outpost ui stop, then run update again.`
       );
-      return result({
-        to: target,
-        updateAvailable,
-        installMethod,
-        code: "manager-stop-failed" satisfies UpdateCode,
-      });
+      return result({ ...found, code: "manager-stop-failed" });
     }
     if (stopped.outcome === "finishing") {
       yield* Console.error(
         "outpost update: the Outpost UI is still finishing an active action, so nothing was changed. Run outpost ui stop, then run update again when it has stopped."
       );
-      return result({
-        to: target,
-        updateAvailable,
-        installMethod,
-        code: "manager-stop-failed" satisfies UpdateCode,
-      });
+      return result({ ...found, code: "manager-stop-failed" });
     }
     if (stopped.outcome === "stopped") {
       managerStopped = true;
@@ -264,22 +226,20 @@ export function runUpdate(request: UpdateRequest) {
     // it when the previous binary still answers, and give the exact recovery.
     const recoverAfterFailure = (kind: "install" | "verify") =>
       Effect.gen(function* () {
-        const old = yield* captured(() =>
-          runEntryCaptured(entryPath, ["--version"], { timeoutMs: 30_000 })
-        );
+        const old = yield* Effect.promise(() => runEntry(entryPath, ["--version"], 30_000));
         const answers = old.exitCode === 0;
-        let relaunched = false;
-        if (answers && managerStopped) {
-          relaunched = yield* Effect.tryPromise({
-            try: async () => {
-              const ui = await import("../manager/ui.js");
-              await ui.ensureManager(request.home ?? selectedHome(), 0);
-              return true;
-            },
-            catch: () => new Error("manager relaunch failed"),
-          }).pipe(Effect.catch(() => Effect.succeed(false)));
-        }
-        const reportedLine = old.stdout.trim().split(/\r?\n/)[0]?.trim() ?? "";
+        const relaunched =
+          answers &&
+          managerStopped &&
+          (yield* Effect.promise(() =>
+            import("../manager/ui.js")
+              .then((ui) => ui.ensureManager(request.home ?? selectedHome(), 0))
+              .then(
+                () => true,
+                () => false
+              )
+          ));
+        const reportedLine = firstLine(old.stdout);
         const reportedVersion = answers && isValidVersion(reportedLine) ? reportedLine : null;
         const recoveryVersion = kind === "verify" ? target : (reportedVersion ?? from);
         const headline =
@@ -300,19 +260,11 @@ export function runUpdate(request: UpdateRequest) {
       });
 
     const installArgs = ["install", "-g", `${PACKAGE_NAME}@${target}`];
-    const install = yield* asJson
-      ? captured(() => runToolchain("npm", installArgs, { timeoutMs: 600_000 }))
-      : captured(() => runToolchainInherited("npm", installArgs, { timeoutMs: 600_000 }));
+    const install = yield* Effect.promise(() => runToolchain("npm", installArgs, 600_000, !asJson));
     if (install.exitCode !== 0) {
       if (asJson) yield* noteFailure(install);
       const reportedVersion = yield* recoverAfterFailure("install");
-      return result({
-        to: target,
-        updateAvailable,
-        installMethod,
-        reportedVersion,
-        code: "install-failed" satisfies UpdateCode,
-      });
+      return result({ ...found, reportedVersion, code: "install-failed" });
     }
 
     // Verify the JS entry with this Node (no shell), and check the shim users
@@ -327,50 +279,33 @@ export function runUpdate(request: UpdateRequest) {
     }
     const entryExists = yield* fs.exists(entryPath);
     const verified = entryExists
-      ? yield* captured(() => runEntryCaptured(entryPath, ["--version"], { timeoutMs: 60_000 }))
+      ? yield* Effect.promise(() => runEntry(entryPath, ["--version"], 60_000))
       : { exitCode: -1, stdout: "", stderr: "installed entry point is missing" };
-    const verifiedVersion = verified.stdout.trim().split(/\r?\n/)[0]?.trim() ?? "";
+    const verifiedVersion = firstLine(verified.stdout);
     let shimOk = shimPath !== undefined;
     if (shimPath && process.platform !== "win32") {
-      const shim = yield* captured(() =>
-        runBinaryCaptured(shimPath as string, ["--version"], { timeoutMs: 60_000 })
-      );
-      shimOk =
-        shim.exitCode === 0 && (shim.stdout.trim().split(/\r?\n/)[0]?.trim() ?? "") === target;
+      const shim = yield* Effect.promise(() => runBinary(shimPath, ["--version"], 60_000));
+      shimOk = shim.exitCode === 0 && firstLine(shim.stdout) === target;
     }
     if (!entryExists || verified.exitCode !== 0 || verifiedVersion !== target || !shimOk) {
       if (asJson && entryExists) yield* noteFailure(verified);
       const reportedVersion = yield* recoverAfterFailure("verify");
-      return result({
-        to: target,
-        updateAvailable,
-        installMethod,
-        updated: true,
-        reportedVersion,
-        code: "verify-failed" satisfies UpdateCode,
-      });
+      return result({ ...found, updated: true, reportedVersion, code: "verify-failed" });
     }
 
     let skillRefreshed = false;
     if (skillInstalled) {
-      const refresh = yield* captured(() =>
-        runEntryCaptured(entryPath, ["skill", "install"], { timeoutMs: 300_000 })
+      const refresh = yield* Effect.promise(() =>
+        runEntry(entryPath, ["skill", "install"], 300_000)
       );
       if (refresh.exitCode !== 0) {
         yield* Console.error(
           "outpost update: the agent skill could not be refreshed for the new version. Run outpost skill install."
         );
-        return result({
-          to: target,
-          updateAvailable,
-          installMethod,
-          updated: true,
-          skillRefreshed: false,
-          code: "skill-refresh-failed" satisfies UpdateCode,
-        });
+        return result({ ...found, updated: true, code: "skill-refresh-failed" });
       }
       skillRefreshed = true;
     }
-    return result({ to: target, updateAvailable, installMethod, updated: true, skillRefreshed });
+    return result({ ...found, updated: true, skillRefreshed });
   });
 }
