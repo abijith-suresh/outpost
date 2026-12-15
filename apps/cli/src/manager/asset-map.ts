@@ -3,7 +3,7 @@ export const ASSET_FILES: ReadonlyArray<{ path: string; type: string; sha256: st
   {
     path: "index.html",
     type: "text/html; charset=utf-8",
-    sha256: "5153a32a1836ec173de46d20253bf3fbdb3c76bab2796770e4d18c809c53294c",
+    sha256: "87c506d2904a66576d4bd86edeb476644e0c09f0496f9e1bad023cfa131485bb",
   },
   {
     path: "assets/IBMPlexMono-Regular-Du0PCiXT.woff2",
@@ -26,13 +26,13 @@ export const ASSET_FILES: ReadonlyArray<{ path: string; type: string; sha256: st
     sha256: "5eb09b5ac0e28b67c2f041c8ba6d244604ca0c0980d65912ab2d47fed84ddc31",
   },
   {
-    path: "assets/index-BbIIUkpV.css",
+    path: "assets/index-52NF6GtP.css",
     type: "text/css; charset=utf-8",
-    sha256: "5f23f994758bed51aee19233b8b6bbab190bddb0348dd0c771d5114275b36db4",
+    sha256: "51d3d367e3d5f3847d80d66e9e79a521288e4bcbbe647d07435b03135a241a8b",
   },
   {
-    path: "assets/index-DP68reKn.js",
+    path: "assets/index-ChtspQhi.js",
     type: "text/javascript; charset=utf-8",
-    sha256: "a3530026252c8ef79dce06172f3e375568858cb61913a4778f894df66ec37270",
+    sha256: "e2cc39797ad323d4a8545da341d8354b8a0b138f0880c524d2880e4a46530588",
   },
 ];
