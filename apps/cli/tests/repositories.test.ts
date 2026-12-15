@@ -1,6 +1,6 @@
 import { renameSync, symlinkSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createRemote,
   createTempDir,
@@ -260,6 +260,18 @@ describe("default base verification", () => {
       reason: "fetch-failed",
     });
     expect(readJson(registry)).toEqual(saved);
+  });
+
+  it("ignores the local Git configuration of the directory it runs from", async () => {
+    useHome();
+    const remote = createRemote("svc", { branches: ["develop"] });
+    // A repository around the caller rewrites this remote to one that does not exist.
+    const caller = createTempDir();
+    git(caller, "init", "--quiet");
+    git(caller, "config", `url.${remote.url}-missing.insteadOf`, remote.url);
+    vi.spyOn(process, "cwd").mockReturnValue(caller);
+    const added = await ok("repo", "add", remote.url, "--base", "develop");
+    expect(added.repository.baseBranch).toBe("develop");
   });
 
   it("never prints credentials that Git configuration adds to a remote URL", async () => {

@@ -1,9 +1,9 @@
+import { tmpdir } from "node:os";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { gitResult } from "./git.js";
 import { isBranchName } from "./names.js";
-import { asOutpostError, outpostError } from "./outpost-error.js";
+import { outpostError } from "./outpost-error.js";
 import { validateTransport } from "./repository-store.js";
 
 /**
@@ -26,25 +26,20 @@ function gitReason(stderr: string) {
 }
 
 /**
- * Runs `git ls-remote` against a remote URL from an empty temporary directory, so no
- * repository's local configuration around the caller applies. Output is bounded.
+ * Runs `git ls-remote` against a remote URL from the system temporary directory, with
+ * discovery stopped above it, so no repository's local configuration around the caller
+ * applies. Nothing is written: Git only reads that directory. Output is bounded.
  */
 function lsRemote(remoteUrl: string, args: ReadonlyArray<string>, maxOutputBytes: number) {
-  return Effect.scoped(
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      yield* validateTransport(remoteUrl);
-      const cwd = yield* fs
-        .makeTempDirectoryScoped({ prefix: "outpost-remote-" })
-        .pipe(Effect.mapError(asOutpostError()));
-      // Discovery stops at the temporary directory itself, which holds no repository.
-      return yield* gitResult(cwd, ["ls-remote", ...args], {
-        maxOutputBytes,
-        env: { GIT_CEILING_DIRECTORIES: path.dirname(cwd) },
-      });
-    })
-  );
+  return Effect.gen(function* () {
+    const path = yield* Path.Path;
+    yield* validateTransport(remoteUrl);
+    const cwd = tmpdir();
+    return yield* gitResult(cwd, ["ls-remote", ...args], {
+      maxOutputBytes,
+      env: { GIT_CEILING_DIRECTORIES: path.dirname(cwd) },
+    });
+  });
 }
 
 const unreachable = (remote: string, stderr: string, doing: string) =>
