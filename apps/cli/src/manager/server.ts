@@ -26,7 +26,9 @@ import { RemoteBranchListings } from "./remote-branches.js";
 import { selectedHome, WARM_RUNTIME_ENV } from "./runtime.js";
 import {
   ManagerSession,
+  parseJsonBytes,
   RequestFailure,
+  readBodyBytes,
   readJson,
   SECURITY_HEADERS,
   validateRequest,
@@ -84,8 +86,6 @@ function parseCliControlRequest(raw: unknown): CliStreamRequest {
       stdoutIsTTY: rawTty.stdoutIsTTY === true,
       stderrIsTTY: rawTty.stderrIsTTY === true,
       stdinIsTTY: rawTty.stdinIsTTY === true,
-      stdoutColumns: typeof rawTty.stdoutColumns === "number" ? rawTty.stdoutColumns : undefined,
-      stderrColumns: typeof rawTty.stderrColumns === "number" ? rawTty.stderrColumns : undefined,
     },
   };
 }
@@ -138,7 +138,7 @@ export async function createManager(
         server.closeIdleConnections();
       });
     })());
-  const seenNonces = new Set<string>();
+  const seenNonces = new Map<string, number>();
   const server: Server = createServer(
     {
       maxHeaderSize: 8192,
@@ -160,9 +160,20 @@ export async function createManager(
         const { url, api } = validateRequest(request, origin);
         if (url.pathname.startsWith("/control/")) {
           const key = options.control;
-          const nonce = key ? verifyControl(request, key, url.pathname, seenNonces) : undefined;
-          if (!key || !nonce || url.search)
-            throw new RequestFailure(404, "not-found", "Unknown resource.");
+          if (!key || url.search) throw new RequestFailure(404, "not-found", "Unknown resource.");
+          // The MAC binds the exact body bytes, so read them (bounded per
+          // route) before verifying, then parse the verified bytes below.
+          const bodyLimit =
+            url.pathname === "/control/v1/cli"
+              ? 512 * 1024
+              : url.pathname === "/control/v1/cli-cancel"
+                ? 256
+                : url.pathname.startsWith("/control/v1/")
+                  ? 64
+                  : 8192;
+          const rawBody = await readBodyBytes(request, bodyLimit);
+          const nonce = verifyControl(request, key, url.pathname, seenNonces, rawBody);
+          if (!nonce) throw new RequestFailure(404, "not-found", "Unknown resource.");
           const reply = (data: unknown) => {
             const body = JSON.stringify({ ok: true, data });
             response.setHeader("X-Outpost-Proof", controlProof(key, nonce, body));
@@ -170,7 +181,7 @@ export async function createManager(
             response.end(body);
           };
           if (url.pathname === "/control/v1/cli") {
-            const payload = parseCliControlRequest(await readJson(request, 512 * 1024));
+            const payload = parseCliControlRequest(parseJsonBytes(rawBody));
             const tokens = commandTokens(payload.argv);
             const spec = findCommandPrefix(tokens);
             if (
@@ -183,6 +194,11 @@ export async function createManager(
                 "invalid-input",
                 "This command must run directly on the cold path."
               );
+            if (
+              payload.env.OUTPOST_HOME !== undefined &&
+              !path.isAbsolute(payload.env.OUTPOST_HOME)
+            )
+              throw new RequestFailure(400, "invalid-input", "CLI home must be absolute.");
             const callerHome = await realpath(selectedHome(payload.env)).catch(() =>
               path.resolve(selectedHome(payload.env))
             );
@@ -301,7 +317,7 @@ export async function createManager(
             return;
           }
           if (url.pathname === "/control/v1/cli-cancel") {
-            const body = await readJson(request, 256);
+            const body = parseJsonBytes(rawBody);
             if (
               typeof body !== "object" ||
               body === null ||
@@ -314,7 +330,7 @@ export async function createManager(
             if (entry) entry.abort.abort();
             return reply({ cancelled: Boolean(entry) });
           }
-          if (JSON.stringify(await readJson(request, 64)) !== "{}")
+          if (JSON.stringify(parseJsonBytes(rawBody)) !== "{}")
             throw new RequestFailure(400, "invalid-input", "Empty input required.");
           if (url.pathname === "/control/v1/ping")
             return reply({

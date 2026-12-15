@@ -6,7 +6,13 @@ import { connect, createServer as createNetServer, type Socket } from "node:net"
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
-import { newControlKey, sendControl } from "../src/manager/control.ts";
+import {
+  CONTROL_TIMESTAMP_WINDOW_MS,
+  controlRequestProof,
+  newControlKey,
+  sendControl,
+  verifyControl,
+} from "../src/manager/control.ts";
 import {
   readState,
   recordExit,
@@ -318,7 +324,7 @@ it("accepts control only with a fresh proof and never from a browser context", a
     await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve));
     await sendControl((relay.address() as { port: number }).port, key, "ping");
     relay.close();
-    expect(captured).toMatch(/^[0-9a-f]{64}\.[0-9a-f]{64}$/);
+    expect(captured).toMatch(/^[0-9a-f]{64}\.\d+\.[0-9a-f]{64}$/);
     expect(captured.includes(key.secret)).toBe(false);
     // The relay used the same path, so the proof would be valid if it were not single-use.
     expect((await ping({ "X-Outpost-Control": captured, Origin: manager.origin })).status).toBe(
@@ -329,6 +335,68 @@ it("accepts control only with a fresh proof and never from a browser context", a
   } finally {
     await manager.stop();
   }
+});
+
+it("binds control requests to the body and timestamp, expiring only old nonces", () => {
+  const key = newControlKey();
+  const body = Buffer.from("{}", "utf8");
+  const now = Date.now();
+  const seen = new Map<string, number>();
+  const messageFor = (nonce: string, timestamp: number, proofBody: Buffer = body) =>
+    ({
+      method: "POST",
+      headers: {
+        "x-outpost-control": `${nonce}.${timestamp}.${controlRequestProof(
+          key,
+          "/control/v1/ping",
+          nonce,
+          timestamp,
+          proofBody
+        )}`,
+      },
+    }) as unknown as Parameters<typeof verifyControl>[0];
+
+  // An edited body does not verify, and does not consume the nonce.
+  const nonce = "a".repeat(64);
+  expect(
+    verifyControl(
+      messageFor(nonce, now),
+      key,
+      "/control/v1/ping",
+      seen,
+      Buffer.from('{"x":1}'),
+      now
+    )
+  ).toBeUndefined();
+  expect(verifyControl(messageFor(nonce, now), key, "/control/v1/ping", seen, body, now)).toBe(
+    nonce
+  );
+  // Replay of the consumed nonce is refused.
+  expect(verifyControl(messageFor(nonce, now), key, "/control/v1/ping", seen, body, now)).toBe(
+    undefined
+  );
+  // A correctly signed but stale request is refused by the timestamp window.
+  const staleNonce = "b".repeat(64);
+  const staleTs = now - CONTROL_TIMESTAMP_WINDOW_MS - 1;
+  expect(
+    verifyControl(messageFor(staleNonce, staleTs), key, "/control/v1/ping", seen, body, now)
+  ).toBeUndefined();
+
+  // Filling the cache past the old 4096 wholesale-clear threshold evicts only
+  // expired nonces: fresh entries (and replay protection) survive.
+  const expiredNonce = "c".repeat(64);
+  seen.set(expiredNonce, now - CONTROL_TIMESTAMP_WINDOW_MS - 1);
+  for (let i = 0; i < 5000; i++) seen.set(i.toString(16).padStart(64, "0"), now);
+  const freshNonce = "d".repeat(64);
+  expect(verifyControl(messageFor(freshNonce, now), key, "/control/v1/ping", seen, body, now)).toBe(
+    freshNonce
+  );
+  expect(seen.has(expiredNonce)).toBe(false);
+  expect(seen.has("0".repeat(64))).toBe(true);
+  expect(seen.size).toBeGreaterThan(4096);
+  expect(
+    verifyControl(messageFor(freshNonce, now), key, "/control/v1/ping", seen, body, now)
+  ).toBeUndefined();
 });
 
 it("stops after idling, but not while an action is active", async () => {

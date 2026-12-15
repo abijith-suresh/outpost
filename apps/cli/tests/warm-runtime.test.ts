@@ -20,6 +20,7 @@ import {
 import { readState, statePath, WARM_RUNTIME_ENV } from "../src/manager/runtime.ts";
 import { createManager } from "../src/manager/server.ts";
 import { ensureManager, stopManager } from "../src/manager/ui.ts";
+import { SKILL_PROMPT } from "../src/skill-prompt.ts";
 import { runWarm } from "../src/warm-client.ts";
 import {
   createRemote,
@@ -528,16 +529,16 @@ describe("warm daemon CLI runtime", () => {
     mkdirSync(home, { recursive: true });
     const env = { ...process.env, OUTPOST_HOME: home };
     const key = newControlKey();
-    const seen = new Set<string>();
+    const seen = new Map<string, number>();
     const info = getCliBuildInfo();
 
     let killAfterStart!: () => void;
     const server = createHttpServer(async (req, res) => {
       if (req.url === "/control/v1/cli" && req.method === "POST") {
-        const nonce = verifyControl(req, key, "/control/v1/cli", seen);
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(Buffer.from(chunk as Buffer));
+        const nonce = verifyControl(req, key, "/control/v1/cli", seen, Buffer.concat(chunks));
         if (!nonce) return res.writeHead(404).end();
-        for await (const _ of req) {
-        }
         res.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8" });
         const mac = controlProof;
         // Send valid signed "start" frame, then destroy socket mid-request.
@@ -919,4 +920,106 @@ process.exit(1);
       kind: "gone",
     });
   }, 30_000);
+
+  it("engages warm with a relative OUTPOST_HOME resolved against the caller cwd", async () => {
+    const callerDir = createTempDir("outpost-warm-relative-");
+    const home = path.join(callerDir, "rel-home");
+    mkdirSync(home, { recursive: true });
+    homes.add(home);
+    let stdout = "";
+    let stderr = "";
+    const code = await runWarm(["list", "--json"], {
+      env: { ...process.env, OUTPOST_HOME: "rel-home" },
+      cwd: callerDir,
+      child,
+      onStdout: (chunk) => {
+        stdout += chunk;
+      },
+      onStderr: (chunk) => {
+        stderr += chunk;
+      },
+    });
+    expect(code, stderr).toBe(0);
+    expect(JSON.parse(stdout).data.workspaces).toEqual([]);
+    const state = await readState(path.join(home, ".ui"));
+    expect(typeof state).toBe("object");
+    if (typeof state === "object") pids.add(state.pid);
+  }, 30_000);
+
+  it("gives identical first-run skill prompt behaviour on warm and cold runs", async () => {
+    // Spawn the real binary entry point behind a faked TTY (stdin/stdout are
+    // pipes, so patch isTTY and scrub agent/CI env before importing cli.js).
+    const wrapper = path.join(fixtures, "tty-wrapper.mjs");
+    writeFileSync(
+      wrapper,
+      [
+        'Object.defineProperty(process.stdin, "isTTY", { value: true });',
+        'Object.defineProperty(process.stdout, "isTTY", { value: true });',
+        "for (const key of Object.keys(process.env)) {",
+        '  if (key === "CI" || key === "CLAUDECODE" || key === "CLAUDE_CODE_ENTRYPOINT" || key === "CODEX" || key.startsWith("CODEX_") || key.startsWith("OPENCODE") || key === "GEMINI_CLI" || key.startsWith("GEMINI_CLI_") || key === "CURSOR_AGENT" || key.startsWith("CURSOR_AGENT_") || key.startsWith("AIDER_") || key === "AIDER" || key === "OUTPOST_NO_SKILL_PROMPT") delete process.env[key];',
+        "}",
+        `await import(${JSON.stringify(pathToFileURL(cliEntry).href)});`,
+        "",
+      ].join("\n")
+    );
+
+    const runTty = (
+      args: string[],
+      env: NodeJS.ProcessEnv
+    ): Promise<{ code: number | null; stdout: string; stderr: string }> =>
+      new Promise((resolve, reject) => {
+        const cleanEnv: NodeJS.ProcessEnv = { ...process.env, ...env };
+        delete cleanEnv.OUTPOST_NO_SKILL_PROMPT;
+        const proc = spawn(process.execPath, [wrapper, ...args], {
+          cwd: cliRoot,
+          env: cleanEnv,
+          stdio: ["pipe", "pipe", "pipe"],
+        });
+        children.add(proc);
+        let stdout = "";
+        let stderr = "";
+        proc.stdout.on("data", (d) => (stdout += d.toString("utf8")));
+        proc.stderr.on("data", (d) => (stderr += d.toString("utf8")));
+        proc.once("error", reject);
+        proc.once("close", (code) => {
+          children.delete(proc);
+          resolve({ code, stdout, stderr });
+        });
+        proc.stdin.end("n\n");
+      });
+
+    const noteDaemonPid = async (home: string) => {
+      const state = await readState(path.join(home, ".ui")).catch(() => undefined);
+      if (typeof state === "object") pids.add(state.pid);
+    };
+
+    // Successful eligible command: both paths prompt once and store the decline.
+    for (const mode of ["cold", "warm"] as const) {
+      const home = warmHome();
+      mkdirSync(home, { recursive: true });
+      const result = await runTty(["list"], {
+        OUTPOST_HOME: home,
+        ...(mode === "cold" ? { OUTPOST_NO_DAEMON: "1" } : {}),
+      });
+      await noteDaemonPid(home);
+      expect(result.code, `${mode}: ${result.stderr}`).toBe(0);
+      expect(result.stdout, mode).toContain("No workspaces.");
+      expect(result.stdout, mode).toContain(SKILL_PROMPT);
+      expect(readJson(path.join(home, "preferences.json")).skill.choice, mode).toBe("declined");
+    }
+
+    // Failed command: neither path prompts or stores a preference.
+    for (const mode of ["cold", "warm"] as const) {
+      const home = warmHome();
+      mkdirSync(home, { recursive: true });
+      const result = await runTty(["status", "MISSING"], {
+        OUTPOST_HOME: home,
+        ...(mode === "cold" ? { OUTPOST_NO_DAEMON: "1" } : {}),
+      });
+      await noteDaemonPid(home);
+      expect(result.code, `${mode}: ${result.stdout} ${result.stderr}`).toBe(1);
+      expect(result.stdout + result.stderr, mode).not.toContain(SKILL_PROMPT);
+      expect(existsSync(path.join(home, "preferences.json")), mode).toBe(false);
+    }
+  }, 60_000);
 });

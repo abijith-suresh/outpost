@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
+import path from "node:path";
 import process from "node:process";
 import { type CliBuildInfo, getCliBuildInfo } from "./build-info.js";
 import { findCommandPrefix, parseCommandInput, requireCommand } from "./command-spec.js";
@@ -11,13 +12,7 @@ import {
   sendCliControl,
   sendControl,
 } from "./manager/control.js";
-import {
-  readState,
-  runtimeDirectory,
-  selectedHome,
-  type UiState,
-  WARM_RUNTIME_ENV,
-} from "./manager/runtime.js";
+import { readState, runtimeDirectory, type UiState, WARM_RUNTIME_ENV } from "./manager/runtime.js";
 import { ensureManager } from "./manager/ui.js";
 
 export function isDaemonDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -94,11 +89,16 @@ export async function runWarm(
     return undefined;
   }
 
-  const home = selectedHome(env);
+  const cwd = options.cwd ?? process.cwd();
+  // Resolve a relative OUTPOST_HOME against the caller's cwd, never the
+  // daemon's: the absolute path is what gets forwarded below.
+  const home = path.resolve(
+    cwd,
+    env.OUTPOST_HOME ?? path.join(env.HOME ?? env.USERPROFILE ?? cwd, ".outpost")
+  );
   if (!homeExists(home)) return undefined;
 
   const buildInfo = options.buildInfo ?? getCliBuildInfo();
-  const cwd = options.cwd ?? process.cwd();
   const asJson = argv.includes("--json");
   const isMutation = spec.mutation && !argv.includes("--dry-run");
   const onStdout = options.onStdout ?? ((chunk: string) => process.stdout.write(chunk));
@@ -135,6 +135,9 @@ export async function runWarm(
     for (const [k, v] of Object.entries(env)) {
       if (v !== undefined && k !== WARM_RUNTIME_ENV) requestEnv[k] = v;
     }
+    // Forward the absolute home: the daemon would resolve a relative value
+    // against its own cwd and refuse the request as a home mismatch.
+    if (env.OUTPOST_HOME !== undefined) requestEnv.OUTPOST_HOME = home;
     const payload: CliStreamRequest = {
       version: buildInfo.version,
       buildId: buildInfo.buildId,
@@ -146,8 +149,6 @@ export async function runWarm(
         stdoutIsTTY: Boolean(process.stdout.isTTY),
         stderrIsTTY: Boolean(process.stderr.isTTY),
         stdinIsTTY: Boolean(process.stdin.isTTY),
-        stdoutColumns: process.stdout.columns,
-        stderrColumns: process.stderr.columns,
       },
     };
     return await sendCliControl(state.port, { secret: state.secret }, payload, {
