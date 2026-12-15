@@ -13,7 +13,7 @@ import {
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, expect, vi } from "vitest";
 import { runCli } from "../src/index.ts";
 
@@ -173,4 +173,18 @@ export function storeOf(home: string, id: string) {
 
 export function readJson(file: string) {
   return JSON.parse(readFileSync(file, "utf8"));
+}
+
+/** A detached manager entry that serves the compiled runtime with a stub page. */
+export function writeStubManagerChild(file: string): void {
+  const serve = pathToFileURL(
+    fileURLToPath(new URL("../dist/manager/serve.js", import.meta.url))
+  ).href;
+  writeFileSync(
+    file,
+    `import { childMain } from ${JSON.stringify(serve)};
+const page = { bytes: Buffer.from("<!doctype html><title>Outpost</title>"), type: "text/html" };
+process.exit(await childMain(async () => new Map([["/", page]])).catch(() => 1));
+`
+  );
 }

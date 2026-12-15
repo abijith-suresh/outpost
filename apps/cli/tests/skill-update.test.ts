@@ -121,7 +121,7 @@ const fakeScriptLines = [
 function installFakes(root: string) {
   const bin = path.join(root, "fake-bin");
   mkdirSync(bin, { recursive: true });
-  writeFileSync(path.join(bin, "fake-toolchain.mjs"), fakeScriptLines.join("\n") + "\n");
+  writeFileSync(path.join(bin, "fake-toolchain.mjs"), `${fakeScriptLines.join("\n")}\n`);
   if (process.platform === "win32") {
     writeFileSync(
       path.join(bin, "npm.cmd"),

@@ -36,10 +36,11 @@ import {
   storeOf,
   version,
   writeFileSync,
+  writeStubManagerChild,
 } from "./helpers.ts";
 
 setupAfterEach();
-const require = createRequire(import.meta.url);
+const _require = createRequire(import.meta.url);
 const cliRoot = fileURLToPath(new URL("..", import.meta.url));
 const cliEntry = path.join(cliRoot, "dist", "cli.js");
 const fixtures = mkdtempSync(path.join(os.tmpdir(), "outpost-warm-child-"));
@@ -51,25 +52,7 @@ const children = new Set<ChildProcess>();
 const pausedPids = new Set<number>();
 const cleanups: Array<() => Promise<unknown>> = [];
 
-beforeAll(() => {
-  execFileSync(
-    process.execPath,
-    [
-      path.join(path.dirname(require.resolve("typescript/package.json")), "bin", "tsc"),
-      "-p",
-      path.join(cliRoot, "tsconfig.json"),
-    ],
-    { cwd: cliRoot, stdio: "pipe" }
-  );
-  const serve = pathToFileURL(path.join(cliRoot, "dist", "manager", "serve.js")).href;
-  writeFileSync(
-    child,
-    `import { childMain } from ${JSON.stringify(serve)};
-const page = { bytes: Buffer.from("<!doctype html><title>Outpost</title>"), type: "text/html" };
-process.exit(await childMain(async () => new Map([["/", page]])).catch(() => 1));
-`
-  );
-}, 120_000);
+beforeAll(() => writeStubManagerChild(child));
 
 afterAll(() => rmSync(fixtures, { recursive: true, force: true }));
 

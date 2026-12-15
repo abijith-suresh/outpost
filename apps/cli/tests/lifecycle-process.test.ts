@@ -2,7 +2,7 @@ import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { chmodSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createRemote,
   createTempDir,
@@ -19,24 +19,13 @@ import {
 } from "./helpers.ts";
 
 setupAfterEach();
-const require = createRequire(import.meta.url);
+const _require = createRequire(import.meta.url);
 const cliRoot = fileURLToPath(new URL("..", import.meta.url));
 const cli = path.join(cliRoot, "dist", "cli.js");
 const children = new Set<ChildProcess>();
 const pausedPids = new Set<number>();
 
 // Exercise the real executable and its signal handling, not a mocked workflow.
-beforeAll(() => {
-  execFileSync(
-    process.execPath,
-    [
-      path.join(path.dirname(require.resolve("typescript/package.json")), "bin", "tsc"),
-      "-p",
-      path.join(cliRoot, "tsconfig.json"),
-    ],
-    { cwd: cliRoot, stdio: "pipe" }
-  );
-}, 60_000);
 afterEach(() => {
   for (const child of children) child.kill("SIGKILL");
   children.clear();
