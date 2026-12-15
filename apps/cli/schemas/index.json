@@ -1,5 +1,5 @@
 {
-  "contractVersion": "6.0.0",
+  "contractVersion": "6.1.0",
   "schemas": [
     {
       "command": "create",
