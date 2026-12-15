@@ -1,4 +1,4 @@
-import { symlinkSync } from "node:fs";
+import { renameSync, symlinkSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
@@ -149,7 +149,7 @@ describe("repository registration", () => {
 
   it("changes defaults for future workspaces with repo set", async () => {
     useHome();
-    const remote = createRemote("web");
+    const remote = createRemote("web", { branches: ["develop"] });
     await ok("repo", "add", remote.url, "--tag", "a");
     const updated = await ok(
       "repo",
@@ -193,5 +193,110 @@ describe("repository registration", () => {
     preserved(storeBefore);
     const again = await ok("repo", "add", remote.url);
     expect(again.repository.store).toEqual({ path: store, initialized: true });
+  });
+});
+
+describe("default base verification", () => {
+  it("saves only a base that is a live branch on the remote, without cloning", async () => {
+    const home = useHome();
+    // GitLab-style: production follows HEAD (master), new work starts from develop.
+    const remote = createRemote("billing", { branches: ["master", "develop"], head: "master" });
+    // Ref patterns match by tail, so this branch must not count as "release".
+    remote.push("tail.txt", "tail\n", "team/refs/heads/release");
+    const registry = path.join(home, "repos.json");
+
+    expect(await fail("repo", "add", remote.url, "--base", "nope")).toMatchObject({
+      reason: "base-missing",
+      message: expect.stringContaining("does not exist on the remote of billing"),
+    });
+    expect(await fail("repo", "add", remote.url, "--base", "release")).toMatchObject({
+      reason: "base-missing",
+    });
+    expect(existsSync(registry)).toBe(false);
+
+    const remoteBefore = snapshot(remote.bare);
+    const added = await ok("repo", "add", remote.url, "--base", "develop");
+    expect(added.repository).toMatchObject({
+      baseBranch: "develop",
+      store: { initialized: false },
+    });
+    expect(existsSync(storeOf(home, "billing"))).toBe(false);
+    preserved(remoteBefore);
+    // The remote HEAD is never changed.
+    expect(git(remote.bare, "symbolic-ref", "HEAD")).toBe("refs/heads/master");
+
+    const saved = readJson(registry);
+    expect(await fail("repo", "set", "billing", "--base", "nope")).toMatchObject({
+      reason: "base-missing",
+    });
+    expect(readJson(registry)).toEqual(saved);
+    expect((await ok("repo", "set", "billing", "--base", "master")).repository.baseBranch).toBe(
+      "master"
+    );
+    expect(existsSync(storeOf(home, "billing"))).toBe(false);
+    // A per-ticket base still overrides the default.
+    await ok("repo", "set", "billing", "--base", "develop");
+    const hotfix = await ok("create", "HOT-1", "--repo", "billing", "--base", "master");
+    expect(hotfix.members[0]).toMatchObject({
+      base: "master",
+      baseCommit: git(remote.bare, "rev-parse", "master"),
+    });
+    expect((await ok("create", "DEV-1", "--repo", "billing")).members[0].base).toBe("develop");
+  });
+
+  it("reports an unreachable remote apart from a missing branch and keeps prior state", async () => {
+    const home = useHome();
+    const remote = createRemote("svc", { branches: ["develop"] });
+    await ok("repo", "add", remote.url, "--base", "main", "--tag", "api");
+    const registry = path.join(home, "repos.json");
+    const saved = readJson(registry);
+    renameSync(remote.bare, `${remote.bare}.away`);
+
+    const unreachable = await fail("repo", "set", "svc", "--base", "develop", "--add-tag", "x");
+    expect(unreachable).toMatchObject({ reason: "fetch-failed", retryable: true });
+    expect(unreachable.message).toContain("Could not reach the remote of svc");
+    expect(readJson(registry)).toEqual(saved);
+    expect(await fail("repo", "add", `${remote.url}-other`, "--base", "main")).toMatchObject({
+      reason: "fetch-failed",
+    });
+    expect(readJson(registry)).toEqual(saved);
+  });
+
+  it("never prints credentials that Git configuration adds to a remote URL", async () => {
+    useHome();
+    // Port 9 on loopback refuses at once; insteadOf injects credentials Git may echo.
+    process.env.GIT_CONFIG_COUNT = "1";
+    process.env.GIT_CONFIG_KEY_0 = "url.https://user:hunter2@127.0.0.1:9/.insteadOf";
+    process.env.GIT_CONFIG_VALUE_0 = "https://127.0.0.1:9/";
+    const error = await fail("repo", "add", "https://127.0.0.1:9/team/app.git", "--base", "main");
+    expect(error.reason).toBe("fetch-failed");
+    expect(JSON.stringify(error)).not.toContain("hunter2");
+  });
+
+  it("keeps tag edits, clearing, default-less and dry-run registration and offline create off the network", async () => {
+    const home = useHome();
+    const remote = createRemote("web", { branches: ["develop"] });
+    const other = createRemote("api");
+    await ok("repo", "add", remote.url, "--base", "develop");
+    await ok("create", "T-1", "--repo", "web");
+    // From here on the remotes cannot be reached; none of these commands may need them.
+    renameSync(remote.bare, `${remote.bare}.away`);
+    renameSync(other.bare, `${other.bare}.away`);
+
+    await ok("repo", "set", "web", "--add-tag", "frontend");
+    await ok("repo", "set", "web", "--base", "develop");
+    expect(
+      (await ok("repo", "add", other.url, "--base", "anything", "--dry-run")).repository
+    ).toMatchObject({ baseBranch: "anything" });
+    await ok("repo", "add", other.url, "--tag", "backend");
+    expect((await ok("create", "T-2", "--repo", "web", "--offline")).members[0].base).toBe(
+      "develop"
+    );
+    await ok("repo", "set", "web", "--clear-base");
+    expect(readJson(path.join(home, "repos.json")).repositories[0]).not.toHaveProperty(
+      "baseBranch"
+    );
+    // A normal online create still fetches, so it fails rather than falling back.
+    expect(await fail("create", "T-3", "--repo", "api")).toMatchObject({ reason: "fetch-failed" });
   });
 });

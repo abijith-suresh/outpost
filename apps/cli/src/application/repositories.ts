@@ -14,6 +14,7 @@ import { gitResult } from "../git.js";
 import { acquireHomeLock } from "../mutation-lock.js";
 import { isBranchName } from "../names.js";
 import { outpostError } from "../outpost-error.js";
+import { listRemoteBranches, verifyRemoteBranch } from "../remote-branches.js";
 import { canonicalRemote, discoverCloneRemote, parseRemoteUrl } from "../remote-url.js";
 import { inspectStore, storePath } from "../repository-store.js";
 import { listManifests } from "../workspace-manifest.js";
@@ -59,19 +60,36 @@ export type AddRepositoryRequest = {
   dryRun: boolean;
 };
 
-/** Registration records identity only: it never clones, fetches or depends on a source clone. */
-export function addRepository(request: AddRepositoryRequest) {
+/** Resolves a URL or clone path to the credential-free remote Outpost would register. */
+export function resolveRemote(source: string, remoteName: string | undefined) {
   return Effect.gen(function* () {
-    const url = yield* parseRemoteUrl(request.source);
-    if (url && request.remote !== undefined)
+    const url = yield* parseRemoteUrl(source);
+    if (url && remoteName !== undefined)
       return yield* Effect.fail(
         outpostError(
           "invalid-arguments",
           "--remote applies only when registering from a clone path."
         )
       );
-    const discovered = url ? undefined : yield* discoverCloneRemote(request.source, request.remote);
+    const discovered = url ? undefined : yield* discoverCloneRemote(source, remoteName);
     const remote = yield* canonicalRemote(url ?? (discovered as NonNullable<typeof discovered>));
+    const kind = discovered
+      ? { kind: "clone" as const, remote: discovered.remote }
+      : { kind: "url" as const };
+    return { remote, source: kind };
+  });
+}
+
+const remoteLabel = (id: string) => `the remote of ${id}`;
+
+/**
+ * Registration records identity and settings. It never clones or fetches. An explicit base
+ * that would be saved is first proven to be a live branch on the remote, outside the home lock;
+ * dry runs skip that check and never contact the remote.
+ */
+export function addRepository(request: AddRepositoryRequest) {
+  return Effect.gen(function* () {
+    const { remote, source } = yield* resolveRemote(request.source, request.remote);
     const id = request.id ?? remote.name.toLowerCase();
     yield* validateRepositoryId(id).pipe(
       Effect.mapError((error) =>
@@ -82,73 +100,89 @@ export function addRepository(request: AddRepositoryRequest) {
     );
     if (request.base !== undefined) yield* validateBranchName(request.base, "Base branch");
     yield* validateTags(request.tags);
-    const source = discovered
-      ? { kind: "clone" as const, remote: discovered.remote }
-      : { kind: "url" as const };
 
-    const register = Effect.gen(function* () {
-      const state = yield* loadState();
-      const keyOf = (candidate: Repository) =>
-        parseRemoteUrl(candidate.remoteUrl).pipe(
-          Effect.flatMap((parsed) => (parsed ? canonicalRemote(parsed) : Effect.succeed(parsed))),
-          Effect.map((parsed) => parsed?.key)
-        );
-      for (const existing of state.registry.repositories) {
-        const sameRemote = (yield* keyOf(existing)) === remote.key;
-        if (existing.id === id && sameRemote) {
-          const unchanged =
-            (request.base === undefined || request.base === existing.baseBranch) &&
-            request.tags.every((tag) => existing.tags.includes(tag));
-          if (!unchanged)
+    /** Every local check, against one read of the registry. Writes nothing. */
+    const plan = (state: State) =>
+      Effect.gen(function* () {
+        const keyOf = (candidate: Repository) =>
+          parseRemoteUrl(candidate.remoteUrl).pipe(
+            Effect.flatMap((parsed) => (parsed ? canonicalRemote(parsed) : Effect.succeed(parsed))),
+            Effect.map((parsed) => parsed?.key)
+          );
+        for (const existing of state.registry.repositories) {
+          const sameRemote = (yield* keyOf(existing)) === remote.key;
+          if (existing.id === id && sameRemote) {
+            const unchanged =
+              (request.base === undefined || request.base === existing.baseBranch) &&
+              request.tags.every((tag) => existing.tags.includes(tag));
+            if (!unchanged)
+              return yield* Effect.fail(
+                outpostError(
+                  "repo-exists",
+                  `${id} is already registered for this remote. Change its settings with outpost repo set ${id}.`
+                )
+              );
+            return { action: "already-registered" as const, record: existing };
+          }
+          if (existing.id === id)
             return yield* Effect.fail(
               outpostError(
                 "repo-exists",
-                `${id} is already registered for this remote. Change its settings with outpost repo set ${id}.`
+                `Repository id ${id} is already registered for a different remote.`
               )
             );
-          return {
-            action: "already-registered" as const,
-            source,
-            repository: yield* describeRepository(state, existing),
-          };
+          if (sameRemote)
+            return yield* Effect.fail(
+              outpostError("repo-exists", `This remote is already registered as ${existing.id}.`)
+            );
         }
-        if (existing.id === id)
-          return yield* Effect.fail(
-            outpostError(
-              "repo-exists",
-              `Repository id ${id} is already registered for a different remote.`
-            )
-          );
-        if (sameRemote)
-          return yield* Effect.fail(
-            outpostError("repo-exists", `This remote is already registered as ${existing.id}.`)
-          );
-      }
-      const record: Repository = {
-        id,
-        remoteUrl: remote.url,
-        ...(request.base !== undefined ? { baseBranch: request.base } : {}),
-        tags: [...request.tags],
-        addedAt: new Date().toISOString(),
-      };
-      // A store retained by an earlier registration is reused only for the same remote.
-      yield* inspectStore(state.home, record);
-      if (!request.dryRun)
-        yield* writeRegistry(state, {
-          ...state.registry,
-          repositories: [...state.registry.repositories, record],
-        });
-      return {
-        action: "registered" as const,
-        source,
-        repository: yield* describeRepository(state, record),
-      };
+        const record: Repository = {
+          id,
+          remoteUrl: remote.url,
+          ...(request.base !== undefined ? { baseBranch: request.base } : {}),
+          tags: [...request.tags],
+          addedAt: new Date().toISOString(),
+        };
+        // A store retained by an earlier registration is reused only for the same remote.
+        yield* inspectStore(state.home, record);
+        return { action: "registered" as const, record };
+      });
+    const finish = (state: State, planned: Effect.Success<ReturnType<typeof plan>>) =>
+      Effect.gen(function* () {
+        return {
+          action: planned.action,
+          source,
+          repository: yield* describeRepository(state, planned.record),
+          dryRun: request.dryRun,
+        };
+      });
+
+    const before = yield* loadState();
+    const preview = yield* plan(before);
+    if (request.dryRun) return yield* finish(before, preview);
+    let verified = false;
+    const verify = Effect.gen(function* () {
+      if (verified || request.base === undefined) return;
+      yield* verifyRemoteBranch(remote.url, request.base, remoteLabel(id));
+      verified = true;
     });
-    const home = (yield* loadState()).home;
-    const result = request.dryRun
-      ? yield* register
-      : yield* Effect.scoped(acquireHomeLock(home, "repo add").pipe(Effect.andThen(register)));
-    return { ...result, dryRun: request.dryRun };
+    if (preview.action === "registered") yield* verify;
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* acquireHomeLock(before.home, "repo add");
+        const state = yield* loadState();
+        const planned = yield* plan(state);
+        if (planned.action === "registered") {
+          // Only if the registry changed between the check and the lock: verify before writing.
+          yield* verify;
+          yield* writeRegistry(state, {
+            ...state.registry,
+            repositories: [...state.registry.repositories, planned.record],
+          });
+        }
+        return yield* finish(state, planned);
+      })
+    );
   });
 }
 
@@ -173,7 +207,11 @@ export type SetRepositoryRequest = {
   removeTags: readonly string[];
 };
 
-/** Changes defaults for future workspaces only. Existing workspaces keep their recorded bases. */
+/**
+ * Changes defaults for future workspaces only. Existing workspaces keep their recorded bases.
+ * A new or changed base is proven live on the remote before it is saved; tag changes and
+ * clearing the base never contact the remote.
+ */
 export function setRepository(request: SetRepositoryRequest) {
   return Effect.gen(function* () {
     if (request.base !== undefined && request.clearBase)
@@ -188,14 +226,26 @@ export function setRepository(request: SetRepositoryRequest) {
       return yield* Effect.fail(outpostError("invalid-arguments", "Nothing to change."));
     if (request.base !== undefined) yield* validateBranchName(request.base, "Base branch");
     yield* validateTags([...request.addTags, ...request.removeTags]);
-    const home = (yield* loadState()).home;
+    const base = request.base;
+    /** The remote URL a base was proven against, so a re-registered id is checked again. */
+    let verifiedFor: string | undefined;
+    const verify = (current: Repository) =>
+      Effect.gen(function* () {
+        if (base === undefined || base === current.baseBranch) return;
+        if (verifiedFor === current.remoteUrl) return;
+        yield* verifyRemoteBranch(current.remoteUrl, base, remoteLabel(current.id));
+        verifiedFor = current.remoteUrl;
+      });
+    const before = yield* loadState();
+    yield* verify(yield* findRepository(before, request.id));
     return yield* Effect.scoped(
       Effect.gen(function* () {
-        yield* acquireHomeLock(home, "repo set");
+        yield* acquireHomeLock(before.home, "repo set");
         const state = yield* loadState();
         const current = yield* findRepository(state, request.id);
+        yield* verify(current);
         const { baseBranch: _previous, ...rest } = current;
-        const baseBranch = request.clearBase ? undefined : (request.base ?? current.baseBranch);
+        const baseBranch = request.clearBase ? undefined : (base ?? current.baseBranch);
         const updated: Repository = {
           ...rest,
           ...(baseBranch !== undefined ? { baseBranch } : {}),
@@ -215,6 +265,25 @@ export function setRepository(request: SetRepositoryRequest) {
         return { repository: yield* describeRepository(state, updated) };
       })
     );
+  });
+}
+
+/**
+ * Lists the live branches of a remote that is not registered yet, for choosing a default base.
+ * Read-only: a clone path is only inspected for its remote URL.
+ */
+export function remoteBranchesForSource(source: string, remoteName: string | undefined) {
+  return Effect.gen(function* () {
+    const { remote } = yield* resolveRemote(source, remoteName);
+    return yield* listRemoteBranches(remote.url);
+  });
+}
+
+/** Lists the live branches of a registered repository's remote. Read-only. */
+export function remoteBranchesForRepository(id: string) {
+  return Effect.gen(function* () {
+    const repo = yield* findRepository(yield* loadState(), id);
+    return yield* listRemoteBranches(repo.remoteUrl, remoteLabel(repo.id));
   });
 }
 

@@ -8,6 +8,10 @@ See the [generated command reference](skills/outpost/references/commands.md) or 
 - **Registration** stores the repository id, a credential-free remote URL, an
   optional default base and tags. It never clones or fetches, and a clone path
   is only read once to find its remote. Id and URL collisions are refused.
+  A new or changed default base is saved only after the remote's branch list
+  shows it; an unreachable remote and a missing branch are reported apart and
+  leave the record unchanged. Tag edits, clearing the base and dry runs never
+  contact the remote.
 - **Stores.** The first create makes a bare store at `$OUTPOST_HOME/repos/<id>.git`,
   shared by every ticket. Outpost fetches only the base branch it needs into
   `refs/remotes/origin/<base>`, without tags. It never pushes.

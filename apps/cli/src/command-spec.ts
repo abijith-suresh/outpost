@@ -21,13 +21,17 @@ export interface CommandSpec {
   mutation: boolean;
   json: boolean;
   dryRun: boolean;
-  /** none: never contacts a remote. fetch: contacts remotes unless --offline or --dry-run. */
-  network: "none" | "fetch";
+  /**
+   * none: never contacts a remote. verify: reads a remote's branch list to check an explicit
+   * --base, never fetches and skips the check on --dry-run. fetch: contacts remotes unless
+   * --offline or --dry-run.
+   */
+  network: "none" | "verify" | "fetch";
   sideEffects: readonly string[];
 }
 
 /** Version of the machine contract, independent of the npm package version. */
-export const CONTRACT_VERSION = "6.0.0";
+export const CONTRACT_VERSION = "6.1.0";
 
 const option = (
   name: string,
@@ -129,17 +133,22 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
     ...base,
     path: ["repo", "add"],
     description:
-      "Register a repository by remote URL, or by a local clone whose remote URL is read; never clones or fetches",
+      "Register a repository by remote URL, or by a local clone whose remote URL is read; never clones or fetches, and checks that a --base exists on the remote",
     arguments: [argument("source", "https, ssh or file:// URL, or an existing clone path")],
     options: [
       valued("--id", "id", "Repository id (default: lowercase name from the URL)"),
       valued("--remote", "name", "Remote to read when the clone has several"),
-      valued("--base", "branch", "Default base branch (default: follow the remote HEAD)"),
+      valued(
+        "--base",
+        "branch",
+        "Default base branch; must exist on the remote (default: follow the remote HEAD)"
+      ),
       valued("--tag", "tag", "Tag", true),
       DRY_RUN,
     ],
     mutation: true,
     dryRun: true,
+    network: "verify",
     sideEffects: ["registry"],
   },
   {
@@ -154,12 +163,13 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
     description: "Change a repository's default base or tags for future workspaces",
     arguments: [argument("id", "Repository id")],
     options: [
-      valued("--base", "branch", "Default base branch"),
+      valued("--base", "branch", "Default base branch; a new one must exist on the remote"),
       option("--clear-base", "Follow the remote HEAD again"),
       valued("--add-tag", "tag", "Tag to add", true),
       valued("--remove-tag", "tag", "Tag to remove", true),
     ],
     mutation: true,
+    network: "verify",
     sideEffects: ["registry"],
   },
   {
