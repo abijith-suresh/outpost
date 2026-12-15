@@ -176,8 +176,10 @@ async function spawnManager(
       if (!ready && launcherExit === undefined) launcher.kill();
     } else if (launcherExit === undefined) {
       // The Windows launcher exits right after starting the manager. Wait for it, bounded, so
-      // this CLI never returns while it still holds the caller's inherited handles.
-      await Promise.race([launcherDone, delay(10_000)]);
+      // this CLI never returns while it still holds the caller's inherited handles. The bound
+      // is unreferenced: the running launcher keeps the process alive, and once it exits the
+      // timer must not hold an otherwise finished CLI open.
+      await Promise.race([launcherDone, delay(10_000, undefined, { ref: false })]);
       if (launcherExit === undefined) launcher.kill();
     }
     launcher.unref();
