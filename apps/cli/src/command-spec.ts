@@ -36,7 +36,7 @@ export interface CommandSpec {
 }
 
 /** Version of the machine contract, independent of the npm package version. */
-export const CONTRACT_VERSION = "6.3.0";
+export const CONTRACT_VERSION = "6.4.0";
 
 const option = (
   name: string,

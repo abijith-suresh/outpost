@@ -193,6 +193,7 @@ export function runUpdate(request: UpdateRequest) {
       updated: false,
       skillRefreshed: false,
       managerStopped,
+      reportedVersion: null,
       ...overrides,
     });
     const noteFailure = (processResult: CapturedProcess) => {
@@ -271,7 +272,7 @@ export function runUpdate(request: UpdateRequest) {
     });
     if ("error" in stopped) {
       yield* Console.error(
-        `outpost update: could not stop the Outpost UI cleanly (${stopped.error}). Stop it with Ctrl+C there, then run update again.`
+        `outpost update: could not stop the Outpost UI cleanly (${stopped.error}). Run outpost ui stop, then run update again.`
       );
       return result({
         to: target,
@@ -282,7 +283,7 @@ export function runUpdate(request: UpdateRequest) {
     }
     if (stopped.outcome === "finishing") {
       yield* Console.error(
-        "outpost update: the Outpost UI is still finishing an active action, so nothing was changed. Stop it with Ctrl+C there, then run update again when it has stopped."
+        "outpost update: the Outpost UI is still finishing an active action, so nothing was changed. Run outpost ui stop, then run update again when it has stopped."
       );
       return result({
         to: target,
@@ -318,7 +319,9 @@ export function runUpdate(request: UpdateRequest) {
             catch: () => new Error("manager relaunch failed"),
           }).pipe(Effect.catch(() => Effect.succeed(false)));
         }
-        const recoveryVersion = kind === "install" ? from : target;
+        const reportedLine = old.stdout.trim().split(/\r?\n/)[0]?.trim() ?? "";
+        const reportedVersion = answers && isValidVersion(reportedLine) ? reportedLine : null;
+        const recoveryVersion = kind === "verify" ? target : (reportedVersion ?? from);
         const headline =
           kind === "install"
             ? `npm install of ${target} failed`
@@ -333,6 +336,7 @@ export function runUpdate(request: UpdateRequest) {
         yield* Console.error(
           `outpost update: ${headline}. ${state} Recovery command: npm install -g ${PACKAGE_NAME}@${recoveryVersion}`
         );
+        return reportedVersion;
       });
 
     const installArgs = ["install", "-g", `${PACKAGE_NAME}@${target}`];
@@ -341,11 +345,12 @@ export function runUpdate(request: UpdateRequest) {
       : captured(() => runToolchainInherited("npm", installArgs, { timeoutMs: 600_000 }));
     if (install.exitCode !== 0) {
       if (asJson) yield* noteFailure(install);
-      yield* recoverAfterFailure("install");
+      const reportedVersion = yield* recoverAfterFailure("install");
       return result({
         to: target,
         updateAvailable,
         installMethod,
+        reportedVersion,
         code: "install-failed" satisfies UpdateCode,
       });
     }
@@ -375,12 +380,13 @@ export function runUpdate(request: UpdateRequest) {
     }
     if (!entryExists || verified.exitCode !== 0 || verifiedVersion !== target || !shimOk) {
       if (asJson && entryExists) yield* noteFailure(verified);
-      yield* recoverAfterFailure("verify");
+      const reportedVersion = yield* recoverAfterFailure("verify");
       return result({
         to: target,
         updateAvailable,
         installMethod,
         updated: true,
+        reportedVersion,
         code: "verify-failed" satisfies UpdateCode,
       });
     }

@@ -418,8 +418,8 @@ try {
     const skillUserHome = join(smokeRoot, "user-home");
     mkdirSync(skillHome, { recursive: true });
     mkdirSync(skillUserHome, { recursive: true });
-    // Seed the agent the user picked earlier; Codex reads ~/.agents/skills,
-    // so the non-interactive install stays deterministic with `-y --agent codex`.
+    // Seed a declined preference naming codex: declined agents are never
+    // replayed, so the bounded fallback (`--agent universal`) must be used.
     writeFileSync(
       join(skillHome, "preferences.json"),
       JSON.stringify({
@@ -441,7 +441,8 @@ try {
     const skillInstallOutput = JSON.parse(skillInstallResult.stdout);
     validateInstalled("skill install", skillInstallOutput);
     assert.equal(skillInstallOutput.data.installed, true);
-    assert.deepEqual(skillInstallOutput.data.agents, ["codex"]);
+    assert.equal(skillInstallOutput.data.agents[0], "universal");
+    assert.ok(!skillInstallOutput.data.agents.includes("codex"));
     assert.equal(skillInstallOutput.data.matchesBundled, true);
     const skillStatusResult = runInstalled(["skill", "status", "--json"], skillEnv);
     assertSuccess(skillStatusResult, "installed skill status");

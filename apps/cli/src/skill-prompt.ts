@@ -24,8 +24,10 @@ const EXCLUDED_COMMANDS = new Set(["skill", "update", "ui", "manage", "describe"
 export function isAgentEnvironment(environment: NodeJS.ProcessEnv): boolean {
   for (const key of Object.keys(environment)) {
     if (
+      key === "AI_AGENT" ||
       key === "CLAUDECODE" ||
-      key === "CLAUDE_CODE_ENTRYPOINT" ||
+      key === "CLAUDE_CODE" ||
+      key.startsWith("CLAUDE_CODE_") ||
       key === "CODEX" ||
       key.startsWith("CODEX_") ||
       key.startsWith("OPENCODE") ||
@@ -33,6 +35,11 @@ export function isAgentEnvironment(environment: NodeJS.ProcessEnv): boolean {
       key.startsWith("GEMINI_CLI_") ||
       key === "CURSOR_AGENT" ||
       key.startsWith("CURSOR_AGENT_") ||
+      key === "CURSOR_TRACE_ID" ||
+      key === "ANTIGRAVITY_AGENT" ||
+      key === "AUGMENT_AGENT" ||
+      key === "REPL_ID" ||
+      key.startsWith("COPILOT_") ||
       key.startsWith("AIDER_") ||
       key === "AIDER"
     )

@@ -1,4 +1,4 @@
-import { chmodSync } from "node:fs";
+import { chmodSync, rmSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -6,12 +6,18 @@ import * as Effect from "effect/Effect";
 import { describe, expect, it, vi } from "vitest";
 import { GUIDANCE_PATHS } from "../src/commands/guidance.ts";
 import {
+  boundedSkillAgents,
+  hostAgentId,
   installSkill,
+  parseSkillLockSnapshot,
   SKILL_INSTALL_BASE_FLAGS,
   SKILLS_CLI_VERSION,
+  sanitizeAgentIds,
   skillInstallArgs,
+  skillLockEntryChanged,
   skillLockPath,
   skillRemoveArgs,
+  UNIVERSAL_AGENT_ID,
 } from "../src/commands/skill.ts";
 import {
   compareVersions,
@@ -110,7 +116,8 @@ const fakeScriptLines = [
   "if (kind === 'npx') {",
   "  const exit = Number(process.env.FAKE_NPX_EXIT || 0);",
   "  if (exit !== 0) { console.error('npx failed'); process.exit(exit); }",
-  "  if (args.includes('add')) { const src = args[args.indexOf('add') + 1]; fs.cpSync(src, skillDir(), { recursive: true }); if (process.env.FAKE_NPX_LOCK_AGENTS) { const lockDir = process.env.XDG_STATE_HOME ? path.join(process.env.XDG_STATE_HOME, 'skills') : path.join(homeDir(), '.agents'); fs.mkdirSync(lockDir, { recursive: true }); fs.writeFileSync(path.join(lockDir, '.skill-lock.json'), JSON.stringify({ version: 3, skills: {}, lastSelectedAgents: JSON.parse(process.env.FAKE_NPX_LOCK_AGENTS) })); } }",
+  "  if (args.includes('add') && process.env.FAKE_NPX_CANCEL && process.env.FAKE_NPX_RESORT_LOCK) { const lockDir = process.env.XDG_STATE_HOME ? path.join(process.env.XDG_STATE_HOME, 'skills') : path.join(homeDir(), '.agents'); const lockPath = path.join(lockDir, '.skill-lock.json'); const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8')); const sorted = JSON.stringify(lock, (_, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : v, 2); fs.writeFileSync(lockPath, sorted); }",
+  "  if (args.includes('add') && !process.env.FAKE_NPX_CANCEL) { const src = args[args.indexOf('add') + 1]; fs.cpSync(src, skillDir(), { recursive: true }); const lockDir = process.env.XDG_STATE_HOME ? path.join(process.env.XDG_STATE_HOME, 'skills') : path.join(homeDir(), '.agents'); fs.mkdirSync(lockDir, { recursive: true }); const lockPath = path.join(lockDir, '.skill-lock.json'); let lock = { version: 3, skills: {} }; try { lock = JSON.parse(fs.readFileSync(lockPath, 'utf8')); } catch {} lock.skills = lock.skills || {}; lock.skills.outpost = { ...(lock.skills.outpost || {}), updatedAt: new Date().toISOString(), source: src }; if (process.env.FAKE_NPX_LOCK_AGENTS) lock.lastSelectedAgents = JSON.parse(process.env.FAKE_NPX_LOCK_AGENTS); fs.writeFileSync(lockPath, JSON.stringify(lock)); }",
   "  if (args.includes('remove')) { fs.rmSync(skillDir(), { recursive: true, force: true }); }",
   "  process.exit(0);",
   "}",
@@ -141,6 +148,24 @@ function installFakes(root: string) {
     }
   }
   const record = path.join(root, "record.ndjson");
+  // Deterministic agent selection: no host-agent env, lock under fake HOME.
+  delete process.env.XDG_STATE_HOME;
+  for (const key of Object.keys(process.env))
+    if (
+      key === "AI_AGENT" ||
+      key === "CLAUDECODE" ||
+      key.startsWith("CLAUDE_CODE") ||
+      key.startsWith("CODEX") ||
+      key.startsWith("OPENCODE") ||
+      key.startsWith("COPILOT_") ||
+      key === "GEMINI_CLI" ||
+      key.startsWith("CURSOR_") ||
+      key.startsWith("AIDER_") ||
+      key === "ANTIGRAVITY_AGENT" ||
+      key === "AUGMENT_AGENT" ||
+      key === "REPL_ID"
+    )
+      delete process.env[key];
   process.env.PATH = `${bin}${path.delimiter}${process.env.PATH ?? ""}`;
   process.env.FAKE_RECORD = record;
   const userHome = path.join(root, "user-home");
@@ -202,11 +227,20 @@ describe("first-run prompt gating", () => {
   it("skips the prompt inside coding-agent environments, even behind a PTY", () => {
     for (const env of [
       { CLAUDECODE: "1" },
+      { CLAUDE_CODE: "1" },
       { CLAUDE_CODE_ENTRYPOINT: "cli" },
       { CODEX_THREAD_ID: "x" },
       { OPENCODE: "1" },
+      { AI_AGENT: "opencode" },
+      { COPILOT_MODEL: "x" },
+      { COPILOT_ALLOW_ALL: "1" },
+      { COPILOT_GITHUB_TOKEN: "x" },
       { GEMINI_CLI: "1" },
       { CURSOR_AGENT: "1" },
+      { CURSOR_TRACE_ID: "x" },
+      { ANTIGRAVITY_AGENT: "1" },
+      { AUGMENT_AGENT: "1" },
+      { REPL_ID: "x" },
       { AIDER_MODEL: "x" },
     ]) {
       expect(isAgentEnvironment(env), JSON.stringify(env)).toBe(true);
@@ -320,7 +354,15 @@ describe("version, channel and install-detection helpers", () => {
         exists: noCli,
       })
     ).toThrow("unsafe argument");
-    expect(isSafeShellArgument("C:\\Users\\John Doe\\skill dir")).toBe(true);
+    expect(isSafeShellArgument("C:\\Users\\John Doe\\skill dir")).toBe(false);
+    expect(() =>
+      toolchainInvocation("npm", ["C:\\Users\\John Doe\\pkg"], {
+        platform: "win32",
+        execPath: "C:\\nodejs\\node.exe",
+        env: winEnv,
+        exists: noCli,
+      })
+    ).toThrow("unsafe argument");
     expect(() => assertSafeShellArguments("npx", ["a&b"])).toThrow("unsafe argument");
     expect(
       toolchainInvocation("npm", ["view", "x"], {
@@ -332,6 +374,18 @@ describe("version, channel and install-detection helpers", () => {
     ).toEqual({ command: "npm", args: ["view", "x"], shell: false });
     expect(binaryInvocation("C:\\tools\\outpost.cmd", ["--version"], "win32").shell).toBe(true);
     expect(binaryInvocation("/opt/bin/outpost", ["--version"], "linux").shell).toBe(false);
+  });
+
+  it("compares lock entries ignoring key order but detecting real changes", () => {
+    const reversed =
+      '{"version":3,"skills":{"outpost":{"updatedAt":"2026-01-01T00:00:00.000Z","source":"/old","installedAt":"2026-01-01T00:00:00.000Z"}}}';
+    const resorted =
+      '{"skills":{"outpost":{"installedAt":"2026-01-01T00:00:00.000Z","source":"/old","updatedAt":"2026-01-01T00:00:00.000Z"}},"version":3}';
+    const changed =
+      '{"skills":{"outpost":{"installedAt":"2026-01-01T00:00:00.000Z","source":"/old","updatedAt":"2026-02-01T00:00:00.000Z"}},"version":3}';
+    const before = parseSkillLockSnapshot(reversed);
+    expect(skillLockEntryChanged(before, parseSkillLockSnapshot(resorted))).toBe(false);
+    expect(skillLockEntryChanged(before, parseSkillLockSnapshot(changed))).toBe(true);
   });
 
   it("resolves the Skills CLI lock path like skills@1.11.0", () => {
@@ -377,7 +431,8 @@ describe("version, channel and install-detection helpers", () => {
   it("pins the exact skills CLI flags for install and remove", () => {
     expect(SKILLS_CLI_VERSION).toBe("1.11.0");
     expect(SKILL_INSTALL_BASE_FLAGS).toEqual(["-g", "--skill", "*", "--copy", "--no-telemetry"]);
-    // Non-interactive with no stored agents: base + -y, and never `--agent *`.
+    // Non-interactive defaults to the bounded universal target, never bare
+    // `-y` and never `--agent *`.
     expect(skillInstallArgs()).toEqual([
       "--yes",
       "skills@1.11.0",
@@ -388,8 +443,38 @@ describe("version, channel and install-detection helpers", () => {
       "*",
       "--copy",
       "--no-telemetry",
+      "--agent",
+      "universal",
       "-y",
     ]);
+    expect(UNIVERSAL_AGENT_ID).toBe("universal");
+    expect(boundedSkillAgents(null, {})).toEqual(["universal"]);
+    expect(boundedSkillAgents(null, { CODEX_THREAD_ID: "x" })).toEqual(["universal", "codex"]);
+    expect(hostAgentId({ CLAUDECODE: "1" })).toBe("claude-code");
+    expect(hostAgentId({ CLAUDE_CODE_ENTRYPOINT: "cli" })).toBe("claude-code");
+    expect(hostAgentId({ OPENCODE: "1" })).toBe("opencode");
+    expect(hostAgentId({ AI_AGENT: "opencode" })).toBe("opencode");
+    expect(hostAgentId({ COPILOT_MODEL: "x" })).toBe("github-copilot");
+    expect(hostAgentId({})).toBeUndefined();
+    expect(
+      sanitizeAgentIds(["codex", "codex", "Bad_Agent", "-bad", "0bad", "claude-code"])
+    ).toEqual(["codex", "0bad", "claude-code"]);
+    // Declined preferences are never replayed; installed ones replay plus universal.
+    expect(
+      boundedSkillAgents({ choice: "declined", version, at: "t", agents: ["codex"] }, {})
+    ).toEqual(["universal"]);
+    expect(
+      boundedSkillAgents({ choice: "installed", version, at: "t", agents: ["codex"] }, {})
+    ).toEqual(["codex", "universal"]);
+    for (const env of [{}, { CODEX_THREAD_ID: "x" }, { CLAUDECODE: "1" }]) {
+      const args = skillInstallArgs(GUIDANCE_PATHS.skillDirectory, {
+        interactive: false,
+        agents: boundedSkillAgents(null, env),
+      });
+      expect(args.join(" ")).not.toContain("--agent *");
+      expect(args).toContain("-y");
+      expect(args.indexOf("--agent")).toBeLessThan(args.indexOf("-y"));
+    }
     // Non-interactive with stored agents passes each picked agent.
     expect(
       skillInstallArgs(GUIDANCE_PATHS.skillDirectory, {
@@ -483,7 +568,7 @@ describe("skill install, status and remove", () => {
       exitCode: 0,
     });
     const stored = readJson(path.join(home, "preferences.json")).skill;
-    expect(stored).toMatchObject({ choice: "installed", version, agents: [] });
+    expect(stored).toMatchObject({ choice: "installed", version, agents: ["universal"] });
     expect(typeof stored.at).toBe("string");
     expect(existsSync(path.join(home, "config.json"))).toBe(false);
     expect(existsSync(path.join(fakes.userHome, ".agents", "skills", "outpost", "SKILL.md"))).toBe(
@@ -495,7 +580,7 @@ describe("skill install, status and remove", () => {
       installed: true,
       installedVersion: version,
       choice: "installed",
-      agents: [],
+      agents: ["universal"],
       matchesBundled: true,
       preference: stored,
     });
@@ -528,33 +613,79 @@ describe("skill install, status and remove", () => {
     ]);
   });
 
-  it("passes stored agents to a non-interactive install and keeps them", async () => {
+  it("never replays a declined preference's agents; replays installed picks plus universal", async () => {
     const root = createTempDir();
     const fakes = installFakes(root);
     const home = useHome();
     mkdirSync(home, { recursive: true });
-    writeFileSync(
-      path.join(home, "preferences.json"),
-      JSON.stringify({
-        skill: { choice: "declined", version, at: "2026-01-01T00:00:00.000Z", agents: ["codex"] },
-      })
-    );
-    const installed = await ok("skill", "install");
-    expect(installed).toMatchObject({ installed: true, agents: ["codex"] });
-    expect(fakes.calls()).toEqual([
+    const seed = (choice: string, agents: string[]) =>
+      writeFileSync(
+        path.join(home, "preferences.json"),
+        JSON.stringify({ skill: { choice, version, at: "2026-01-01T00:00:00.000Z", agents } })
+      );
+    seed("declined", ["codex"]);
+    expect(await ok("skill", "install")).toMatchObject({ installed: true, agents: ["universal"] });
+    seed("installed", ["codex"]);
+    expect(await ok("skill", "install")).toMatchObject({
+      installed: true,
+      agents: ["codex", "universal"],
+    });
+    expect(fakes.calls().filter((call) => call.kind === "npx")).toEqual([
       {
         kind: "npx",
         args: [
           ...skillInstallArgs(GUIDANCE_PATHS.skillDirectory, {
             interactive: false,
-            agents: ["codex"],
+            agents: ["universal"],
+          }),
+        ],
+      },
+      {
+        kind: "npx",
+        args: [
+          ...skillInstallArgs(GUIDANCE_PATHS.skillDirectory, {
+            interactive: false,
+            agents: ["codex", "universal"],
           }),
         ],
       },
     ]);
     expect(readJson(path.join(home, "preferences.json")).skill).toMatchObject({
       choice: "installed",
-      agents: ["codex"],
+      agents: ["codex", "universal"],
+    });
+  });
+
+  it("a cancelled picker installs landed nothing: fails and stores nothing", async () => {
+    const root = createTempDir();
+    installFakes(root);
+    const home = useHome();
+    process.env.FAKE_NPX_CANCEL = "1";
+    expect(await fail("skill", "install")).toMatchObject({
+      code: "GUIDANCE_FAILED",
+      reason: "operation-failed",
+    });
+    expect(existsSync(path.join(home, "preferences.json"))).toBe(false);
+    expect(await ok("skill", "status")).toMatchObject({ installed: false, choice: null });
+  });
+
+  it("stores no agents when the lock's lastSelectedAgents did not change", async () => {
+    const root = createTempDir();
+    const fakes = installFakes(root);
+    const home = useHome();
+    const agentsDir = path.join(fakes.userHome, ".agents");
+    mkdirSync(agentsDir, { recursive: true });
+    writeFileSync(
+      path.join(agentsDir, ".skill-lock.json"),
+      JSON.stringify({ version: 3, skills: {}, lastSelectedAgents: ["codex"] })
+    );
+    const data = await Effect.runPromise(
+      installSkill(version, { interactive: true, home }).pipe(Effect.provide(NodeServices.layer))
+    );
+    expect(data).toMatchObject({ installed: true, agents: [] });
+    expect(readJson(path.join(home, "preferences.json")).skill).toMatchObject({
+      choice: "installed",
+      agents: [],
     });
   });
 
@@ -580,6 +711,46 @@ describe("skill install, status and remove", () => {
     });
   });
 
+  it("a re-sorted but unchanged lock entry after confirm-cancel is not landed", async () => {
+    const root = createTempDir();
+    const fakes = installFakes(root);
+    const home = useHome();
+    const agentsDir = path.join(fakes.userHome, ".agents");
+    mkdirSync(agentsDir, { recursive: true });
+    // Pre-existing entry with reversed keys, as written by skills ≤1.9.
+    writeFileSync(
+      path.join(agentsDir, ".skill-lock.json"),
+      '{"version":3,"skills":{"outpost":{"updatedAt":"2026-01-01T00:00:00.000Z","source":"/old","installedAt":"2026-01-01T00:00:00.000Z"}},"lastSelectedAgents":["codex"]}\n'
+    );
+    process.env.FAKE_NPX_CANCEL = "1";
+    process.env.FAKE_NPX_RESORT_LOCK = "1";
+    await expect(
+      Effect.runPromise(
+        installSkill(version, { interactive: true, home }).pipe(Effect.provide(NodeServices.layer))
+      )
+    ).rejects.toThrowError(/cancelled/);
+    expect(existsSync(path.join(home, "preferences.json"))).toBe(false);
+  });
+
+  it("a new updatedAt in the lock entry still counts as landed", async () => {
+    const root = createTempDir();
+    const fakes = installFakes(root);
+    const home = useHome();
+    const agentsDir = path.join(fakes.userHome, ".agents");
+    mkdirSync(agentsDir, { recursive: true });
+    writeFileSync(
+      path.join(agentsDir, ".skill-lock.json"),
+      '{"version":3,"skills":{"outpost":{"updatedAt":"2026-01-01T00:00:00.000Z","source":"/old","installedAt":"2026-01-01T00:00:00.000Z"}},"lastSelectedAgents":["codex"]}\n'
+    );
+    const data = await Effect.runPromise(
+      installSkill(version, { interactive: true, home }).pipe(Effect.provide(NodeServices.layer))
+    );
+    expect(data).toMatchObject({ installed: true, agents: [] });
+    expect(readJson(path.join(home, "preferences.json")).skill).toMatchObject({
+      choice: "installed",
+    });
+  });
+
   it("does not trust the preference when the canonical copy is gone or stale", async () => {
     const root = createTempDir();
     const fakes = installFakes(root);
@@ -588,6 +759,15 @@ describe("skill install, status and remove", () => {
     writeFileSync(path.join(fakes.userHome, ".agents", "skills", "outpost", "SKILL.md"), "stale");
     expect(await ok("skill", "status")).toMatchObject({
       installed: true,
+      matchesBundled: false,
+    });
+    rmSync(path.join(fakes.userHome, ".agents", "skills", "outpost"), {
+      recursive: true,
+      force: true,
+    });
+    expect(await ok("skill", "status")).toMatchObject({
+      installed: false,
+      installedVersion: null,
       matchesBundled: false,
     });
   });
@@ -630,6 +810,7 @@ describe("outpost update", () => {
       updated: false,
       skillRefreshed: false,
       managerStopped: false,
+      reportedVersion: null,
       code: "no-stable-release",
     });
     validateAgainstSchema("update", { ok: false, command: "update", data, exitCode: 1 });
@@ -656,6 +837,21 @@ describe("outpost update", () => {
       to: "0.0.1",
     });
     expect(fakes.calls().filter((call) => call.args[0] === "install")).toEqual([]);
+  });
+
+  it("an explicit-downgrade --check headline says channel switch, not update available", async () => {
+    const root = createTempDir();
+    installFakes(root);
+    useHome();
+    process.env.FAKE_NPM_VIEW = "0.0.1";
+    process.env.FAKE_NPM_ROOT = path.join(root, "global", "node_modules");
+    const out = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    out.mockClear();
+    expect(await runCli(["update", "--check", "--channel", "dev"])).toBe(0);
+    const text = out.mock.calls.map((call) => String(call[0])).join("\n");
+    expect(text).toContain("Channel switch available");
+    expect(text).not.toContain("Update available:");
   });
 
   it("--check reports without touching install state, for any install method", async () => {
@@ -755,6 +951,7 @@ describe("outpost update", () => {
       updated: true,
       skillRefreshed: true,
       managerStopped: false,
+      reportedVersion: null,
     });
     const calls = fakes.calls();
     expect(calls).toContainEqual({
@@ -820,14 +1017,19 @@ describe("outpost update", () => {
     });
   });
 
-  it("install-failed reports the recovery command for the previous version", async () => {
+  it("install-failed recovery targets the version the entry actually reports", async () => {
     const fixture = updateFixture();
     process.env.FAKE_NPM_INSTALL_EXIT = "1";
     const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const data = await runFixtureUpdate(fixture);
-    expect(data).toMatchObject({ code: "install-failed", updated: false, to: newerVersion });
+    expect(data).toMatchObject({
+      code: "install-failed",
+      updated: false,
+      to: newerVersion,
+      reportedVersion: newerVersion,
+    });
     expect(err.mock.calls.map((call) => String(call[0])).join("\n")).toContain(
-      `Recovery command: npm install -g ${PACKAGE_NAME}@${version}`
+      `Recovery command: npm install -g ${PACKAGE_NAME}@${newerVersion}`
     );
   });
 
@@ -877,7 +1079,7 @@ describe("outpost update", () => {
     );
     expect(data).toMatchObject({ updated: false, code: "manager-stop-failed", to: newerVersion });
     expect(err.mock.calls.map((call) => String(call[0])).join("\n")).toContain(
-      "Stop it with Ctrl+C there, then run update again"
+      "Run outpost ui stop, then run update again"
     );
   });
 });

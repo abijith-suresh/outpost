@@ -269,6 +269,7 @@ export const ResultSchemas = {
     updated: Schema.Boolean,
     skillRefreshed: Schema.Boolean,
     managerStopped: Schema.Boolean,
+    reportedVersion: nullableString,
     code: Schema.optional(
       Schema.Literals([
         "no-stable-release",
