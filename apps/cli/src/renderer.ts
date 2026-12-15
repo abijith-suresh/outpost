@@ -1,7 +1,7 @@
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
-import { compareVersions } from "./commands/update.js";
 import type { CommandOutput, JsonErrorEnvelope } from "./types.js";
+import { compareVersions } from "./version.js";
 
 export function jsonErrorEnvelope(
   command: string | null,

@@ -16,6 +16,7 @@ import {
 } from "../npm-process.js";
 import { outpostError } from "../outpost-error.js";
 import type { ResultData } from "../result-schemas.js";
+import { compareVersions } from "../version.js";
 
 export const PACKAGE_NAME = "@abijith-suresh/outpost";
 export const BINARY_NAME = "outpost";
@@ -42,53 +43,11 @@ export function isPlaceholderVersion(version: string): boolean {
 export const STRICT_SEMVER =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?$/;
 
-type ParsedVersion = { core: number[]; prerelease: string[] };
-
-function parseVersion(version: string): ParsedVersion | undefined {
-  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(
-    version.trim()
-  );
-  if (!match) return undefined;
-  return {
-    core: [Number(match[1]), Number(match[2]), Number(match[3])],
-    prerelease: match[4] ? match[4].split(".") : [],
-  };
-}
-
 export function isValidVersion(version: string): boolean {
   return STRICT_SEMVER.test(version);
 }
 
-/** Semver precedence: core first, then prerelease identifiers, build metadata ignored. */
-export function compareVersions(a: string, b: string): number {
-  const left = parseVersion(a);
-  const right = parseVersion(b);
-  if (!left || !right) return a < b ? -1 : a > b ? 1 : 0;
-  for (let index = 0; index < 3; index++) {
-    const diff = (left.core[index] ?? 0) - (right.core[index] ?? 0);
-    if (diff !== 0) return diff;
-  }
-  if (left.prerelease.length === 0 && right.prerelease.length === 0) return 0;
-  if (left.prerelease.length === 0) return 1;
-  if (right.prerelease.length === 0) return -1;
-  for (let index = 0; index < Math.max(left.prerelease.length, right.prerelease.length); index++) {
-    const x = left.prerelease[index];
-    const y = right.prerelease[index];
-    if (x === undefined) return -1;
-    if (y === undefined) return 1;
-    const xNumeric = /^\d+$/.test(x);
-    const yNumeric = /^\d+$/.test(y);
-    if (xNumeric && yNumeric) {
-      const diff = Number(x) - Number(y);
-      if (diff !== 0) return diff;
-    } else if (xNumeric !== yNumeric) {
-      return xNumeric ? -1 : 1;
-    } else if (x !== y) {
-      return x < y ? -1 : 1;
-    }
-  }
-  return 0;
-}
+export { compareVersions } from "../version.js";
 
 function pathApi(platform: NodeJS.Platform) {
   return platform === "win32" ? path.win32 : path.posix;
