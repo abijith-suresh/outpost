@@ -7,18 +7,12 @@ import { COMMIT_HASH, isBranchName } from "./names.js";
 import { outpostError } from "./outpost-error.js";
 import { validateTransport } from "./repository-store.js";
 
-/** Removes credentials Git may print from a rewritten URL (for example via insteadOf). */
-function redact(text: string) {
-  return text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@'"]+@/gi, "$1");
-}
-
-/** The first line of Git's stderr, for one short, actionable message. */
 function gitReason(stderr: string) {
   const line = stderr
     .split("\n")
     .map((part) => part.trim())
     .find(Boolean);
-  return line ? redact(line.replace(/^fatal:\s*/, "")).slice(0, 300) : "Git gave no reason";
+  return line ? line.replace(/^fatal:\s*/, "").slice(0, 300) : "Git gave no reason";
 }
 
 /**
@@ -83,7 +77,7 @@ export function listRemoteBranches(remoteUrl: string, label = "the remote") {
  * Proves `branch` is a live head on the remote right now. A remote that cannot be reached
  * fails with fetch-failed; a reachable remote without the branch fails with base-missing.
  */
-export function verifyRemoteBranch(remoteUrl: string, branch: string, label = "the remote") {
+export function verifyRemoteBranch(remoteUrl: string, branch: string, label: string) {
   return Effect.gen(function* () {
     const ref = `refs/heads/${branch}`;
     const result = yield* lsRemote(

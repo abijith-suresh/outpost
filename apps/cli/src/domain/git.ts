@@ -1,32 +1,32 @@
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import type { Changes } from "../protocol.js";
-import { commandResult, gitCommand } from "./child-process.js";
+import { type GitOptions, runGit } from "./child-process.js";
 import { COMMIT_HASH } from "./names.js";
 import { outpostError } from "./outpost-error.js";
 
-type GitOptions = {
-  maxOutputBytes?: number;
-  /** Extra variables for this Git child only, layered over the defaults of gitCommand. */
-  env?: Readonly<Record<string, string>>;
-};
+// An insteadOf rewrite can add credentials to a URL that was safe at registration.
+function redact(text: string) {
+  return text.replace(/:\/\/[^\s/]+@/g, "://");
+}
 
-/** Runs system Git in `cwd`. Nonzero exits are returned, never thrown. */
 export function gitResult(cwd: string, args: ReadonlyArray<string>, options: GitOptions = {}) {
-  return commandResult(gitCommand("-C", cwd, ...args), options).pipe(
+  return runGit(["-C", cwd, ...args], options).pipe(
     Effect.map((result) => ({
       exitCode: Number(result.exitCode),
       stdout: result.stdout.text,
       stdoutTruncated: result.stdout.truncated,
-      stderr: result.stderr.text.trim().slice(0, 2000),
+      // A truncated URL may end before the @ that identifies its credentials.
+      stderr: result.stderr.truncated
+        ? "Git stderr exceeded the output limit."
+        : redact(result.stderr.text).trim().slice(0, 2000),
     })),
     Effect.mapError((error) =>
-      outpostError("operation-failed", `git ${args[0] ?? ""} could not run: ${error.message}`)
+      outpostError("operation-failed", `git ${args[0]} could not run: ${redact(error.message)}`)
     )
   );
 }
 
-/** Runs Git and returns stdout, failing with `reason` on a nonzero exit or truncated output. */
 export function git(
   cwd: string,
   args: ReadonlyArray<string>,
@@ -39,12 +39,12 @@ export function git(
       return yield* Effect.fail(
         outpostError(
           reason,
-          `git ${args.join(" ")} failed: ${result.stderr || `exit ${result.exitCode}`}`
+          `git ${args[0]} failed (exit status ${result.exitCode}): ${result.stderr}`
         )
       );
     if (result.stdoutTruncated)
       return yield* Effect.fail(
-        outpostError("operation-failed", `git ${args[0]} output was too large.`)
+        outpostError("operation-failed", `git ${args[0]} exceeded the output limit.`)
       );
     return result.stdout;
   });

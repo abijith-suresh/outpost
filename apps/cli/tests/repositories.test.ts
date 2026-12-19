@@ -335,9 +335,21 @@ describe("default base verification", () => {
     process.env.GIT_CONFIG_COUNT = "1";
     process.env.GIT_CONFIG_KEY_0 = "url.https://user:hunter2@127.0.0.1:9/.insteadOf";
     process.env.GIT_CONFIG_VALUE_0 = "https://127.0.0.1:9/";
-    const error = await fail("repo", "add", "https://127.0.0.1:9/team/app.git", "--base", "main");
-    expect(error.reason).toBe("fetch-failed");
-    expect(JSON.stringify(error)).not.toContain("hunter2");
+    const url = "https://127.0.0.1:9/team/app.git";
+    const registration = await fail("repo", "add", url, "--base", "main");
+    expect(registration.reason).toBe("fetch-failed");
+    expect(JSON.stringify(registration)).not.toContain("hunter2");
+
+    await ok("repo", "add", url);
+    // Trace output includes the rewritten URL even when Git hides it in the fatal message.
+    process.env.GIT_TRACE = "1";
+    for (const base of [[], ["--base", "main"]]) {
+      const error = await fail("create", "T-1", "--repo", "app", ...base);
+      expect(error.reason).toBe("fetch-failed");
+      expect(error.message).toContain(base.length ? "Fetching main" : "default branch");
+      expect(error.message).toContain("127.0.0.1:9");
+      expect(JSON.stringify(error)).not.toContain("hunter2");
+    }
   });
 
   it("keeps tag edits, clearing, default-less and dry-run registration and offline create off the network", async () => {
