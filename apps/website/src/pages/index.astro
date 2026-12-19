@@ -52,7 +52,7 @@ const agentPoints = [
   },
   {
     title: "Agents can drive it",
-    body: "Workspace and repo commands answer in JSON, and Outpost ships a skill (locate it with outpost skill path) that teaches agents to use them.",
+    body: "Commands answer in JSON, and the Outpost skill teaches agents when to use them and when to ask you first.",
   },
 ];
 
@@ -70,8 +70,8 @@ const promises = [
     body: "Every new workspace fetches its base first. If that fails, it stops instead of using stale refs.",
   },
   {
-    title: "Nothing in the background",
-    body: "No account, no server, no daemon. Plain Git on your machine.",
+    title: "Everything stays local",
+    body: "No account and no installed service. One small background process on your machine runs plain Git, and exits after 30 idle minutes.",
   },
 ];
 ---
@@ -165,25 +165,27 @@ const promises = [
         <figcaption>PROJ-123/AGENTS.md</figcaption>
         <pre tabindex="0"><span class="h"># Outpost Workspace</span>
 
-This directory coordinates one ticket workspace.
+This directory holds one ticket workspace.
 It is not a Git repository.
 
 <span class="h">## Working Rules</span>
 
 - Each listed child directory is an independent
   Git worktree.
-- Run Git, build, test, and commit commands
+- Run Git, build, test and commit commands
   inside the relevant worktree.
 
 <span class="h">## Workspace</span>
 
     <span class="k">ticket:</span> "PROJ-123"
-    <span class="k">expectedBranch:</span> "feat/PROJ-123"
+    <span class="k">branch:</span> "feat/PROJ-123"
 
-<span class="h">### Repository 1</span>
+<span class="h">## Repositories</span>
 
-    <span class="k">name:</span> "api"
-    <span class="k">worktree:</span> "./api"</pre>
+<span class="h">### api</span>
+
+    <span class="k">worktree:</span> "./api"
+    <span class="k">base:</span> "origin/main"</pre>
       </figure>
     </div>
   </section>
@@ -203,8 +205,8 @@ It is not a Git repository.
         }
       </ul>
       <pre class="refusal" data-reveal tabindex="0"><span class="t-prompt">$</span> outpost remove PROJ-123
-Blocked removing PROJ-123 at ~/.outpost/worktrees/PROJ-123
-  blocked (web): ~/.outpost/worktrees/PROJ-123/web has 2 unstaged entries. Removing them needs --force after the user approves.</pre>
+PROJ-123: blocked at ~/.outpost/worktrees/PROJ-123
+  blocked: ~/.outpost/worktrees/PROJ-123/web has 2 unstaged entries. Removing them needs --force after the user approves.</pre>
     </div>
   </section>
 
@@ -237,6 +239,7 @@ Blocked removing PROJ-123 at ~/.outpost/worktrees/PROJ-123
       <div data-reveal>
         <h2 id="start-title">Get started</h2>
         <Install />
+        <p class="install-note">Prefer a browser? Run <code>outpost ui --open</code>.</p>
       </div>
       <pre class="quickstart" data-reveal style="--i:1" tabindex="0" aria-label="First-run commands"><span class="t-dim"># once</span>
 <span class="t-prompt">$</span> outpost repo add ~/code/api

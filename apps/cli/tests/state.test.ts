@@ -1,6 +1,6 @@
-import { renameSync, symlinkSync } from "node:fs";
+import { readdirSync, renameSync, symlinkSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import type { Manifest } from "../src/workspace-manifest.ts";
+import type { Manifest } from "../src/domain/workspace-manifest.ts";
 import {
   cli,
   createRemote,
@@ -13,21 +13,18 @@ import {
   path,
   preserved,
   readJson,
-  setupAfterEach,
   snapshot,
   storeOf,
   useHome,
   writeFileSync,
 } from "./helpers.ts";
 
-setupAfterEach();
-
 describe("persisted state", () => {
   it("creates versioned state only on the first change", async () => {
     const home = useHome();
     expect(await ok("list")).toEqual({ workspaces: [] });
     expect((await ok("config", "show")).initialized).toBe(false);
-    expect(existsSync(home)).toBe(false);
+    expect(readdirSync(home)).toEqual([".daemon"]);
     await ok("repo", "add", createRemote("svc").url);
     expect(readJson(path.join(home, "repos.json")).version).toBe(5);
     expect(existsSync(path.join(home, "config.json"))).toBe(false);
@@ -57,7 +54,9 @@ describe("persisted state", () => {
       expect(await fail(...args), args.join(" ")).toMatchObject({ reason: "unsupported-state" });
     expect((await partial("doctor")).status).toBe("unsupported");
     preserved(before);
-    expect(Object.keys(snapshot(home))).toEqual(Object.keys(before));
+    expect(
+      Object.keys(snapshot(home)).filter((file) => !file.startsWith(path.join(home, ".daemon")))
+    ).toEqual(Object.keys(before));
   });
 
   it("reports and preserves unsupported workspace records", async () => {
@@ -143,6 +142,8 @@ describe("persisted state", () => {
     expect(set.trustedWorktreesRoots).toEqual([path.join(home, "worktrees"), next]);
     expect((await ok("create", "T-2", "--repo", "svc")).path).toBe(path.join(next, "T-2"));
     expect((await ok("status", "T-1")).path).toBe(path.join(home, "worktrees", "T-1"));
+    const inside = path.join(next, "T-1", "svc", "inner");
+    expect((await fail("config", "set", "worktreesRoot", inside)).reason).toBe("invalid-arguments");
     expect(await fail("config", "set", "worktreesRoot", "relative")).toMatchObject({
       reason: "invalid-arguments",
     });

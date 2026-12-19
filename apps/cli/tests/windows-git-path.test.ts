@@ -11,14 +11,12 @@ import {
   validateWindowsGitPath,
   validateWindowsGitPathLength,
   validateWindowsWorktreePlan,
-} from "../src/windows-git-path.ts";
-import { createTempDir, mkdirSync, path, setupAfterEach, writeFileSync } from "./helpers.ts";
+} from "../src/domain/windows-git-path.ts";
+import { createTempDir, mkdirSync, path, writeFileSync } from "./helpers.ts";
 
-setupAfterEach();
 const run = <A, E>(effect: Effect.Effect<A, E, never>) => Effect.runPromise(Effect.exit(effect));
-const provided = <A, E>(
-  effect: Effect.Effect<A, E, import("effect/FileSystem").FileSystem | import("effect/Path").Path>
-) => run(effect.pipe(Effect.provide(NodeServices.layer)));
+const provided = <A, E>(effect: Effect.Effect<A, E, import("effect/FileSystem").FileSystem>) =>
+  run(effect.pipe(Effect.provide(NodeServices.layer)));
 function rejection(exit: Exit.Exit<unknown, unknown>, ...messages: string[]) {
   expect(Exit.isFailure(exit)).toBe(true);
   if (Exit.isFailure(exit))
@@ -87,6 +85,16 @@ describe("bounded Windows Git paths", () => {
       "administrative-directory",
       "maximum 243"
     );
+  });
+
+  it("budgets the temporary directory only when the store needs initialization", async () => {
+    const outer = createTempDir();
+    const parent = path.join(outer, "x".repeat(213 - Buffer.byteLength(outer)));
+    const store = path.join(parent, "a.git");
+    const plan = () => provided(validateWindowsWorktreePlan(store, path.join(outer, "a"), "win32"));
+    rejection(await plan(), "221 UTF-8 bytes", "maximum 220");
+    mkdirSync(store, { recursive: true });
+    expect(Exit.isSuccess(await plan())).toBe(true);
   });
 
   it("checks real Unicode/space current directories at and beyond the native process budget", async () => {

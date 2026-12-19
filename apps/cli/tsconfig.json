@@ -1,17 +1,15 @@
 {
   "compilerOptions": {
-    "declaration": true,
-    "declarationMap": true,
     "module": "node18",
     "moduleResolution": "node16",
-    "outDir": "dist",
-    "rootDir": "src",
-    "sourceMap": true,
+    "rootDir": ".",
     "strict": true,
     "target": "es2022",
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
-    "types": ["node"]
+    "types": ["node", "vitest/globals"],
+    "allowImportingTsExtensions": true,
+    "noEmit": true
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts", "tests/**/*.ts", "vitest.config.ts"]
 }

@@ -46,10 +46,8 @@ jobs:
           npm install --global "npm@${npm_version}"
           npm ci --ignore-scripts
       - name: Build and test CLI
-        run: |
-          npm run build --workspace @abijith-suresh/outpost
-          npm test
-      - name: Install Chromium for bundled manager acceptance
+        run: npm test
+      - name: Install Chromium for the browser smoke test
         run: npm exec -- playwright install chromium
       - name: Smoke-test the installed CLI
         run: npm run test:smoke
@@ -118,10 +116,8 @@ jobs:
         run: npm pkg set version="$VERSION" --workspace @abijith-suresh/outpost
       - name: Build and test CLI
         if: steps.version.outputs.version != ''
-        run: |
-          npm run build --workspace @abijith-suresh/outpost
-          npm test
-      - name: Install Chromium for bundled manager acceptance
+        run: npm test
+      - name: Install Chromium for the browser smoke test
         if: steps.version.outputs.version != ''
         run: npm exec -- playwright install chromium
       - name: Pack and smoke-test the installed CLI

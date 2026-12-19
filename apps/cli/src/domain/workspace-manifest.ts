@@ -1,0 +1,184 @@
+import path from "node:path";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Schema from "effect/Schema";
+import type { ErrorReason } from "../protocol.js";
+import type { OutpostConfig } from "./config.js";
+import {
+  AbsolutePathSchema,
+  BranchNameSchema,
+  COMMIT_HASH,
+  isTicket,
+  RemoteUrlSchema,
+  RepositoryIdSchema,
+  TicketSchema,
+} from "./names.js";
+import { asOutpostError, outpostError } from "./outpost-error.js";
+import { writeJsonFileAtomic } from "./store.js";
+
+export const MANIFEST_VERSION = 9;
+
+const MemberSchema = Schema.Struct({
+  id: RepositoryIdSchema,
+  remoteUrl: RemoteUrlSchema,
+  base: BranchNameSchema,
+  baseCommit: Schema.String.check(Schema.isPattern(COMMIT_HASH)),
+  state: Schema.Literals(["pending", "active", "retained"]),
+});
+export type Member = typeof MemberSchema.Type;
+
+const ManifestSchema = Schema.Struct({
+  version: Schema.Literal(MANIFEST_VERSION),
+  ticket: TicketSchema,
+  branch: BranchNameSchema,
+  root: AbsolutePathSchema,
+  createdAt: Schema.String,
+  members: Schema.Array(MemberSchema).check(Schema.isMinLength(1)),
+}).check(
+  Schema.makeFilter((manifest) =>
+    new Set(manifest.members.map((member) => member.id)).size === manifest.members.length
+      ? undefined
+      : "member ids must be unique"
+  )
+);
+export type Manifest = typeof ManifestSchema.Type;
+
+export function validateTicket(ticket: string) {
+  return isTicket(ticket)
+    ? Effect.void
+    : Effect.fail(
+        outpostError(
+          "invalid-arguments",
+          `Invalid ticket ${JSON.stringify(ticket)}: use at most 64 characters that form a portable folder name, not starting with a dot.`
+        )
+      );
+}
+
+function manifestsRoot(home: string) {
+  return path.join(home, "workspaces");
+}
+
+function manifestPath(home: string, ticket: string) {
+  return path.join(manifestsRoot(home), `${ticket}.json`);
+}
+
+export function workspacePath(manifest: Pick<Manifest, "root" | "ticket">) {
+  return path.join(manifest.root, manifest.ticket);
+}
+
+export function memberPath(manifest: Pick<Manifest, "root" | "ticket">, id: string) {
+  return path.join(workspacePath(manifest), id);
+}
+
+/** A manifest names its own root, but only configured roots grant any authority. */
+export function trustRoot(config: OutpostConfig, manifest: Pick<Manifest, "root">) {
+  return config.trustedWorktreesRoots.includes(manifest.root)
+    ? Effect.void
+    : Effect.fail(
+        outpostError(
+          "invalid-state",
+          `Workspace root ${manifest.root} is not a configured workspaces root.`
+        )
+      );
+}
+
+function decodeManifest(text: string, file: string, ticket: string) {
+  return Effect.gen(function* () {
+    const raw = yield* Effect.try({
+      try: () => JSON.parse(text) as unknown,
+      catch: () => outpostError("invalid-state", `${file} is not valid JSON.`),
+    });
+    const version =
+      typeof raw === "object" && raw !== null && "version" in raw ? raw.version : undefined;
+    if (version !== MANIFEST_VERSION)
+      return yield* Effect.fail(
+        outpostError(
+          "unsupported-state",
+          `${file} uses ${typeof version === "number" ? `manifest version ${version}` : "an unversioned manifest"}; this release reads only version ${MANIFEST_VERSION} and will not adopt, rewrite or remove it.`,
+          "Preserve work in its worktrees and finish the workspace with the release that created it or with Git directly."
+        )
+      );
+    const manifest = yield* Schema.decodeUnknownEffect(ManifestSchema)(raw, {
+      onExcessProperty: "error",
+    }).pipe(
+      Effect.mapError((error) => outpostError("invalid-state", `Invalid ${file}: ${error.message}`))
+    );
+    if (manifest.ticket !== ticket)
+      return yield* Effect.fail(
+        outpostError("invalid-state", `${file} records a different ticket.`)
+      );
+    return manifest;
+  });
+}
+
+export function readManifest(home: string, ticket: string) {
+  return Effect.gen(function* () {
+    yield* validateTicket(ticket);
+    const fs = yield* FileSystem.FileSystem;
+    const file = manifestPath(home, ticket);
+    if (!(yield* fs.exists(file)))
+      return yield* Effect.fail(
+        outpostError("workspace-missing", `No workspace is recorded for ticket ${ticket}.`)
+      );
+    return yield* decodeManifest(yield* fs.readFileString(file), file, ticket);
+  }).pipe(Effect.mapError(asOutpostError("invalid-state")));
+}
+
+export function writeManifest(home: string, manifest: Manifest) {
+  return Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const checked = yield* Schema.decodeUnknownEffect(ManifestSchema)(manifest, {
+      onExcessProperty: "error",
+    }).pipe(
+      Effect.mapError((error) =>
+        outpostError("invalid-state", `Refusing to write an invalid manifest: ${error.message}`)
+      )
+    );
+    yield* fs.makeDirectory(manifestsRoot(home), { recursive: true });
+    yield* writeJsonFileAtomic(manifestPath(home, manifest.ticket), checked);
+  }).pipe(Effect.mapError(asOutpostError()));
+}
+
+export function deleteManifest(home: string, ticket: string) {
+  return Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    yield* fs.remove(manifestPath(home, ticket), { force: true });
+  }).pipe(Effect.mapError(asOutpostError()));
+}
+
+type ManifestEntry =
+  | { ticket: string; manifest: Manifest }
+  | { ticket: string; error: { reason: ErrorReason; message: string } };
+
+/** A filename alone reserves its ticket, even if the manifest is unreadable. */
+export function listTickets(home: string) {
+  return Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const root = manifestsRoot(home);
+    if (!(yield* fs.exists(root))) return [];
+    return (yield* fs.readDirectory(root))
+      .filter((name) => name.endsWith(".json") && !name.startsWith("."))
+      .sort()
+      .map((name) => name.slice(0, -5));
+  }).pipe(Effect.mapError(asOutpostError("invalid-state")));
+}
+
+export function listManifests(home: string) {
+  return Effect.gen(function* () {
+    const tickets = yield* listTickets(home);
+    return yield* Effect.forEach(
+      tickets,
+      (ticket) =>
+        readManifest(home, ticket).pipe(
+          Effect.match({
+            onSuccess: (manifest): ManifestEntry => ({ ticket, manifest }),
+            onFailure: ({ reason, message }): ManifestEntry => ({
+              ticket,
+              error: { reason: reason === "unsupported-state" ? reason : "invalid-state", message },
+            }),
+          })
+        ),
+      { concurrency: 4 }
+    );
+  });
+}

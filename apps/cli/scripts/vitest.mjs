@@ -1,5 +1,4 @@
-import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
+import { runNpm } from "../../../scripts/npm-command.mjs";
 
-const require = createRequire(import.meta.url);
-await import(new URL("./vitest.mjs", pathToFileURL(require.resolve("vitest/package.json"))).href);
+runNpm(["run", "build"], { stdio: "inherit" });
+await import(new URL("./vitest.mjs", import.meta.resolve("vitest/package.json")));

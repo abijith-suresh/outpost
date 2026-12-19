@@ -1,135 +1,69 @@
-# Recovery decisions
+# Recovery
 
-Decide from the JSON `reason`, never from message text. Messages and
-`blockers[].message` name the specific path, branch or commit involved.
+Use `error.reason` to choose a response. Read `error.message` and `error.action`
+for specifics. Even when `error.retryable` is true, check the result of a
+mutation before repeating it. Preserve files and report any uncertainty.
 
 | Reason | Next step |
 | --- | --- |
-| `lock-held` | Another Outpost command is running. Wait and retry. If `outpost doctor --json` reports a lock whose process is gone, confirm with the user before deleting the reported lock file. |
-| `fetch-failed` | Network or access failure. Nothing was created or saved. Retry when the remote is reachable. Use `--offline` only if the user accepts cached bases. |
-| `base-missing` | The base branch does not exist on the remote, or `--offline` has no cached copy. Nothing was saved. Check the name or run an online create. |
-| `branch-exists` | A local branch with that name already exists in the store. Pick another `--type` or `--branch`. Outpost never resets or adopts it. |
-| `workspace-exists` | Use `outpost status <ticket> --json`. A folder Outpost did not record is never adopted; choose another ticket or move the folder. |
-| `repo-exists` | The id or URL is already registered, or a kept store for that id points at a different URL. Reuse the registered id or pass a different `--id`. |
-| `ambiguous-remote` | The clone has several remotes. Ask which one and pass `--remote <name>`. |
-| `repo-in-use` | Remove the tickets that use the repository, then unregister it. |
-| `dirty-worktree` | Show the user the reported files. Discard only with their approval, using `remove --force`. |
-| `unsupported-state` | Data from an earlier Outpost release. See below. |
-| `invalid-state` | A record is malformed, or the ticket folder is a link or lies outside its root. Outpost touches nothing. Run `outpost doctor --json` and inspect the reported paths. Do not edit Outpost files by hand to clear it. |
-| `operation-failed` | Read the message and run `outpost status`. Outpost does not repair state automatically. |
-
-## Blocked removal
-
-`remove` blocks before any change when a member has work that could be lost or
-state Outpost cannot prove it owns:
-
-- `dirty`: uncommitted, untracked or ignored files. Commit or copy what matters;
-  with the user's approval, retry with `--force`. Ignored files such as `.env`
-  are deleted too.
-- `agents-modified`: the generated `AGENTS.md` was edited or replaced. Discarding
-  it also needs approval and `--force`.
-- `detached`, `wrong-branch`: the checkout is not on the ticket branch. Commits
-  made there may exist nowhere else. Check out the ticket branch, or keep the work
-  on a branch, then retry. `--force` does not override these.
-- `foreign`, `unknown`, `locked`: the path is not the recorded Outpost worktree,
-  cannot be inspected, or is locked with `git worktree lock`. `--force` does not
-  override these. Inspect with `git -C <store> worktree list` and resolve with Git.
-- `untrusted`: the repository is no longer registered for the ticket's remote, or
-  its store's marker or origin changed. Outpost neither fetches nor removes
-  anything. Restore the registration or the store's `remote.origin.url`.
-- `unconfirmed`: see interrupted creation below.
-
-Everything is checked again after fetching, so work added meanwhile blocks the
-whole removal. A `partial` result means removal stopped at the first failure or
-at a member that `changed` just before removal. Completed members are removed and
-dropped from the record; the rest are untouched. Fix the cause and run `remove` again.
-
-## Kept branches
-
-Removal deletes a ticket branch only when its exact tip is contained in the base
-it has just fetched. Otherwise the branch stays in the repository store
-(`members[].store`) and the member is recorded as retained. `status` reports
-`worktree-removed` with the branch and tip. Once no worktrees remain, the ticket
-folder is removed and the record keeps only the retained branches.
-
-To continue working on a kept branch:
-
-```sh
-git -C <store> worktree add <new-path> <branch>
-```
-
-To publish it, push from the store, only when the user asks:
-
-```sh
-git -C <store> push origin <branch>
-```
-
-When the branch is merged later, `outpost remove <ticket> --json` verifies it
-again and deletes it. To drop it unmerged, get the user's approval for that exact
-tip and run `outpost remove <ticket> --discard-branch <repo>=<tip> --json`.
+| `daemon-unavailable` | Check `outpost daemon status --json`. Wait if stopping. If the sandbox blocks loopback, request permission for `127.0.0.1`. Run `outpost daemon run` in a terminal to diagnose startup. Foreground mode also needs loopback. Never kill a recorded PID or expose daemon files. |
+| `interrupted` | The outcome is unknown. Never replay automatically. Inspect the ticket or reread the affected settings or registration. See [interrupted creation](#interrupted-creation). |
+| `unauthorized` | For a browser session, reopen with `outpost ui --open`. If CLI access fails, check the home and daemon status and report the refusal. Never copy a token or link. |
+| `lock-held` | Wait for active work. Inspect `data.lock` from `outpost doctor --json`. Never delete a lock based on age. After a crash, verify the owner is gone and get user approval before removing the lock. |
+| `invalid-arguments` | Check `outpost help <command>` and correct the input. For Windows path limits, choose a shorter root for future work. |
+| `repo-missing` | Check `outpost repo list --json` for the intended id. |
+| `repo-exists` | Match id and URL. Reuse the matching registration or pick another `--id`. Preserve any existing store. |
+| `repo-in-use` | Report the dependent tickets. Leave them intact unless the user requests removal. |
+| `ambiguous-remote` | Ask which clone remote to use, then pass `--remote <name>`. |
+| `workspace-missing` | Check the ticket and home with `outpost list --json` and `outpost config show --json`. |
+| `workspace-exists` | Inspect with `outpost status <ticket> --json`. Leave an unrecorded folder alone and ask for another ticket. |
+| `branch-exists` | Agree on another `--type` or `--branch`. Never reset or adopt an existing branch. |
+| `fetch-failed` | Check access and connectivity. Retry online once resolved. Ask before using cached bases. |
+| `base-missing` | Check the branch name. Offline, specify a previously fetched `--base` or arrange an online create. |
+| `unsupported-state` | Keep the old home intact. Finish old tickets with Git or the release that made them. For new work, agree on a fresh `OUTPOST_HOME` and register repositories again. |
+| `invalid-state`, `operation-failed` | Inspect the reported paths and `outpost doctor --json`. Read `data.problems`, check ticket status and preserve the records. Never edit them to bypass a check. |
 
 ## Interrupted creation
 
-Create records its intent before changing Git, then marks each member active
-once its worktree exists. On a failure or Ctrl+C it removes only what it created
-and can still verify: clean worktrees on the new branch at the base commit. Work
-added in the meantime stays recorded, and `status` shows it.
+After Ctrl+C, a lost connection or a failed create, allow rollback to finish.
+Outpost can remove clean worktrees it confirmed at the starting commit.
+A crash or later edits can leave members behind.
 
-After a hard kill, members can stay `unconfirmed`. Outpost cannot prove whether a
-path or branch there is its own, so it never adopts or deletes them. Inspect with
-`git -C <store> worktree list` and `git -C <store> branch --list <branch>`.
-Remove what is unwanted with Git, or move it aside. Then
-`outpost remove <ticket> --json` drops the member once neither exists. A crash can
-also leave the home lock behind; see `lock-held`.
+1. Check `outpost doctor --json` for a lock and `outpost list --json` for the
+   ticket. If recorded, run `outpost status <ticket> --json`. Resume only
+   when the members match and the workspace is ready.
+2. For `unconfirmed`, inspect the reported store with
+   `git -C <store> worktree list` and `git -C <store> branch --list <branch>`.
+   Never adopt or delete uncertain work. Ask the user to resolve ownership.
+   Removal can drop an empty pending member once its path, registration and
+   branch are all absent.
+3. If the ticket is absent, check for leftover paths or branches. Preview
+   again before retrying. Never overwrite leftovers.
 
-## Updates refused or failed
+## Blocked removal
 
-`update` returns its outcome as data: a refused or failed update has
-`ok: false`, exit 1 and a `code` in `data` (`--check` exits 0 unless the
-lookup failed, and a failed skill refresh after a successful update is a
-warning with exit 0). It changes nothing beyond what the code says, and
-`data.managerStopped` says whether the manager UI was stopped.
+Read `data.blockers[].code` for removal and `data.members[].blockers[].code`
+for status. A `partial` removal may already have removed some members.
+Check status, resolve the cause and repeat the [removal preview](../SKILL.md#remove-a-ticket).
 
-- `no-stable-release`: the channel target is a placeholder (`0.0.0` or
-  `0.0.0-...`); no usable release exists on that channel yet.
-- `downgrade`: the target is older than the installed version and no
-  explicit `--channel` asked for it. Run `outpost update --check --json` to
-  see the versions, or pass `--channel dev|stable` to switch deliberately.
-- `unsupported-install`: this binary is not a global npm install (npx, a local
-  checkout, pnpm, bun or yarn). Install the exact version instead:
-  `npm install -g @abijith-suresh/outpost@<data.to>`. Never use sudo.
-- `update-check-failed`: the registry lookup failed. Check the network and
-  npm configuration, then retry.
-- `manager-stop-failed`: the manager UI could not be stopped cleanly (it is
-  still finishing an active action, or did not answer). Nothing was
-  installed. Run `outpost ui stop`, then run update again.
-- `install-failed`: npm did not install the target. The message says whether
-  the UI was stopped (and restarted when the previous binary still answers).
-  Recovery: `npm install -g @abijith-suresh/outpost@<data.reportedVersion>`
-  (the version the entry actually reports; fall back to `<data.from>`).
-- `verify-failed`: the new files landed (`updated: true`) but the installed
-  binary did not report the target version. Recovery:
-  `npm install -g @abijith-suresh/outpost@<data.to>`.
-- `skill-refresh-failed`: the CLI updated but the agent skill did not; the
-  update itself succeeded. Run `outpost skill install --json`.
+- `dirty`, `missing`, `agents-modified` require [explicit consent](../SKILL.md#remove-a-ticket).
+  `--force` cannot override other blockers.
+- `wrong-branch`, `detached` require preserving commits before returning to
+  the expected branch. Ask before changing the checkout.
+- `foreign` can also mean another worktree inside the member, often one a coding
+  agent made. Ask before moving or removing it.
+- For `foreign`, `unknown` or `locked`, check the path, mounted
+  drives and Git worktree registrations. Never unlock or replace work blindly.
+- For `untrusted`, verify the original registration, store and remote with
+  the user. For `changed`, inspect the new state and renew any affected consent.
+- See [interrupted creation](#interrupted-creation) for `unconfirmed` and
+  [kept branches](#kept-branches) for `worktree-removed`.
 
-The first-run skill prompt is skipped for agents and scripts. In a human
-terminal it appears once after a successful command; declining stores the
-choice, but a timed-out or unanswered prompt stores nothing and may be
-offered again on a later run. `OUTPOST_NO_SKILL_PROMPT=1` suppresses it.
+## Kept branches
 
-## Data from earlier releases
-
-Outpost reads only its current config (version 4), registry (version 5) and
-ticket record (version 9). Earlier homes and records report `unsupported-state`
-and are never modified. To start over, keep the old home, point `OUTPOST_HOME`
-at a new directory (or move `~/.outpost` aside) and register repositories again
-with `outpost repo add`. Old worktrees remain ordinary Git worktrees of the old
-stores; finish them with Git or with the release that created them.
-
-## Unregistered repositories
-
-`repo remove` keeps the store at `<home>/repos/<id>.git` with its branches and
-objects. Registering the same URL under the same id reuses it. A different URL
-under that id is refused: choose another id, or move the old store aside after
-checking it holds nothing the user needs.
+For each `data.members[].branch.outcome` of `kept`, report the branch's
+`name`, `tip` and `reason` and the member's `store`. A missing base, offline
+removal or failed fetch leaves the branch in place. After a merge, preview
+and rerun removal online to check containment. For `checked-out` or
+`symbolic-ref`, inspect Git before continuing. For `approval-stale`, get
+[new approval for the current tip](../SKILL.md#remove-a-ticket).

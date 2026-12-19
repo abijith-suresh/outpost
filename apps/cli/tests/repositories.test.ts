@@ -1,23 +1,24 @@
 import { renameSync, symlinkSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   createRemote,
   createTempDir,
   existsSync,
   fail,
   git,
+  mkdirSync,
   ok,
   path,
   preserved,
+  readFileSync,
   readJson,
-  setupAfterEach,
   snapshot,
+  start,
   storeOf,
   useHome,
+  writeFileSync,
 } from "./helpers.ts";
-
-setupAfterEach();
 
 describe("repository registration", () => {
   it("records a remote URL without cloning, fetching or creating a store", async () => {
@@ -62,6 +63,8 @@ describe("repository registration", () => {
       id: "user-service",
       remoteUrl: pathToFileURL(bare).href,
     });
+    const relative = await start(["repo", "add", ".", "--json"], { cwd: clone }).result;
+    expect(JSON.parse(relative.stdout).data.action).toBe("already-registered");
     preserved(cloneBefore);
   });
 
@@ -112,6 +115,18 @@ describe("repository registration", () => {
     expect(error.message).not.toContain("secret");
     expect(error.message).not.toContain("token");
     expect(existsSync(home)).toBe(false);
+  });
+
+  it("refuses SSH addresses that could carry a password or token", async () => {
+    useHome();
+    for (const url of [
+      "me:secret@example.com:app.git",
+      "me:secret@example.com/team/app.git",
+      "git@example.com:app.git?t=secret",
+      "https::https://me:secret@example.com/app.git",
+    ])
+      expect(JSON.stringify(await fail("repo", "add", url))).not.toContain("secret");
+    expect((await ok("repo", "list")).repositories).toEqual([]);
   });
 
   it("accepts SSH users and derives a portable id", async () => {
@@ -194,6 +209,53 @@ describe("repository registration", () => {
     const again = await ok("repo", "add", remote.url);
     expect(again.repository.store).toEqual({ path: store, initialized: true });
   });
+
+  it("refuses a foreign directory at the store path without touching it", async () => {
+    const home = useHome();
+    const remote = createRemote("svc");
+    await ok("repo", "add", remote.url);
+    const store = storeOf(home, "svc");
+    mkdirSync(store, { recursive: true });
+    writeFileSync(path.join(store, "keep.txt"), "mine\n");
+    expect(await fail("create", "T-1", "--repo", "svc")).toMatchObject({
+      reason: "invalid-state",
+    });
+    expect(readFileSync(path.join(store, "keep.txt"), "utf8")).toBe("mine\n");
+  });
+
+  it("refuses a tampered store whose proof keys are duplicated, missing or not bare", async () => {
+    const home = useHome();
+    const remote = createRemote("svc");
+    await ok("repo", "add", remote.url);
+    await ok("create", "T-1", "--repo", "svc");
+    const store = storeOf(home, "svc");
+
+    // Even repeating the same marker value must fail: --get would silently return one of them.
+    git(store, "config", "--add", "outpost.repository", "svc");
+    expect(await fail("create", "T-2", "--repo", "svc")).toMatchObject({
+      reason: "invalid-state",
+    });
+    git(store, "config", "--unset-all", "outpost.repository");
+    git(store, "config", "outpost.repository", "svc");
+
+    git(store, "config", "--add", "remote.origin.url", "https://example.invalid/other.git");
+    expect(await fail("create", "T-2", "--repo", "svc")).toMatchObject({ reason: "repo-exists" });
+    git(store, "config", "--unset-all", "remote.origin.url");
+    git(store, "config", "remote.origin.url", remote.url);
+
+    git(store, "config", "--unset-all", "outpost.repository");
+    expect(await fail("create", "T-2", "--repo", "svc")).toMatchObject({
+      reason: "invalid-state",
+    });
+    git(store, "config", "outpost.repository", "svc");
+
+    git(store, "config", "core.bare", "false");
+    expect(await fail("create", "T-2", "--repo", "svc")).toMatchObject({
+      reason: "invalid-state",
+    });
+    git(store, "config", "core.bare", "true");
+    expect((await ok("create", "T-2", "--repo", "svc")).ticket).toBe("T-2");
+  });
 });
 
 describe("default base verification", () => {
@@ -269,8 +331,10 @@ describe("default base verification", () => {
     const caller = createTempDir();
     git(caller, "init", "--quiet");
     git(caller, "config", `url.${remote.url}-missing.insteadOf`, remote.url);
-    vi.spyOn(process, "cwd").mockReturnValue(caller);
-    const added = await ok("repo", "add", remote.url, "--base", "develop");
+    const { stdout } = await start(["repo", "add", remote.url, "--base", "develop", "--json"], {
+      cwd: caller,
+    }).result;
+    const added = JSON.parse(stdout).data;
     expect(added.repository.baseBranch).toBe("develop");
   });
 
@@ -280,9 +344,23 @@ describe("default base verification", () => {
     process.env.GIT_CONFIG_COUNT = "1";
     process.env.GIT_CONFIG_KEY_0 = "url.https://user:hunter2@127.0.0.1:9/.insteadOf";
     process.env.GIT_CONFIG_VALUE_0 = "https://127.0.0.1:9/";
-    const error = await fail("repo", "add", "https://127.0.0.1:9/team/app.git", "--base", "main");
-    expect(error.reason).toBe("fetch-failed");
-    expect(JSON.stringify(error)).not.toContain("hunter2");
+    const url = "https://127.0.0.1:9/team/app.git";
+    const registration = await fail("repo", "add", url, "--base", "main");
+    expect(registration.reason).toBe("fetch-failed");
+    expect(JSON.stringify(registration)).not.toContain("hunter2");
+
+    await ok("repo", "add", url);
+    // A trace includes the rewritten URL even when Git hides it in the fatal message.
+    const trace = path.join(createTempDir(), "trace");
+    process.env.GIT_TRACE = trace;
+    for (const base of [[], ["--base", "main"]]) {
+      const error = await fail("create", "T-1", "--repo", "app", ...base);
+      expect(error.reason).toBe("fetch-failed");
+      expect(error.message).toContain(base.length ? "Fetching main" : "default branch");
+      expect(error.message).toContain("127.0.0.1:9");
+      expect(JSON.stringify(error)).not.toContain("hunter2");
+    }
+    expect(existsSync(trace)).toBe(false);
   });
 
   it("keeps tag edits, clearing, default-less and dry-run registration and offline create off the network", async () => {
