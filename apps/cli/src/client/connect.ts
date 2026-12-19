@@ -166,8 +166,7 @@ export async function call<T>(path: string, body: unknown): Promise<T> {
           latest
             ?.slice(previousLog?.length ?? 0)
             .trim()
-            .split("\n")
-            .at(-1) || "Daemon start failed."
+            .split("\n", 1)[0] || "Daemon start failed."
         );
       await delay(10);
     }

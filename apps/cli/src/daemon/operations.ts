@@ -1,10 +1,10 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { ApplicationInvocation } from "../domain/context.js";
 import { runDoctor } from "../domain/doctor.js";
-import { COMMIT_HASH } from "../domain/names.js";
 import { asOutpostError } from "../domain/outpost-error.js";
 import {
   addRepository,
@@ -34,9 +34,6 @@ const selection = {
   branch: optional,
   base: optional,
 };
-const selected = Schema.makeFilter((input: Input<"guidance preview">) =>
-  input.repos.length || input.tags.length ? undefined : "Select repositories or tags."
-);
 const mutations = Semaphore.makeUnsafe(1);
 
 type Operation<K extends OperationName> = {
@@ -53,7 +50,7 @@ type Operation<K extends OperationName> = {
 
 const operations: { [K in OperationName]: Operation<K> } = {
   create: {
-    input: Schema.Struct({ ...selection, offline: flag, dryRun: flag }).check(selected),
+    input: Schema.Struct({ ...selection, offline: flag, dryRun: flag }),
     mutation: true,
     handler: createWorkspace,
   },
@@ -65,7 +62,7 @@ const operations: { [K in OperationName]: Operation<K> } = {
       offline: flag,
       dryRun: flag,
       force: flag,
-      discard: Schema.Record(text, text.check(Schema.isPattern(COMMIT_HASH))),
+      discard: Schema.Record(text, text),
     }),
     mutation: true,
     handler: removeWorkspace,
@@ -117,7 +114,7 @@ const operations: { [K in OperationName]: Operation<K> } = {
     handler: setConfig,
   },
   "guidance preview": {
-    input: Schema.Struct(selection).check(selected),
+    input: Schema.Struct(selection),
     mutation: false,
     handler: previewGuidance,
   },
@@ -129,16 +126,17 @@ const environment = Schema.optional(Schema.Record(text, text));
 
 function decode<K extends OperationName>(name: K, body: unknown) {
   const { input, mutation, handler }: Operation<K> = operations[name];
-  const parse = Schema.decodeUnknownOption(Schema.Struct({ input, environment }), {
+  const request = Schema.decodeUnknownResult(Schema.Struct({ input, environment }), {
     onExcessProperty: "error",
-  });
-  const request = parse(body);
-  if (request._tag === "None") return;
-  const work = Effect.suspend(() => handler(request.value.input));
+    // Validation errors go back to the client. Never include values from the environment.
+    reportInput: false,
+  })(body);
+  if (Result.isFailure(request)) return request;
+  const work = Effect.suspend(() => handler(request.success.input));
   const program = (mutation ? mutations.withPermit(work) : work).pipe(
     Effect.provideService(ApplicationInvocation, {
       home,
-      environment: request.value.environment ?? process.env,
+      environment: request.success.environment ?? process.env,
     }),
     Effect.provide(NodeServices.layer),
     Effect.mapError(asOutpostError()),
@@ -150,7 +148,10 @@ function decode<K extends OperationName>(name: K, body: unknown) {
       onSuccess: (data) => ({ ok: true as const, data }),
     })
   );
-  return (signal: AbortSignal): Promise<Reply<Data<K>>> => Effect.runPromise(program, { signal });
+  return Result.succeed({
+    name,
+    run: (signal: AbortSignal): Promise<Reply<Data<K>>> => Effect.runPromise(program, { signal }),
+  });
 }
 
 export function prepare(path: string, body: unknown) {

@@ -150,12 +150,13 @@ export function createServer(state: Daemon, report: (message: string, error: unk
           return success(null);
         }
         const operation = prepare(path, body);
-        if (!operation) throw new Refusal(400, "Unknown operation or invalid input.");
-        operationName = path.replaceAll("/", " ");
+        if (!operation) throw new Refusal(404, "Unknown operation.");
+        if (operation._tag === "Failure") throw new Refusal(400, operation.failure.message);
+        operationName = operation.success.name;
         if (abort.signal.aborted) return;
         response.flushHeaders();
         heartbeat = setInterval(() => response.write("\n"), 10_000);
-        json(await operation(abort.signal));
+        json(await operation.success.run(abort.signal));
       } catch (error) {
         if (abort.signal.aborted) return;
         request.resume();

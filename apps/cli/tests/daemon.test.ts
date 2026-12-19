@@ -75,6 +75,25 @@ it("reports a failed start without logging the request or environment", async ()
   });
 });
 
+it("reports the first new startup message even when a stack follows", async () => {
+  useHome();
+  await ok("list");
+  await ok("daemon", "stop");
+  const log = path.join(path.dirname(record()), "daemon.log");
+  writeFileSync(log, "prior failure\n    at prior frame\n", { mode: 0o600 });
+  const binary = otherBuild();
+  appendFileSync(
+    path.join(path.dirname(binary), "daemon.js"),
+    'process.nextTick(() => { throw new Error("private-value") });\n'
+  );
+  const result = await start(["list", "--json"], { binary }).result;
+  const lines = readFileSync(log, "utf8").split("\n");
+  expect(lines[2]).toContain("Uncaught exception.");
+  expect(lines[3]).toMatch(/^ +at /);
+  expect(lines.join("")).not.toContain("private-value");
+  expect(JSON.parse(result.stderr).error.message).toBe(lines[2]);
+});
+
 it("serves simultaneous first commands and upgrades from one surviving daemon", async () => {
   useHome();
   for (const binary of [otherBuild(), otherBuild()]) {
@@ -272,6 +291,44 @@ async function post(
   });
   return { status: response.status, reply: await response.json() };
 }
+
+it("distinguishes unknown operations, malformed requests and domain refusals", async () => {
+  useHome();
+  await ok("list");
+  const { token } = daemon();
+  expect((await post("unknown", { input: {} }, token)).status).toBe(404);
+  const malformed = await post(
+    "status",
+    {
+      input: { ticket: 42 },
+      environment: { TOKEN: "private-value" },
+    },
+    token
+  );
+  expect(malformed.status).toBe(400);
+  expect(malformed.reply.error.message).toMatch(/Expected string[\s\S]+ticket/);
+  const badEnv = await post("list", { input: {}, environment: { KEY: ["private-value"] } }, token);
+  expect(badEnv.status).toBe(400);
+  expect(badEnv.reply.error.message).toContain("environment");
+  for (const result of [malformed, badEnv])
+    expect(JSON.stringify(result)).not.toContain("private-value");
+
+  const flags = { ticket: "T", dryRun: false, offline: false };
+  const create = await post("create", { input: { ...flags, repos: [], tags: [] } }, token);
+  const remove = await post(
+    "remove",
+    {
+      input: { ...flags, force: false, discard: { svc: "abc" } },
+    },
+    token
+  );
+  for (const result of [create, remove]) {
+    expect(result.status).toBe(200);
+    expect(result.reply.error.reason).toBe("invalid-arguments");
+  }
+  expect(create.reply.error.message).toContain("Select at least one");
+  expect(remove.reply.error.message).toContain("full branch tip");
+});
 
 it("pins browser requests to this origin and pairs only one restricted session", async () => {
   useHome();
