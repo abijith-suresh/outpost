@@ -66,10 +66,7 @@ export function resolveCommit(repo: string, ref: string) {
   });
 }
 
-/**
- * Deletes refs/heads/<branch> only while it is a direct ref at exactly `tip`. A symbolic ref
- * is refused rather than dereferenced, so the delete can never reach another branch.
- */
+// Dereferencing a symbolic ref could delete a different branch, even at the same tip.
 export function deleteBranchAt(repo: string, branch: string, tip: string) {
   return Effect.gen(function* () {
     const ref = `refs/heads/${branch}`;
@@ -106,10 +103,7 @@ export function listWorktrees(store: string) {
   );
 }
 
-/**
- * One porcelain status call. Options are explicit so user configuration cannot hide
- * untracked, ignored or submodule changes. Avoid index refresh writes during inspection.
- */
+// User settings must not hide untracked, ignored or submodule changes or refresh the index.
 export function readWorktreeStatus(worktree: string) {
   return git(
     worktree,

@@ -1,6 +1,6 @@
 import { tmpdir } from "node:os";
+import path from "node:path";
 import * as Effect from "effect/Effect";
-import * as Path from "effect/Path";
 import type { Data } from "../protocol.js";
 import { gitResult } from "./git.js";
 import { COMMIT_HASH, isBranchName } from "./names.js";
@@ -8,21 +8,13 @@ import { outpostError } from "./outpost-error.js";
 import { validateTransport } from "./repository-store.js";
 
 function gitReason(stderr: string) {
-  const line = stderr
-    .split("\n")
-    .map((part) => part.trim())
-    .find(Boolean);
+  const line = stderr.split("\n", 1)[0];
   return line ? line.replace(/^fatal:\s*/, "").slice(0, 300) : "Git gave no reason";
 }
 
-/**
- * Runs `git ls-remote` against a remote URL from the system temporary directory, with
- * discovery stopped above it, so no repository's local configuration around the caller
- * applies. Nothing is written: Git only reads that directory. Output is bounded.
- */
+// A surrounding repository's local Git configuration must not redirect a remote check.
 function lsRemote(remoteUrl: string, args: ReadonlyArray<string>, maxOutputBytes: number) {
   return Effect.gen(function* () {
-    const path = yield* Path.Path;
     yield* validateTransport(remoteUrl);
     const cwd = tmpdir();
     return yield* gitResult(cwd, ["ls-remote", ...args], {
@@ -39,7 +31,6 @@ const unreachable = (remote: string, stderr: string, doing: string) =>
     "Check the network and access to the remote, then retry. Nothing was changed."
   );
 
-/** Lists the remote's branches and its HEAD in one read-only request. */
 export function listRemoteBranches(remoteUrl: string, label = "the remote") {
   return Effect.gen(function* () {
     const result = yield* lsRemote(
@@ -73,10 +64,6 @@ export function listRemoteBranches(remoteUrl: string, label = "the remote") {
   });
 }
 
-/**
- * Proves `branch` is a live head on the remote right now. A remote that cannot be reached
- * fails with fetch-failed; a reachable remote without the branch fails with base-missing.
- */
 export function verifyRemoteBranch(remoteUrl: string, branch: string, label: string) {
   return Effect.gen(function* () {
     const ref = `refs/heads/${branch}`;

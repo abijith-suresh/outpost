@@ -1,9 +1,8 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import type { Data, Input, Selection } from "../protocol.js";
-import { findRepository, loadState, matchesTags, type State } from "./config.js";
+import { findRepository, loadForMutation, matchesTags, type State } from "./config.js";
 import { deleteBranchAt, git, gitResult, hasChanges, resolveCommit } from "./git.js";
-import { acquireHomeLock } from "./mutation-lock.js";
 import { asOutpostError, outpostError } from "./outpost-error.js";
 import { validateWorktreeGuidancePath } from "./path-safety.js";
 import { validateBranchName } from "./repositories.js";
@@ -74,11 +73,7 @@ export function createWorkspace(input: Input<"create">) {
     const { ticket, dryRun, offline } = input;
     const branch = yield* workspaceBranch(input);
     const fs = yield* FileSystem.FileSystem;
-    let state = yield* loadState();
-    if (!dryRun) {
-      yield* acquireHomeLock(state.home, "create");
-      state = yield* loadState();
-    }
+    const state = yield* loadForMutation("create", dryRun);
     const { home, config } = state;
     const repos = yield* selectRepositories(state, input);
     const existing = (yield* listTickets(home)).find(
@@ -92,7 +87,7 @@ export function createWorkspace(input: Input<"create">) {
         )
       );
     const location = { root: config.worktreesRoot, ticket };
-    const folder = yield* workspacePath(location);
+    const folder = workspacePath(location);
     if (yield* fs.exists(folder))
       return yield* Effect.fail(
         outpostError(
@@ -106,8 +101,8 @@ export function createWorkspace(input: Input<"create">) {
       repos,
       (repo) =>
         Effect.gen(function* () {
-          const store = yield* storePath(home, repo.id);
-          const path = yield* memberPath(location, repo.id);
+          const store = storePath(home, repo.id);
+          const path = memberPath(location, repo.id);
           yield* validateWorktreeGuidancePath(folder, path);
           yield* validateWindowsWorktreePlan(store, path);
           if ((yield* inspectStore(home, repo)) === "ready")

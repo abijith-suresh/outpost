@@ -1,9 +1,9 @@
+import path from "node:path";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { ApplicationInvocation } from "./context.js";
+import { acquireHomeLock } from "./mutation-lock.js";
 import {
   AbsolutePathSchema,
   BranchNameSchema,
@@ -21,7 +21,6 @@ const TAG_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 const ConfigSchema = Schema.Struct({
   version: Schema.Literal(CONFIG_VERSION),
-  /** Root for future workspaces. */
   worktreesRoot: AbsolutePathSchema,
   /** Every root a recorded workspace may use; always includes worktreesRoot. */
   trustedWorktreesRoots: Schema.Array(AbsolutePathSchema),
@@ -31,9 +30,7 @@ export type OutpostConfig = typeof ConfigSchema.Type;
 
 const RepositorySchema = Schema.Struct({
   id: RepositoryIdSchema,
-  /** Credential-free fetch URL. */
   remoteUrl: RemoteUrlSchema,
-  /** Default base branch; absent means follow the remote HEAD. */
   baseBranch: Schema.optional(BranchNameSchema),
   tags: Schema.Array(Schema.String.check(Schema.isPattern(TAG_PATTERN))),
   addedAt: Schema.String,
@@ -79,47 +76,42 @@ export function validateExtraInstructions(value: string): Effect.Effect<void, Ou
       );
 }
 
-type HomePaths = { home: string; configFile: string; registryFile: string };
-
 export function homePaths(home: string) {
-  return Effect.map(Path.Path, (path) => ({
+  return {
     home,
     configFile: path.join(home, "config.json"),
     registryFile: path.join(home, "repos.json"),
-  }));
+  };
 }
 
-function defaultConfig(home: string) {
-  return Effect.map(Path.Path, (path): OutpostConfig => {
-    const worktreesRoot = path.join(home, "worktrees");
-    return {
-      version: CONFIG_VERSION,
-      worktreesRoot,
-      trustedWorktreesRoots: [worktreesRoot],
-      extraInstructions: "",
-    };
-  });
+function defaultConfig(home: string): OutpostConfig {
+  const worktreesRoot = path.join(home, "worktrees");
+  return {
+    version: CONFIG_VERSION,
+    worktreesRoot,
+    trustedWorktreesRoots: [worktreesRoot],
+    extraInstructions: "",
+  };
 }
 
-/** Earlier releases' state stays byte-for-byte untouched; this release refuses to use it. */
-function unsupported(file: string, label: string, found: unknown) {
+function unsupported(file: string, label: string, found: unknown, required: number) {
   const version = typeof found === "number" ? `version ${found}` : "an unversioned format";
   return outpostError(
     "unsupported-state",
-    `${file} uses ${label} ${version}; this release needs version ${label === "config" ? CONFIG_VERSION : REGISTRY_VERSION} and will not migrate or rewrite it.`,
+    `${file} uses ${label} ${version}; this release needs version ${required} and will not migrate or rewrite it.`,
     "Keep the existing home for its workspaces and finish them with the release that created them or with Git. Point OUTPOST_HOME at a new directory, or move this home aside, then register repositories again with outpost repo add."
   );
 }
 
-function readVersioned<S extends Schema.Top>(
+function readVersioned<T>(
   file: string,
   label: "config" | "registry",
   version: number,
-  schema: S
+  schema: Schema.Decoder<T>
 ) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    if (!(yield* fs.exists(file))) return Option.none<S["Type"]>();
+    if (!(yield* fs.exists(file))) return;
     const text = yield* fs.readFileString(file);
     const raw = yield* Effect.try({
       try: () => JSON.parse(text) as unknown,
@@ -127,19 +119,16 @@ function readVersioned<S extends Schema.Top>(
     });
     const found =
       typeof raw === "object" && raw !== null && "version" in raw ? raw.version : undefined;
-    if (found !== version) return yield* Effect.fail(unsupported(file, label, found));
-    const decoded = yield* Schema.decodeUnknownEffect(schema)(raw, {
+    if (found !== version) return yield* Effect.fail(unsupported(file, label, found, version));
+    return yield* Schema.decodeUnknownEffect(schema)(raw, {
       onExcessProperty: "error",
     }).pipe(
       Effect.mapError((error) => outpostError("invalid-state", `Invalid ${file}: ${error.message}`))
     );
-    return Option.some(decoded as S["Type"]);
   }).pipe(Effect.mapError(asOutpostError("invalid-state")));
 }
 
-export type State = {
-  home: string;
-  paths: HomePaths;
+export type State = ReturnType<typeof homePaths> & {
   config: OutpostConfig;
   registry: Registry;
   /** Whether either state file exists. Missing files mean defaults, written on first change. */
@@ -149,7 +138,7 @@ export type State = {
 export function loadState() {
   return Effect.gen(function* () {
     const { home } = yield* ApplicationInvocation;
-    const paths = yield* homePaths(home);
+    const paths = homePaths(home);
     const config = yield* readVersioned(paths.configFile, "config", CONFIG_VERSION, ConfigSchema);
     const registry = yield* readVersioned(
       paths.registryFile,
@@ -157,25 +146,31 @@ export function loadState() {
       REGISTRY_VERSION,
       RegistrySchema
     );
-    const resolvedConfig = Option.isSome(config) ? config.value : yield* defaultConfig(home);
+    const resolvedConfig = config ?? defaultConfig(home);
     yield* validateConfig(resolvedConfig);
-    const resolvedRegistry: Registry = Option.isSome(registry)
-      ? registry.value
-      : { version: REGISTRY_VERSION, repositories: [] };
+    const resolvedRegistry: Registry = registry ?? { version: REGISTRY_VERSION, repositories: [] };
     yield* validateRegistry(resolvedRegistry);
     return {
-      home,
-      paths,
+      ...paths,
       config: resolvedConfig,
       registry: resolvedRegistry,
-      initialized: Option.isSome(config) || Option.isSome(registry),
+      initialized: config !== undefined || registry !== undefined,
     } satisfies State;
+  });
+}
+
+export function loadForMutation(operation: string, dryRun = false) {
+  return Effect.gen(function* () {
+    // Refuse unsupported state before locking, then recheck for concurrent changes.
+    const state = yield* loadState();
+    if (dryRun) return state;
+    yield* acquireHomeLock(state.home, operation);
+    return yield* loadState();
   });
 }
 
 function validateConfig(config: OutpostConfig) {
   return Effect.gen(function* () {
-    const path = yield* Path.Path;
     const roots = config.trustedWorktreesRoots;
     if (
       !roots.includes(config.worktreesRoot) ||
@@ -212,19 +207,15 @@ function validateRegistry(registry: Registry) {
 export function writeConfig(state: State, config: OutpostConfig) {
   return Effect.gen(function* () {
     yield* validateConfig(config);
-    const fs = yield* FileSystem.FileSystem;
-    yield* fs.makeDirectory(state.home, { recursive: true });
-    yield* writeJsonFileAtomic(state.paths.configFile, config);
-  }).pipe(Effect.mapError(asOutpostError("operation-failed")));
+    yield* writeJsonFileAtomic(state.configFile, config);
+  }).pipe(Effect.mapError(asOutpostError()));
 }
 
 export function writeRegistry(state: State, registry: Registry) {
   return Effect.gen(function* () {
     yield* validateRegistry(registry);
-    const fs = yield* FileSystem.FileSystem;
-    yield* fs.makeDirectory(state.home, { recursive: true });
-    yield* writeJsonFileAtomic(state.paths.registryFile, registry);
-  }).pipe(Effect.mapError(asOutpostError("operation-failed")));
+    yield* writeJsonFileAtomic(state.registryFile, registry);
+  }).pipe(Effect.mapError(asOutpostError()));
 }
 
 export function matchesTags(repo: { tags: readonly string[] }, tags: readonly string[]) {

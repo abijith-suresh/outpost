@@ -1,17 +1,15 @@
+import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
 import { git, gitResult } from "./git.js";
 import { outpostError } from "./outpost-error.js";
 import { containsAsciiControlCharacter, resolveCanonicalPath } from "./path-safety.js";
 
 type RemoteUrl = {
-  /** The URL Outpost stores and fetches from. Never contains credentials. */
   url: string;
   /** Comparison key: host and path for network remotes, the canonical path for file remotes. */
   key: string;
-  /** Last path component without .git, the default repository id. */
   name: string;
 };
 
@@ -86,7 +84,7 @@ export function parseRemoteUrl(
     }
     // SCP-like syntax: [user@]host:path, where the colon precedes any slash.
     if (scp && urlLike) {
-      const result = finish(value, scp[2] as string, (scp[3] as string).replace(/^\/+/, ""));
+      const result = finish(value, scp[2], scp[3]);
       return result
         ? Effect.succeed(result)
         : Effect.fail(invalid("it does not name a repository."));
@@ -95,14 +93,9 @@ export function parseRemoteUrl(
   });
 }
 
-/**
- * Reads the fetch URL of one remote from an existing clone. The clone is only inspected:
- * Outpost does not depend on it afterwards. Local paths become absolute file URLs.
- */
 export function discoverCloneRemote(clonePath: string, remoteName: string | undefined) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
     if (!path.isAbsolute(clonePath))
       return yield* Effect.fail(
         outpostError("invalid-arguments", "A clone path must be absolute.")
@@ -140,7 +133,7 @@ export function discoverCloneRemote(clonePath: string, remoteName: string | unde
             `${clonePath} has several remotes (${remotes.join(", ")}). Pass --remote <name> to choose one.`
           )
         );
-      selected = remotes[0] as string;
+      selected = remotes[0];
     } else if (!remotes.includes(selected)) {
       return yield* Effect.fail(
         outpostError("invalid-arguments", `${clonePath} has no remote named ${selected}.`)
@@ -170,12 +163,7 @@ export function discoverCloneRemote(clonePath: string, remoteName: string | unde
   });
 }
 
-/**
- * File remotes are stored and compared by canonical path, so an alias of one repository
- * (a symlink, a junction or a Windows 8.3 short name) cannot be registered twice under
- * different ids. Missing paths canonicalize their existing ancestors. Network remotes are
- * unchanged and never contacted.
- */
+// Junctions, symlinks and Windows short names can all refer to one repository.
 export function canonicalRemote<T extends RemoteUrl>(remote: T) {
   return Effect.gen(function* () {
     if (!remote.url.startsWith("file:")) return remote;

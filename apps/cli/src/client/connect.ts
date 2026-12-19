@@ -12,7 +12,6 @@ import {
   record,
 } from "../shared/runtime.js";
 
-/** One Windows command-line argument, quoted by the rules the C runtime parses. */
 function quoteWindowsArgument(value: string) {
   if (value && !/[\s"]/.test(value)) return value;
   let quoted = '"';
@@ -30,13 +29,8 @@ function quoteWindowsArgument(value: string) {
   return `${quoted}${"\\".repeat(slashes * 2)}"`;
 }
 
-/**
- * The script runs with values from its environment, never from its command line. Start-Process
- * without redirection or -NoNewWindow uses ShellExecuteEx, which creates the daemon without
- * inheriting handles. A plain spawn would give the long-lived daemon every inheritable handle
- * the CLI itself inherited from cmd.exe and its callers, including a caller's output pipe, which
- * then never closes.
- */
+// Start-Process without redirection uses ShellExecuteEx. Inheriting a caller's
+// output pipe would keep that pipe open for the lifetime of the daemon.
 const WINDOWS_LAUNCH = [
   "$ErrorActionPreference = 'Stop'",
   "$file = $env:OUTPOST_DAEMON_FILE",

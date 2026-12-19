@@ -17,7 +17,7 @@ export function listWorkspaces() {
       workspaces.push({
         ticket,
         state: "recorded",
-        path: yield* workspacePath(entry.manifest),
+        path: workspacePath(entry.manifest),
         branch,
         createdAt,
         members: members.map(({ id, state, base }) => ({ id, state, base })),

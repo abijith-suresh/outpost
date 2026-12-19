@@ -12,7 +12,7 @@ export function runDoctor() {
   return Effect.gen(function* () {
     const { home } = yield* ApplicationInvocation;
     const base = {
-      ...(yield* homePaths(home)),
+      ...homePaths(home),
       git: yield* git(home, ["--version"]).pipe(
         Effect.map((version) => version.trim()),
         Effect.orElseSucceed(() => null)
@@ -38,7 +38,7 @@ export function runDoctor() {
       state.registry.repositories,
       (repo) =>
         Effect.gen(function* () {
-          const store = yield* storePath(home, repo.id);
+          const store = storePath(home, repo.id);
           const result = yield* inspectStore(home, repo).pipe(Effect.result);
           return Result.isSuccess(result)
             ? { id: repo.id, store, state: result.success }

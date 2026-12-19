@@ -1,6 +1,6 @@
+import path from "node:path";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type { ErrorReason } from "../protocol.js";
 import type { OutpostConfig } from "./config.js";
@@ -30,9 +30,7 @@ export type Member = typeof MemberSchema.Type;
 const ManifestSchema = Schema.Struct({
   version: Schema.Literal(MANIFEST_VERSION),
   ticket: TicketSchema,
-  /** The one branch Outpost created in every member. */
   branch: BranchNameSchema,
-  /** The workspaces root at creation; the folder is <root>/<ticket>. */
   root: AbsolutePathSchema,
   createdAt: Schema.String,
   members: Schema.Array(MemberSchema).check(Schema.isMinLength(1)),
@@ -57,19 +55,19 @@ export function validateTicket(ticket: string) {
 }
 
 function manifestsRoot(home: string) {
-  return Effect.map(Path.Path, (path) => path.join(home, "workspaces"));
+  return path.join(home, "workspaces");
 }
 
 function manifestPath(home: string, ticket: string) {
-  return Effect.map(Path.Path, (path) => path.join(home, "workspaces", `${ticket}.json`));
+  return path.join(manifestsRoot(home), `${ticket}.json`);
 }
 
 export function workspacePath(manifest: Pick<Manifest, "root" | "ticket">) {
-  return Effect.map(Path.Path, (path) => path.join(manifest.root, manifest.ticket));
+  return path.join(manifest.root, manifest.ticket);
 }
 
 export function memberPath(manifest: Pick<Manifest, "root" | "ticket">, id: string) {
-  return Effect.map(Path.Path, (path) => path.join(manifest.root, manifest.ticket, id));
+  return path.join(workspacePath(manifest), id);
 }
 
 /** A manifest names its own root, but only configured roots grant any authority. */
@@ -117,7 +115,7 @@ export function readManifest(home: string, ticket: string) {
   return Effect.gen(function* () {
     yield* validateTicket(ticket);
     const fs = yield* FileSystem.FileSystem;
-    const file = yield* manifestPath(home, ticket);
+    const file = manifestPath(home, ticket);
     if (!(yield* fs.exists(file)))
       return yield* Effect.fail(
         outpostError("workspace-missing", `No workspace is recorded for ticket ${ticket}.`)
@@ -136,15 +134,15 @@ export function writeManifest(home: string, manifest: Manifest) {
         outpostError("invalid-state", `Refusing to write an invalid manifest: ${error.message}`)
       )
     );
-    yield* fs.makeDirectory(yield* manifestsRoot(home), { recursive: true });
-    yield* writeJsonFileAtomic(yield* manifestPath(home, manifest.ticket), checked);
+    yield* fs.makeDirectory(manifestsRoot(home), { recursive: true });
+    yield* writeJsonFileAtomic(manifestPath(home, manifest.ticket), checked);
   }).pipe(Effect.mapError(asOutpostError()));
 }
 
 export function deleteManifest(home: string, ticket: string) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    yield* fs.remove(yield* manifestPath(home, ticket), { force: true });
+    yield* fs.remove(manifestPath(home, ticket), { force: true });
   }).pipe(Effect.mapError(asOutpostError()));
 }
 
@@ -156,7 +154,7 @@ type ManifestEntry =
 export function listTickets(home: string) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const root = yield* manifestsRoot(home);
+    const root = manifestsRoot(home);
     if (!(yield* fs.exists(root))) return [];
     return (yield* fs.readDirectory(root))
       .filter((name) => name.endsWith(".json") && !name.startsWith("."))

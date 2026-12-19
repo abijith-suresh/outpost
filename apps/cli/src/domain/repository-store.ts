@@ -2,20 +2,14 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
 import type { Input } from "../protocol.js";
 import type { Repository } from "./config.js";
 import { git, gitResult, resolveCommit } from "./git.js";
 import { asOutpostError, outpostError } from "./outpost-error.js";
 import { validateWindowsGitPath } from "./windows-git-path.js";
 
-/**
- * Each registered repository gets one Outpost-owned bare store, created lazily by the first
- * create and shared by every ticket. The store has a single `origin` remote with no fetch
- * refspec: Outpost fetches only the base branches it needs, into refs/remotes/origin/<base>.
- */
 export function storePath(home: string, id: string) {
-  return Effect.map(Path.Path, (path) => path.join(home, "repos", `${id}.git`));
+  return join(home, "repos", `${id}.git`);
 }
 
 type StoreOwner = Pick<Repository, "id" | "remoteUrl">;
@@ -63,14 +57,13 @@ function verifyStore(store: string, repo: StoreOwner) {
 export function inspectStore(home: string, repo: StoreOwner) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const store = yield* storePath(home, repo.id);
+    const store = storePath(home, repo.id);
     if (!(yield* fs.exists(store))) return "absent" as const;
     yield* verifyStore(store, repo);
     return "ready" as const;
   }).pipe(Effect.mapError(asOutpostError("invalid-state")));
 }
 
-/** Initialize privately and prove the resulting config with Git before publishing the store. */
 function initializeStore(store: string, repo: Repository) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -126,7 +119,7 @@ function fetchRemoteHead(store: string, repo: Repository) {
 
 export function selectBase(home: string, repo: Repository, input: Input<"create">) {
   return Effect.gen(function* () {
-    const store = yield* storePath(home, repo.id);
+    const store = storePath(home, repo.id);
     const initialized = (yield* inspectStore(home, repo)) === "ready";
     const selected = input.base ?? repo.baseBranch;
     if (input.offline) {
@@ -166,7 +159,6 @@ export function selectBase(home: string, repo: Repository, input: Input<"create"
   });
 }
 
-/** Fetches exactly one branch into its remote-tracking ref and returns the fetched commit. */
 export function fetchBranch(store: string, repo: Pick<Repository, "id">, branch: string) {
   return Effect.gen(function* () {
     const result = yield* gitResult(store, [

@@ -16,9 +16,8 @@ import { createTempDir, mkdirSync, path, setupAfterEach, writeFileSync } from ".
 
 setupAfterEach();
 const run = <A, E>(effect: Effect.Effect<A, E, never>) => Effect.runPromise(Effect.exit(effect));
-const provided = <A, E>(
-  effect: Effect.Effect<A, E, import("effect/FileSystem").FileSystem | import("effect/Path").Path>
-) => run(effect.pipe(Effect.provide(NodeServices.layer)));
+const provided = <A, E>(effect: Effect.Effect<A, E, import("effect/FileSystem").FileSystem>) =>
+  run(effect.pipe(Effect.provide(NodeServices.layer)));
 function rejection(exit: Exit.Exit<unknown, unknown>, ...messages: string[]) {
   expect(Exit.isFailure(exit)).toBe(true);
   if (Exit.isFailure(exit))

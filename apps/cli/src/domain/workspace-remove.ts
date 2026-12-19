@@ -1,9 +1,8 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import type { Data, Input, RemoveBlocker, RemovedMember } from "../protocol.js";
-import { loadState } from "./config.js";
+import { loadForMutation } from "./config.js";
 import { deleteBranchAt, gitResult, hasChanges, resolveCommit } from "./git.js";
-import { acquireHomeLock } from "./mutation-lock.js";
 import { COMMIT_HASH } from "./names.js";
 import { asOutpostError, outpostError } from "./outpost-error.js";
 import { fetchBranch } from "./repository-store.js";
@@ -125,11 +124,7 @@ export function removeWorkspace({ ticket, discard, dryRun, force, offline }: Inp
           )
         );
 
-    let state = yield* loadState();
-    if (!dryRun) {
-      yield* acquireHomeLock(state.home, "remove");
-      state = yield* loadState();
-    }
+    const state = yield* loadForMutation("remove", dryRun);
     let inspection = yield* inspectWorkspace(state, ticket);
     const { manifest, path } = inspection;
     for (const id of approvals.keys())
@@ -265,7 +260,7 @@ export function removeWorkspace({ ticket, discard, dryRun, force, offline }: Inp
       const fs = yield* FileSystem.FileSystem;
       const current = yield* inspectAgents(path);
       if (current === "generated" || (current === "modified" && force && agents === "modified"))
-        yield* fs.remove(yield* agentsPath(path), { force: true });
+        yield* fs.remove(agentsPath(path), { force: true });
       yield* removeEmptyDirectory(path);
       if (yield* fs.exists(path))
         result.leftovers = (yield* fs.readDirectory(path)).sort().slice(0, 20);
