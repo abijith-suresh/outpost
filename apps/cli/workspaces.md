@@ -23,6 +23,8 @@ Only `--offline` uses cached bases. Existing branches are never adopted or reset
 `outpost list` reads ticket records. `outpost status <ticket>` checks the actual
 worktrees. Neither fetches. For the browser view, `outpost ui` prints a private
 link valid once within five minutes. Keep it out of logs and chat.
+On a computer shared with other users, open that link yourself. With `--open`
+they could briefly see it in the process list.
 
 ## Remove
 
@@ -55,6 +57,7 @@ For `unsupported-state`, preserve the old home and finish its tickets with
 Git or the release that created them. Set `OUTPOST_HOME` to a fresh directory
 and register repositories again. Outpost never migrates records.
 
-On Windows, choose short paths. Outpost checks literal and canonical paths
+On Windows, keep `OUTPOST_HOME` inside your user profile so other users can't
+read it, and choose short paths. Outpost checks literal and canonical paths
 before creation. Git directories must fit 220 UTF-8 bytes, working directories
 258 UTF-16 code units and worktree administrative directories 243 units.

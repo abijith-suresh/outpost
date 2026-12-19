@@ -1,7 +1,7 @@
-import { tmpdir } from "node:os";
 import path from "node:path";
 import * as Effect from "effect/Effect";
 import type { Data } from "../protocol.js";
+import { ApplicationInvocation } from "./context.js";
 import { gitResult } from "./git.js";
 import { COMMIT_HASH, isBranchName } from "./names.js";
 import { outpostError } from "./outpost-error.js";
@@ -16,10 +16,10 @@ function gitReason(stderr: string) {
 function lsRemote(remoteUrl: string, args: ReadonlyArray<string>, maxOutputBytes: number) {
   return Effect.gen(function* () {
     yield* validateTransport(remoteUrl);
-    const cwd = tmpdir();
-    return yield* gitResult(cwd, ["ls-remote", ...args], {
+    const { home } = yield* ApplicationInvocation;
+    return yield* gitResult(home, ["ls-remote", ...args], {
       maxOutputBytes,
-      env: { GIT_CEILING_DIRECTORIES: path.dirname(cwd) },
+      env: { GIT_CEILING_DIRECTORIES: path.dirname(home) },
     });
   });
 }

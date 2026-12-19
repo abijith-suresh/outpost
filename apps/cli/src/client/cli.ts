@@ -8,6 +8,12 @@ const argv = process.argv.slice(2);
 const json = argv.includes("--json");
 let command: string | null = null;
 
+// A reader such as head can close the pipe early.
+for (const stream of [process.stdout, process.stderr])
+  stream.on("error", (error: NodeJS.ErrnoException) =>
+    process.exit(error.code === "EPIPE" ? process.exitCode : 1)
+  );
+
 async function main() {
   const flags = ["--help", "--version", "--json"];
   for (const flag of flags)

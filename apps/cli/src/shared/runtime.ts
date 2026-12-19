@@ -1,5 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 declare const OUTPOST_VERSION: string;
@@ -11,8 +11,11 @@ const directory = join(home, ".daemon");
 export const record = join(directory, "daemon.json");
 export const log = join(directory, "daemon.log");
 export const secret = () => randomBytes(32).toString("hex");
+// Binding the home stops a copied record from sending commands to the original home's daemon.
 export const proof = (token: string, nonce: string) =>
-  createHmac("sha256", token).update(nonce).digest("hex");
+  createHmac("sha256", token)
+    .update(`${nonce}\n${realpathSync.native(home)}`)
+    .digest("hex");
 
 export function buildId() {
   const { size, mtimeMs } = statSync(new URL("./daemon.js", import.meta.url));
@@ -67,4 +70,12 @@ export function readDaemon(): Daemon | undefined {
   )
     throw invalid;
   return state;
+}
+
+export function ownsRecord({ instance }: Daemon) {
+  try {
+    return readDaemon()?.instance === instance;
+  } catch {
+    return false;
+  }
 }

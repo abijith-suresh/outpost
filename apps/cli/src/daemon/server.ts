@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { createServer as httpServer, type IncomingMessage } from "node:http";
 import { extname, join } from "node:path";
 import { type ErrorReason, failure } from "../protocol.js";
-import { type Daemon, host, proof } from "../shared/runtime.js";
+import { type Daemon, host, ownsRecord, proof } from "../shared/runtime.js";
 import { BrowserSession, equal } from "./auth.js";
 import { prepare } from "./operations.js";
 
@@ -125,6 +125,8 @@ export function createServer(state: Daemon, report: (message: string, error: unk
         if (request.method !== "POST" || !url.startsWith("/api/v1/"))
           throw new Refusal(404, "Unknown operation.");
         const body = await readBody(request);
+        // A replacement may already be running. Never let two daemons accept work for one home.
+        if (!ownsRecord(state)) stop();
         if (stopping) throw new Refusal(409, "Daemon is stopping.", "daemon-unavailable");
         const path = url.slice(8);
         if (path === "pair") {

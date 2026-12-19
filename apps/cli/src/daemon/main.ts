@@ -8,6 +8,7 @@ import {
   type Daemon,
   host,
   log,
+  ownsRecord,
   privateDirectory,
   readDaemon,
   record,
@@ -80,18 +81,13 @@ export async function run(port: number) {
     try {
       if (!(await publish(state))) return;
       stage = "shut down the daemon";
-      const ownsRecord = () => readDaemon()?.instance === state.instance;
       const monitor = setInterval(() => {
-        try {
-          if (!ownsRecord()) stop();
-        } catch {
-          stop();
-        }
+        if (!ownsRecord(state)) stop();
       }, 1000);
       for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, stop);
       await closed;
       clearInterval(monitor);
-      if (ownsRecord()) unlinkSync(record);
+      if (ownsRecord(state)) unlinkSync(record);
     } finally {
       if (server.listening) server.close();
     }

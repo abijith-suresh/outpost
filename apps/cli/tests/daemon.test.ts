@@ -223,6 +223,42 @@ it("recovers after a crash and exits when its record disappears", async () => {
   expect((await ok("daemon", "status")).status).toBe("running");
 });
 
+it("never sends a copied home's commands to the original home's daemon", async () => {
+  const original = useHome();
+  await ok("list");
+  const copy = useHome();
+  cpSync(original, copy, { recursive: true });
+  const root = createTempDir("outpost-root-");
+  await ok("config", "set", "worktreesRoot", root);
+  expect((await ok("config", "show")).worktreesRoot).toBe(root);
+  expect(existsSync(path.join(original, "config.json"))).toBe(false);
+});
+
+it("refuses work as soon as its record is replaced", async () => {
+  useHome();
+  await ok("list");
+  const replaced = { ...daemon(), instance: "replacement" };
+  writeFileSync(record(), JSON.stringify(replaced), { mode: 0o600 });
+  expect((await post("list", { input: {} }, replaced.token)).status).toBe(409);
+});
+
+it("checks remotes after the daemon's first temporary directory is gone", async () => {
+  useHome();
+  const temporary = createTempDir("outpost-caller-");
+  for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, temporary);
+  await ok("list");
+  vi.unstubAllEnvs();
+  rmSync(temporary, { recursive: true });
+  await ok("repo", "add", createRemote("svc").url, "--base", "main");
+});
+
+it("exits quietly when its reader closes the pipe", async () => {
+  useHome();
+  const { child, result } = start(["describe"]);
+  child.stdout.destroy();
+  expect(await result).toMatchObject({ code: 0, stderr: "" });
+});
+
 it("lets two agents create different tickets at once", async () => {
   useHome();
   await ok("repo", "add", createRemote("svc").url);
