@@ -77,10 +77,12 @@ export function resolveCommit(repo: string, ref: string) {
 export function deleteBranchAt(repo: string, branch: string, tip: string) {
   return Effect.gen(function* () {
     const ref = `refs/heads/${branch}`;
+    if ((yield* listWorktrees(repo)).some((entry) => entry.branch === ref))
+      return "checked-out" as const;
     const symbolic = yield* gitResult(repo, ["symbolic-ref", "--quiet", ref]);
-    if (symbolic.exitCode === 0) return "symbolic" as const;
+    if (symbolic.exitCode !== 1) return "symbolic-ref" as const;
     const deleted = yield* gitResult(repo, ["update-ref", "--no-deref", "-d", ref, tip]);
-    return deleted.exitCode === 0 ? ("deleted" as const) : ("moved" as const);
+    return deleted.exitCode === 0 ? ("deleted" as const) : ("approval-stale" as const);
   });
 }
 

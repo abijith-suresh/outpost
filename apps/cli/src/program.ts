@@ -13,7 +13,7 @@ import {
 import { previewGuidance, setConfig, setGuidance, showConfig } from "./application/settings.js";
 import { createWorkspace } from "./application/workspace-create.js";
 import { listWorkspaces } from "./application/workspace-list.js";
-import { parseDiscard, removeWorkspace } from "./application/workspace-remove.js";
+import { removeWorkspace } from "./application/workspace-remove.js";
 import { workspaceStatus } from "./application/workspace-status.js";
 import {
   commandTokens,
@@ -66,6 +66,23 @@ function command<C extends CommandOutput["command"]>(
     ),
     Effect.mapError(asOutpostError("operation-failed"))
   );
+}
+
+function parseDiscard(values: readonly string[]): Effect.Effect<Record<string, string>, Failure> {
+  const discard: Record<string, string> = Object.create(null);
+  for (const value of values) {
+    const separator = value.lastIndexOf("=");
+    const id = value.slice(0, separator);
+    if (separator <= 0 || Object.hasOwn(discard, id))
+      return Effect.fail(
+        outpostError(
+          "invalid-arguments",
+          "--discard-branch takes <repo>=<full branch tip commit>, once per repository."
+        )
+      );
+    discard[id] = value.slice(separator + 1);
+  }
+  return Effect.succeed(discard);
 }
 
 const ROUTES: Record<string, Route> = {
