@@ -254,6 +254,29 @@ describe("remove", () => {
     expect(readFileSync(path.join(w.pathOf("b"), "mine.txt"), "utf8")).toBe("user\n");
   });
 
+  it("reports locks on missing pending and retained checkouts before considering removal", async () => {
+    const w = await workspace();
+    const manifest = readJson(w.manifestFile);
+    manifest.members[0].state = "pending";
+    manifest.members[1].state = "retained";
+    writeFileSync(w.manifestFile, JSON.stringify(manifest));
+    for (const id of ["a", "b"]) {
+      git(storeOf(w.home, id), "worktree", "lock", "--reason", "external disk", w.pathOf(id));
+      renameSync(w.pathOf(id), `${w.pathOf(id)}-away`);
+    }
+    const status = await partial("status", "TCK-1");
+    expect(status.members).toMatchObject([
+      { id: "a", state: "pending", locked: true },
+      { id: "b", state: "retained", locked: true },
+    ]);
+    const result = await partial("remove", "TCK-1", "--force");
+    expect(result.blockers).toMatchObject([
+      { member: "a", code: "unconfirmed" },
+      { member: "b", code: "locked" },
+    ]);
+    expect(readJson(w.manifestFile)).toEqual(manifest);
+  });
+
   it("needs --force for a modified AGENTS.md and never deletes unrecognized folder contents", async () => {
     const w = await workspace();
     const agents = path.join(w.created.path, "AGENTS.md");
@@ -293,6 +316,51 @@ describe("remove", () => {
     preserved(before.remote);
     expect(refs()).toBe(before.refs);
     expect(existsSync(w.pathOf("a"))).toBe(true);
+  });
+
+  it("stops when a later checkout changes after the first member is removed", async () => {
+    const w = await workspace();
+    const store = storeOf(w.home, "a");
+    // A committed ref transaction is after A's worktree removal, before B's final check.
+    git(store, "config", "core.hooksPath", path.join(store, "hooks"));
+    writeFileSync(
+      path.join(store, "hooks", "reference-transaction"),
+      `#!/bin/sh
+if test "$1" = committed && ! test -e ../../worktrees/TCK-1/a; then
+  echo late > ../../worktrees/TCK-1/b/late.txt
+fi
+`,
+      { mode: 0o755 }
+    );
+    const result = await partial("remove", "TCK-1");
+    expect(result).toMatchObject({
+      status: "partial",
+      blockers: [{ member: "b", code: "changed" }],
+      members: [{ worktree: "removed" }, { worktree: "kept" }],
+    });
+    expect(readFileSync(path.join(w.pathOf("b"), "late.txt"), "utf8")).toBe("late\n");
+    expect(readJson(w.manifestFile).members).toEqual([
+      expect.objectContaining({ id: "b", state: "active" }),
+    ]);
+  });
+
+  it("keeps a retained branch checked out elsewhere even with exact approval", async () => {
+    const w = await workspace();
+    const tip = w.commit("a");
+    await ok("remove", "TCK-1", "--offline");
+    const other = path.join(w.home, "other");
+    git(storeOf(w.home, "a"), "worktree", "add", "--quiet", other, "feat/TCK-1");
+    const result = await ok(
+      "remove",
+      "TCK-1",
+      "--force",
+      "--offline",
+      "--discard-branch",
+      `a=${tip}`
+    );
+    expect(result.members[0].branch).toMatchObject({ outcome: "kept", reason: "checked-out" });
+    expect(w.branchOf("a")).toBe(tip);
+    expect(git(other, "rev-parse", "HEAD")).toBe(tip);
   });
 
   it("records progress so a failed member can be retried without redoing completed ones", async () => {

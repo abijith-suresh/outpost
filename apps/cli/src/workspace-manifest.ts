@@ -13,30 +13,21 @@ import {
   TicketSchema,
 } from "./names.js";
 import { asOutpostError, outpostError } from "./outpost-error.js";
+import type { ErrorReason } from "./protocol.js";
 import { writeJsonFileAtomic } from "./store.js";
 
 export const MANIFEST_VERSION = 9;
 
-export const CommitSchema = Schema.String.check(Schema.isPattern(COMMIT_HASH));
-
-/**
- * - pending: recorded before its worktree was created; never adopted or deleted by recovery.
- * - active: Outpost created its worktree and branch.
- * - retained: its worktree was removed and its branch kept, awaiting merge or approval.
- */
-export const MemberStateSchema = Schema.Literals(["pending", "active", "retained"]);
-
-export const MemberSchema = Schema.Struct({
+const MemberSchema = Schema.Struct({
   id: RepositoryIdSchema,
   remoteUrl: RemoteUrlSchema,
-  /** Base branch on the remote, fetched to refs/remotes/origin/<base>. */
   base: BranchNameSchema,
-  baseCommit: CommitSchema,
-  state: MemberStateSchema,
+  baseCommit: Schema.String.check(Schema.isPattern(COMMIT_HASH)),
+  state: Schema.Literals(["pending", "active", "retained"]),
 });
 export type Member = typeof MemberSchema.Type;
 
-export const ManifestSchema = Schema.Struct({
+const ManifestSchema = Schema.Struct({
   version: Schema.Literal(MANIFEST_VERSION),
   ticket: TicketSchema,
   /** The one branch Outpost created in every member. */
@@ -65,11 +56,11 @@ export function validateTicket(ticket: string) {
       );
 }
 
-export function manifestsRoot(home: string) {
+function manifestsRoot(home: string) {
   return Effect.map(Path.Path, (path) => path.join(home, "workspaces"));
 }
 
-export function manifestPath(home: string, ticket: string) {
+function manifestPath(home: string, ticket: string) {
   return Effect.map(Path.Path, (path) => path.join(home, "workspaces", `${ticket}.json`));
 }
 
@@ -157,34 +148,39 @@ export function deleteManifest(home: string, ticket: string) {
   }).pipe(Effect.mapError(asOutpostError()));
 }
 
-export type ManifestEntry =
+type ManifestEntry =
   | { ticket: string; manifest: Manifest }
-  | { ticket: string; error: { reason: string; message: string } };
+  | { ticket: string; error: { reason: ErrorReason; message: string } };
 
-/** Cheap listing: reads recorded manifests only and never runs Git. */
-export function listManifests(home: string) {
+/** A filename alone reserves its ticket, even if the manifest is unreadable. */
+export function listTickets(home: string) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
     const root = yield* manifestsRoot(home);
-    if (!(yield* fs.exists(root))) return [] as ManifestEntry[];
-    const names = (yield* fs.readDirectory(root))
+    if (!(yield* fs.exists(root))) return [];
+    return (yield* fs.readDirectory(root))
       .filter((name) => name.endsWith(".json") && !name.startsWith("."))
-      .sort();
-    return yield* Effect.forEach(names, (name) => {
-      const ticket = name.slice(0, -5);
-      const file = path.join(root, name);
-      return fs.readFileString(file).pipe(
-        Effect.mapError(asOutpostError("invalid-state")),
-        Effect.flatMap((text) => decodeManifest(text, file, ticket)),
-        Effect.map((manifest): ManifestEntry => ({ ticket, manifest })),
-        Effect.catch((error) =>
-          Effect.succeed<ManifestEntry>({
-            ticket,
-            error: { reason: error.reason ?? "invalid-state", message: error.message },
-          })
-        )
-      );
-    });
+      .sort()
+      .map((name) => name.slice(0, -5));
   }).pipe(Effect.mapError(asOutpostError("invalid-state")));
+}
+
+export function listManifests(home: string) {
+  return Effect.gen(function* () {
+    const tickets = yield* listTickets(home);
+    return yield* Effect.forEach(
+      tickets,
+      (ticket) =>
+        readManifest(home, ticket).pipe(
+          Effect.match({
+            onSuccess: (manifest): ManifestEntry => ({ ticket, manifest }),
+            onFailure: ({ reason, message }): ManifestEntry => ({
+              ticket,
+              error: { reason: reason === "unsupported-state" ? reason : "invalid-state", message },
+            }),
+          })
+        ),
+      { concurrency: 4 }
+    );
+  });
 }

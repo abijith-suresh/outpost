@@ -1,42 +1,30 @@
+import path from "node:path";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
-import { reasonDetails } from "./error-reasons.js";
-import { OutpostError } from "./outpost-error.js";
+import { outpostError } from "./outpost-error.js";
 import { resolveCanonicalPath } from "./path-safety.js";
 
-// Git for Windows v2.56.0.windows.2 setup.c explicit GIT_DIR startup uses strlen(GIT_DIR) >
-// PATH_MAX - 40. MinGW's default PATH_MAX is 260 (crt/limits.h).
-const WINDOWS_GIT_DIR_BYTES = 220;
-// compat/mingw.c mingw_getcwd() stores cwd in wchar_t[MAX_PATH], including its NUL.
-// Its sole direct caller, strbuf_getcwd(), grows the UTF-8 output buffer on ERANGE.
-// Win32 process creation additionally reserves a trailing separator, then NUL.
-const WINDOWS_GIT_CWD_UNITS = 258;
-// Linked-worktree bootstrap opens /HEAD, /commondir and optionally /config.worktree
-// before configuration enables long paths. Reserve the longest suffix (16) + NUL.
-const WINDOWS_GIT_ADMIN_UNITS = 260 - 16 - 1;
-
-export type WindowsGitPathKind = "gitdir" | "cwd" | "administrative-directory";
+const budgets = {
+  gitdir: 260 - 40, // Git's explicit GIT_DIR startup guard counts UTF-8 bytes.
+  cwd: 260 - 2, // Trailing separator and NUL, in UTF-16 code units.
+  "administrative-directory": 260 - 17, // /config.worktree and NUL, before core.longpaths.
+};
+type WindowsGitPathKind = keyof typeof budgets;
 
 /** Pure metrics also exercise native Windows syntax and Unicode on non-Windows CI. */
 export function validateWindowsGitPathLength(value: string, kind: WindowsGitPathKind) {
   const bytes = kind === "gitdir";
   const count = bytes ? Buffer.byteLength(value, "utf8") : value.length;
-  const budget = bytes
-    ? WINDOWS_GIT_DIR_BYTES
-    : kind === "cwd"
-      ? WINDOWS_GIT_CWD_UNITS
-      : WINDOWS_GIT_ADMIN_UNITS;
+  const budget = budgets[kind];
   const unit = bytes ? "UTF-8 bytes" : "UTF-16 code units";
   return count <= budget
     ? Effect.void
     : Effect.fail(
-        new OutpostError({
-          ...reasonDetails("invalid-arguments"),
-          action:
-            "Run from a shorter user-owned current directory, or choose a shorter user-owned Outpost home for new repositories or worktreesRoot for future workspaces. Preserve the original home and paths to inspect existing work; Outpost does not move them.",
-          message: `Windows Git ${kind} path exceeds the supported budget: ${value} (${count} ${unit}; maximum ${budget}). Choose a shorter user-owned root before retrying. Existing paths and state are preserved.`,
-        })
+        outpostError(
+          "invalid-arguments",
+          `Windows Git ${kind} path exceeds the supported budget: ${value} (${count} ${unit}; maximum ${budget}). Choose a shorter user-owned root before retrying. Existing paths and state are preserved.`,
+          "Run from a shorter user-owned current directory, or choose a shorter user-owned Outpost home for new repositories or worktreesRoot for future workspaces. Preserve the original home and paths to inspect existing work; Outpost does not move them."
+        )
       );
 }
 
@@ -47,14 +35,11 @@ export function validateWindowsGitPath(
 ) {
   if (platform !== "win32") return Effect.void;
   return Effect.gen(function* () {
-    const path = yield* Path.Path;
     const literal = path.resolve(value);
     const canonical = yield* resolveCanonicalPath(literal);
-    yield* validateWindowsGitPathLength(canonical, kind);
-    // Git checks explicit argv/environment spelling before resolving junctions.
-    // GetCurrentDirectoryW can likewise return that spelling before realpath.
-    if (literal !== canonical) yield* validateWindowsGitPathLength(literal, kind);
-    if (value !== literal && value !== canonical) yield* validateWindowsGitPathLength(value, kind);
+    // An explicit argument can exceed the budget even when its junction target fits.
+    for (const spelling of new Set([canonical, literal, value]))
+      yield* validateWindowsGitPathLength(spelling, kind);
   });
 }
 
@@ -65,7 +50,6 @@ export function validateWindowsCheckout(
 ) {
   if (platform !== "win32") return Effect.void;
   return Effect.gen(function* () {
-    const path = yield* Path.Path;
     yield* validateWindowsGitPath(value, "cwd", platform);
     yield* validateWindowsGitPath(path.join(value, ".git"), "gitdir", platform);
   });
@@ -96,6 +80,15 @@ export function administrativeNameBudget(name: string, existingEntries: number) 
   return `${sanitizedWorktreeName(name)}${"9".repeat(String(existingEntries + 1).length)}`;
 }
 
+// Git and mkdtemp choose a free leaf. An occupied example may link to a shorter directory.
+function validateNewPath(parent: string, name: string, kind: WindowsGitPathKind) {
+  return Effect.gen(function* () {
+    const canonical = yield* resolveCanonicalPath(parent);
+    yield* validateWindowsGitPathLength(path.join(canonical, name), kind);
+    yield* validateWindowsGitPathLength(path.resolve(parent, name), kind);
+  });
+}
+
 export function validateWindowsWorktreePlan(
   managed: string,
   checkout: string,
@@ -104,8 +97,10 @@ export function validateWindowsWorktreePlan(
   if (platform !== "win32") return Effect.void;
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
     yield* validateWindowsGitPath(managed, "gitdir", platform);
+    // A new store's temporary sibling uses six ASCII bytes, one more than a.git.
+    if (path.basename(managed).length < 6 && !(yield* fs.exists(managed)))
+      yield* validateNewPath(path.dirname(managed), "XXXXXX", "gitdir");
     yield* validateWindowsCheckout(checkout, platform);
     const adminRoot = path.join(managed, "worktrees");
     const parent = path.dirname(
@@ -113,15 +108,6 @@ export function validateWindowsWorktreePlan(
     );
     const entries = (yield* fs.exists(parent)) ? yield* fs.readDirectory(parent) : [];
     const name = administrativeNameBudget(path.basename(checkout), entries.length);
-    const candidate = path.join(adminRoot, name);
-    // This is a length representative, not necessarily Git's next free name.
-    // An occupied representative may be a junction to a shorter directory.
-    // Resolve only its parent so it cannot undercount the prospective free path.
-    const canonicalParent = yield* resolveCanonicalPath(path.dirname(candidate));
-    yield* validateWindowsGitPathLength(
-      path.join(canonicalParent, path.basename(candidate)),
-      "administrative-directory"
-    );
-    yield* validateWindowsGitPathLength(path.resolve(candidate), "administrative-directory");
+    yield* validateNewPath(parent, path.basename(name), "administrative-directory");
   });
 }

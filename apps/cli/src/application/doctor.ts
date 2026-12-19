@@ -1,79 +1,69 @@
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import { homePaths, loadState, resolveOutpostHome } from "../config.js";
-import { gitResult } from "../git.js";
+import { git } from "../git.js";
 import { inspectHomeLock } from "../mutation-lock.js";
+import type { Data, Input } from "../protocol.js";
 import { inspectStore, storePath } from "../repository-store.js";
 import { listManifests } from "../workspace-manifest.js";
 import { invocationCwd } from "./context.js";
 
-/** Read-only health report. Unhealthy results are data with exit status 1, never repairs. */
-export function runDoctor() {
+export function runDoctor(_input: Input<"doctor">) {
   return Effect.gen(function* () {
     const home = yield* resolveOutpostHome();
-    const paths = yield* homePaths(home);
-    const cwd = yield* invocationCwd;
-    const version = yield* gitResult(cwd, ["--version"]).pipe(Effect.option);
-    const gitVersion =
-      Option.isSome(version) && version.value.exitCode === 0 ? version.value.stdout.trim() : null;
-    const lock = yield* inspectHomeLock(home);
-    const loaded = yield* loadState(home).pipe(Effect.result);
     const base = {
-      home,
-      configFile: paths.configFile,
-      registryFile: paths.registryFile,
-      git: gitVersion,
-      lock,
+      ...(yield* homePaths(home)),
+      git: yield* git(yield* invocationCwd, ["--version"]).pipe(
+        Effect.map((version) => version.trim()),
+        Effect.orElseSucceed(() => null)
+      ),
+      lock: yield* inspectHomeLock(home),
     };
-    if (Result.isFailure(loaded))
+    const loaded = yield* loadState(home).pipe(Effect.result);
+    if (Result.isFailure(loaded)) {
+      const { reason, message } = loaded.failure;
+      const problem =
+        reason === "unsupported-state" || reason === "invalid-arguments" ? reason : "invalid-state";
       return {
         ...base,
-        status:
-          loaded.failure.reason === "unsupported-state"
-            ? ("unsupported" as const)
-            : ("error" as const),
+        status: problem === "unsupported-state" ? "unsupported" : "error",
         initialized: true,
-        problems: [
-          { reason: loaded.failure.reason ?? "invalid-state", message: loaded.failure.message },
-        ],
+        problems: [{ reason: problem, message }],
         repositories: [],
         workspaces: [],
-      };
+      } satisfies Data<"doctor">;
+    }
     const state = loaded.success;
-    const repositories = yield* Effect.forEach(state.registry.repositories, (repo) =>
-      Effect.gen(function* () {
-        const path = yield* storePath(home, repo.id);
-        const inspected = yield* inspectStore(home, repo).pipe(Effect.result);
-        return Result.isSuccess(inspected)
-          ? { id: repo.id, store: path, state: inspected.success }
-          : {
-              id: repo.id,
-              store: path,
-              state: "invalid" as const,
-              message: inspected.failure.message,
-            };
-      })
+    const repositories = yield* Effect.forEach(
+      state.registry.repositories,
+      (repo) =>
+        Effect.gen(function* () {
+          const store = yield* storePath(home, repo.id);
+          const result = yield* inspectStore(home, repo).pipe(Effect.result);
+          return Result.isSuccess(result)
+            ? { id: repo.id, store, state: result.success }
+            : { id: repo.id, store, state: "invalid" as const, message: result.failure.message };
+        }),
+      { concurrency: 4 }
     );
-    const entries = yield* listManifests(home);
-    const workspaces = entries.flatMap((entry) =>
+    const workspaces = (yield* listManifests(home)).flatMap((entry) =>
       "error" in entry ? [{ ticket: entry.ticket, ...entry.error }] : []
     );
-    const problems = [
-      ...(gitVersion ? [] : [{ reason: "invalid-state", message: "System Git is not available." }]),
-      ...repositories
-        .filter((repo) => repo.state === "invalid")
-        .map((repo) => ({ reason: "invalid-state", message: repo.message as string })),
-      ...workspaces.map((workspace) => ({ reason: workspace.reason, message: workspace.message })),
-    ];
+    const problems: Data<"doctor">["problems"][number][] = [];
+    if (!base.git)
+      problems.push({ reason: "invalid-state", message: "System Git is not available." });
+    for (const repo of repositories)
+      if (repo.state === "invalid")
+        problems.push({ reason: "invalid-state", message: repo.message });
+    for (const { reason, message } of workspaces) problems.push({ reason, message });
     return {
       ...base,
-      status: problems.length > 0 ? ("degraded" as const) : ("ok" as const),
+      status: problems.length ? "degraded" : "ok",
       initialized: state.initialized,
       worktreesRoot: state.config.worktreesRoot,
       problems,
       repositories,
       workspaces,
-    };
+    } satisfies Data<"doctor">;
   });
 }

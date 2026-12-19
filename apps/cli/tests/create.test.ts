@@ -1,4 +1,4 @@
-import { rmSync } from "node:fs";
+import { appendFileSync, rmSync, writeFileSync } from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -248,6 +248,74 @@ describe("create", () => {
     });
     expect(existsSync(path.join(home, "worktrees", "I-1"))).toBe(false);
     expect(existsSync(path.join(home, "workspaces", "I-1.json"))).toBe(false);
+  });
+
+  it("never borrows store identity from parent config or accepts a valueless duplicate", async () => {
+    const { home, remotes } = await registered("svc");
+    const store = storeOf(home, "svc");
+    git(home, "init", "--quiet");
+    git(home, "config", "core.bare", "true");
+    git(home, "config", "outpost.repository", "svc");
+    git(home, "config", "remote.origin.url", remotes.svc.url);
+    mkdirSync(store, { recursive: true });
+    expect(await fail("create", "PARENT", "--repo", "svc", "--dry-run")).toMatchObject({
+      reason: "invalid-state",
+    });
+    rmSync(store, { recursive: true });
+    await ok("create", "SEED", "--repo", "svc");
+    appendFileSync(path.join(store, "config"), "[outpost]\n  repository\n");
+    expect(await fail("create", "DUP", "--repo", "svc")).toMatchObject({ reason: "invalid-state" });
+    expect(existsSync(path.join(home, "worktrees", "DUP"))).toBe(false);
+  });
+
+  it("never fills in a missing local store marker from global Git config", async () => {
+    const { home } = await registered("svc");
+    await ok("create", "SEED", "--repo", "svc");
+    const store = storeOf(home, "svc");
+    git(store, "config", "--local", "--unset", "outpost.repository");
+    process.env.GIT_CONFIG_GLOBAL = path.join(home, "global");
+    writeFileSync(process.env.GIT_CONFIG_GLOBAL, "[outpost]\n  repository = svc\n");
+    const before = snapshot(store);
+    expect(await fail("create", "GLOBAL", "--repo", "svc")).toMatchObject({
+      reason: "invalid-state",
+    });
+    preserved(before);
+  });
+
+  it("keeps Git operations in the verified store when the caller exports GIT_DIR", async () => {
+    const { home, remotes } = await registered("svc");
+    await ok("create", "SEED", "--repo", "svc");
+    process.env.GIT_DIR = path.join(remotes.svc.work, ".git");
+    await ok("create", "LOCAL", "--repo", "svc", "--base", "main", "--offline");
+    delete process.env.GIT_DIR;
+    expect(branches(storeOf(home, "svc"))).toContain("refs/heads/feat/LOCAL");
+    expect(branches(remotes.svc.work)).not.toContain("refs/heads/feat/LOCAL");
+  });
+
+  it("preserves ignored work and someone else's guidance when creation must roll back", async () => {
+    const { home } = await registered("a", "b");
+    await ok("create", "seed", "--repo", "a", "--repo", "b");
+    const store = storeOf(home, "b");
+    writeFileSync(path.join(storeOf(home, "a"), "info", "exclude"), ".env\n");
+    git(store, "config", "core.hooksPath", path.join(store, "hooks"));
+    writeFileSync(
+      path.join(store, "hooks", "post-checkout"),
+      `#!/bin/sh
+echo draft > ../a/.env
+cp ../../seed/AGENTS.md ../AGENTS.md
+`,
+      { mode: 0o755 }
+    );
+    const ticket = path.join(home, "worktrees", "late");
+    await fail("create", "late", "--repo", "a", "--repo", "b");
+    expect(readFileSync(path.join(ticket, "a", ".env"), "utf8")).toBe("draft\n");
+    expect(readFileSync(path.join(ticket, "AGENTS.md"), "utf8")).toContain("feat/seed");
+    expect(existsSync(path.join(ticket, "b"))).toBe(false);
+    expect(readJson(path.join(home, "workspaces", "late.json")).members).toEqual([
+      expect.objectContaining({ id: "a", state: "active" }),
+    ]);
+    expect(branches(storeOf(home, "a"))).toContain("refs/heads/feat/late");
+    expect(branches(store)).not.toContain("refs/heads/feat/late");
   });
 
   it("rolls back every member when a late step fails", async () => {

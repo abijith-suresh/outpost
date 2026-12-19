@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import { expect, it } from "vitest";
 import { ApplicationInvocation } from "../src/application/context.ts";
 import { RecordedInventory } from "../src/application/inventory.ts";
-import { setExtraInstructions } from "../src/application/settings.ts";
+import { setGuidance } from "../src/application/settings.ts";
 import {
   createRemote,
   createTempDir,
@@ -28,7 +28,7 @@ const read = (inventory: RecordedInventory) =>
   run(inventory.read().pipe(Effect.provide(NodeServices.layer)));
 const guarded = (home: string, inventory: RecordedInventory, revision: string, text: string) =>
   run(
-    setExtraInstructions(text).pipe(
+    setGuidance({ text }).pipe(
       Effect.provideService(ApplicationInvocation, {
         home,
         cwd: path.dirname(home),

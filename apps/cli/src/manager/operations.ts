@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import { ApplicationInvocation, type Invocation, InvocationError } from "../application/context.js";
 import type { RecordedInventory } from "../application/inventory.js";
 import { addRepository, removeRepository, setRepository } from "../application/repositories.js";
-import { setConfig, setExtraInstructions } from "../application/settings.js";
+import { setConfig, setGuidance } from "../application/settings.js";
 import { createWorkspace } from "../application/workspace-create.js";
 import { workspaceStatus } from "../application/workspace-status.js";
 import { type ErrorReason, errorMessage, errorReason } from "../error-reasons.js";
@@ -295,10 +295,10 @@ export class ManagerOperations {
         case "set-repository": {
           const id = repository(action.handle);
           if (!id) return yield* invalidSelection();
+          if (action.clearBase && action.base) return yield* invalidSelection();
           yield* setRepository({
             id,
-            ...(action.base ? { base: action.base } : {}),
-            clearBase: action.clearBase,
+            base: action.clearBase ? null : action.base || undefined,
             addTags: action.add,
             removeTags: action.remove,
           });
@@ -307,7 +307,7 @@ export class ManagerOperations {
         case "unregister": {
           const id = repository(action.handle);
           if (!id) return yield* invalidSelection();
-          yield* removeRepository(id, false);
+          yield* removeRepository({ id, dryRun: false });
           return { message: `Unregistered ${id}. Its storage was kept.` } satisfies Outcome;
         }
         case "create-workspace": {
@@ -348,7 +348,7 @@ export class ManagerOperations {
             return yield* invalidSelection();
           // Read-only: admitted without the write lock, pinned to the revision before and after.
           admit();
-          const status = yield* workspaceStatus(ticket);
+          const status = yield* workspaceStatus({ ticket });
           if ((yield* this.inventory.revision()) !== revision)
             return yield* new InvocationError({
               message: "Recorded state changed during the check. Reload and check again.",
@@ -376,13 +376,13 @@ export class ManagerOperations {
           } satisfies Outcome;
         }
         case "set-future-root":
-          yield* setConfig("worktreesRoot", action.absolutePath);
+          yield* setConfig({ worktreesRoot: action.absolutePath });
           return { message: "Saved the root for future workspaces." } satisfies Outcome;
         case "set-instructions":
-          yield* setExtraInstructions(action.text);
+          yield* setGuidance({ text: action.text });
           return { message: "Saved guidance for future workspaces." } satisfies Outcome;
         case "clear-instructions":
-          yield* setExtraInstructions("");
+          yield* setGuidance({ text: "" });
           return { message: "Cleared guidance for future workspaces." } satisfies Outcome;
       }
     });

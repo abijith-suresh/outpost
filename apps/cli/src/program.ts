@@ -1,8 +1,11 @@
+import { resolve } from "node:path";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
-import type * as FileSystem from "effect/FileSystem";
+import * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Schema from "effect/Schema";
+import { invocationCwd } from "./application/context.js";
 import { runDoctor } from "./application/doctor.js";
 import {
   addRepository,
@@ -13,7 +16,7 @@ import {
 import { previewGuidance, setConfig, setGuidance, showConfig } from "./application/settings.js";
 import { createWorkspace } from "./application/workspace-create.js";
 import { listWorkspaces } from "./application/workspace-list.js";
-import { parseDiscard, removeWorkspace } from "./application/workspace-remove.js";
+import { removeWorkspace } from "./application/workspace-remove.js";
 import { workspaceStatus } from "./application/workspace-status.js";
 import {
   commandTokens,
@@ -27,8 +30,9 @@ import { installSkill, removeSkill, skillStatus } from "./commands/skill.js";
 import { runUpdate, updateExitCode } from "./commands/update.js";
 import { domainDetails, type ErrorDetails, formatFailure, reasonDetails } from "./error-reasons.js";
 import { WARM_RUNTIME_ENV } from "./manager/runtime.js";
-import { asOutpostError } from "./outpost-error.js";
+import { asOutpostError, outpostError } from "./outpost-error.js";
 import { printCommandOutput } from "./renderer.js";
+import { ResultSchemas } from "./result-schemas.js";
 import type { CliErrorCode, CommandOutput } from "./types.js";
 
 type Services = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner;
@@ -68,6 +72,23 @@ function command<C extends CommandOutput["command"]>(
   );
 }
 
+function parseDiscard(values: readonly string[]): Effect.Effect<Record<string, string>, Failure> {
+  const discard: Record<string, string> = Object.create(null);
+  for (const value of values) {
+    const separator = value.lastIndexOf("=");
+    const id = value.slice(0, separator);
+    if (separator <= 0 || Object.hasOwn(discard, id))
+      return Effect.fail(
+        outpostError(
+          "invalid-arguments",
+          "--discard-branch takes <repo>=<full branch tip commit>, once per repository."
+        )
+      );
+    discard[id] = value.slice(separator + 1);
+  }
+  return Effect.succeed(discard);
+}
+
 const ROUTES: Record<string, Route> = {
   create: (input) =>
     command(
@@ -84,8 +105,14 @@ const ROUTES: Record<string, Route> = {
       })
     ),
   status: (input) =>
-    command("status", workspaceStatus(arg(input, "ticket")), (data) => (data.ready ? 0 : 1)),
-  list: () => command("list", listWorkspaces()),
+    command("status", workspaceStatus({ ticket: arg(input, "ticket") }), (data) =>
+      data.ready ? 0 : 1
+    ),
+  list: () =>
+    command(
+      "list",
+      listWorkspaces({}).pipe(Effect.map(Schema.decodeUnknownSync(ResultSchemas.list)))
+    ),
   remove: (input) =>
     command(
       "remove",
@@ -114,22 +141,43 @@ const ROUTES: Record<string, Route> = {
         dryRun: flag(input, "--dry-run"),
       })
     ),
-  "repo list": (input) => command("repo list", listRepositories(values(input, "--tag"))),
+  "repo list": (input) => command("repo list", listRepositories({ tags: values(input, "--tag") })),
   "repo set": (input) =>
     command(
       "repo set",
-      setRepository({
-        id: arg(input, "id"),
-        base: value(input, "--base"),
-        clearBase: flag(input, "--clear-base"),
-        addTags: values(input, "--add-tag"),
-        removeTags: values(input, "--remove-tag"),
-      })
+      flag(input, "--clear-base") && value(input, "--base") !== undefined
+        ? Effect.fail(outpostError("invalid-arguments", "Pass either --base or --clear-base."))
+        : setRepository({
+            id: arg(input, "id"),
+            base: flag(input, "--clear-base") ? null : value(input, "--base"),
+            addTags: values(input, "--add-tag"),
+            removeTags: values(input, "--remove-tag"),
+          })
     ),
   "repo remove": (input) =>
-    command("repo remove", removeRepository(arg(input, "id"), flag(input, "--dry-run"))),
-  "config show": () => command("config show", showConfig()),
-  "config set": (input) => command("config set", setConfig(arg(input, "key"), arg(input, "value"))),
+    command(
+      "repo remove",
+      removeRepository({ id: arg(input, "id"), dryRun: flag(input, "--dry-run") })
+    ),
+  "config show": () => command("config show", showConfig({})),
+  "config set": (input) =>
+    command(
+      "config set",
+      arg(input, "key") === "worktreesRoot"
+        ? setConfig({ worktreesRoot: arg(input, "value") }).pipe(
+            Effect.map(({ worktreesRoot, trustedWorktreesRoots }) => ({
+              key: "worktreesRoot",
+              value: worktreesRoot,
+              trustedWorktreesRoots,
+            }))
+          )
+        : Effect.fail(
+            outpostError(
+              "invalid-arguments",
+              `Unknown setting ${arg(input, "key")}. Supported: worktreesRoot.`
+            )
+          )
+    ),
   "guidance preview": (input) =>
     command(
       "guidance preview",
@@ -142,9 +190,22 @@ const ROUTES: Record<string, Route> = {
         base: value(input, "--base"),
       })
     ),
-  "guidance set": (input) => command("guidance set", setGuidance(arg(input, "file"))),
-  "guidance clear": () => command("guidance clear", setGuidance(undefined)),
-  doctor: () => command("doctor", runDoctor(), (data) => (data.status === "ok" ? 0 : 1)),
+  "guidance set": (input) =>
+    command(
+      "guidance set",
+      Effect.gen(function* () {
+        const text = yield* (yield* FileSystem.FileSystem)
+          .readFileString(resolve(yield* invocationCwd, arg(input, "file")))
+          .pipe(Effect.mapError(asOutpostError("invalid-arguments")));
+        return { extraInstructions: text, ...(yield* setGuidance({ text })) };
+      })
+    ),
+  "guidance clear": () =>
+    command(
+      "guidance clear",
+      setGuidance({ text: "" }).pipe(Effect.map((data) => ({ ...data, extraInstructions: "" })))
+    ),
+  doctor: () => command("doctor", runDoctor({}), (data) => (data.status === "ok" ? 0 : 1)),
   docs: (input) => runDocs(input.arguments.topic?.[0]),
   "skill show": () => runSkillShow(),
   "skill path": () => runSkillPath(),

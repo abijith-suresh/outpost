@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -6,6 +6,7 @@ import * as Path from "effect/Path";
 import type { Repository } from "./config.js";
 import { git, gitResult, resolveCommit } from "./git.js";
 import { asOutpostError, outpostError } from "./outpost-error.js";
+import type { Input } from "./protocol.js";
 import { validateWindowsGitPath } from "./windows-git-path.js";
 
 /**
@@ -17,44 +18,30 @@ export function storePath(home: string, id: string) {
   return Effect.map(Path.Path, (path) => path.join(home, "repos", `${id}.git`));
 }
 
-export type StoreState = "absent" | "ready";
+type StoreOwner = Pick<Repository, "id" | "remoteUrl">;
 
-/**
- * Proves a store belongs to this registration before any use, in one read of its own config
- * (never global or system values). A key that must be unique fails closed when missing or
- * repeated, so a tampered store is never trusted on one of several values. Never repairs or
- * repoints it.
- */
-export function inspectStore(home: string, repo: Pick<Repository, "id" | "remoteUrl">) {
+// Explicit --git-dir prevents discovery from accepting a parent repository's config.
+function verifyStore(store: string, repo: StoreOwner) {
   return Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const store = yield* storePath(home, repo.id);
-    if (!(yield* fs.exists(store))) return "absent" as StoreState;
     const config = yield* gitResult(store, [
+      "--git-dir=.",
       "config",
       "--local",
       "--null",
       "--get-regexp",
       "^(core\\.bare|outpost\\.repository|remote\\.origin\\.url)$",
     ]);
-    const values = new Map<string, string[]>();
-    for (const entry of config.stdout.split("\0")) {
-      const separator = entry.indexOf("\n");
-      if (separator === -1) continue;
-      const key = entry.slice(0, separator);
-      const value = entry.slice(separator + 1).trim();
-      values.set(key, [...(values.get(key) ?? []), value]);
-    }
+    const entries = config.stdout.split("\0");
     const single = (key: string) => {
-      const found = values.get(key);
-      return found?.length === 1 ? found[0] : undefined;
+      // A valueless occurrence still counts toward uniqueness.
+      const values = entries.filter((entry) => entry === key || entry.startsWith(`${key}\n`));
+      return values.length === 1 ? values[0].slice(key.length + 1) : undefined;
     };
-    const bare = single("core.bare")?.toLowerCase();
     if (
+      config.exitCode !== 0 ||
       config.stdoutTruncated ||
       single("outpost.repository") !== repo.id ||
-      // Git reads a key without a value as true.
-      !["true", "yes", "on", "1", ""].includes(bare ?? "false")
+      !["true", "yes", "on", "1"].includes(single("core.bare")?.toLowerCase() ?? "")
     )
       return yield* Effect.fail(
         outpostError(
@@ -70,35 +57,48 @@ export function inspectStore(home: string, repo: Pick<Repository, "id" | "remote
           "Register this remote under another --id, or move the retained store aside after preserving its branches."
         )
       );
-    return "ready" as StoreState;
   });
 }
 
-/** Creates the store in a temporary directory and renames it into place, so it is never partial. */
-function ensureStore(home: string, repo: Repository) {
+export function inspectStore(home: string, repo: StoreOwner) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
     const store = yield* storePath(home, repo.id);
-    if ((yield* inspectStore(home, repo)) === "ready") return store;
+    if (!(yield* fs.exists(store))) return "absent" as const;
+    yield* verifyStore(store, repo);
+    return "ready" as const;
+  }).pipe(Effect.mapError(asOutpostError("invalid-state")));
+}
+
+/** Initialize privately and prove the resulting config with Git before publishing the store. */
+function initializeStore(store: string, repo: Repository) {
+  return Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
     yield* validateWindowsGitPath(store, "gitdir");
-    const parent = path.dirname(store);
+    const parent = dirname(store);
     yield* fs.makeDirectory(parent, { recursive: true });
-    const temporary = path.join(parent, `.${repo.id}.${randomUUID()}.tmp`);
+    const temporary = yield* fs.makeTempDirectory({ directory: parent });
     yield* Effect.gen(function* () {
+      // URLs exclude controls. JSON quoting escapes backslashes and double quotes for Git.
+      const config = `[outpost]\n\trepository = ${repo.id}\n[remote "origin"]\n\turl = ${JSON.stringify(repo.remoteUrl)}\n`;
+      yield* fs.writeFileString(join(temporary, "config"), config, { flag: "wx" });
       yield* git(parent, ["init", "--quiet", "--bare", temporary]);
-      yield* git(temporary, ["config", "outpost.repository", repo.id]);
-      yield* git(temporary, ["config", "remote.origin.url", repo.remoteUrl]);
+      yield* verifyStore(temporary, repo);
+      if (yield* fs.exists(store))
+        return yield* Effect.fail(
+          outpostError("invalid-state", `${store} appeared during initialization.`)
+        );
       yield* fs.rename(temporary, store);
     }).pipe(Effect.onError(() => fs.remove(temporary, { recursive: true }).pipe(Effect.ignore)));
-    return store;
-  }).pipe(Effect.mapError(asOutpostError()));
+  });
 }
 
 /** A file remote becomes the working directory of upload-pack, so it must fit the Windows budget. */
 export function validateTransport(remoteUrl: string) {
   return remoteUrl.startsWith("file:")
-    ? validateWindowsGitPath(fileURLToPath(remoteUrl), "cwd")
+    ? validateWindowsGitPath(fileURLToPath(remoteUrl), "cwd").pipe(
+        Effect.mapError(asOutpostError("invalid-arguments"))
+      )
     : Effect.void;
 }
 
@@ -124,65 +124,45 @@ function fetchRemoteHead(store: string, repo: Repository) {
   });
 }
 
-function cachedRemoteHead(store: string) {
-  return gitResult(store, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]).pipe(
-    Effect.map((result) => {
-      const ref = result.stdout.trim();
-      return result.exitCode === 0 && ref.startsWith("refs/remotes/origin/")
-        ? ref.slice("refs/remotes/origin/".length)
-        : null;
-    })
-  );
-}
-
-export type BaseSelection = { branch: string; commit: string; fetched: boolean };
-
-/**
- * Read-only offline selection, shared by offline create and its dry run: the requested,
- * configured or last-seen default branch, from refs cached by an earlier online create.
- */
-export function cachedBase(home: string, repo: Repository, base: string | undefined) {
+export function selectBase(home: string, repo: Repository, input: Input<"create">) {
   return Effect.gen(function* () {
-    const missing = (detail: string) =>
-      outpostError(
-        "base-missing",
-        `${repo.id} has no cached ${detail}. Run create online once, or pass a base fetched earlier.`
-      );
-    if ((yield* inspectStore(home, repo)) === "absent")
-      return yield* Effect.fail(missing("refs yet"));
     const store = yield* storePath(home, repo.id);
-    const branch = base ?? repo.baseBranch ?? (yield* cachedRemoteHead(store));
-    if (!branch) return yield* Effect.fail(missing("default branch"));
-    const commit = yield* resolveCommit(store, `refs/remotes/origin/${branch}`);
-    if (!commit) return yield* Effect.fail(missing(`base ${branch}`));
-    return { branch, commit, fetched: false } satisfies BaseSelection;
-  });
-}
-
-/**
- * Resolves the base branch and commit for a new ticket branch. Online, this always fetches
- * the latest base and fails rather than falling back to the cache. Offline uses only the
- * cache and fails on a miss.
- */
-export function selectBase(
-  home: string,
-  repo: Repository,
-  options: { base: string | undefined; offline: boolean }
-) {
-  return Effect.gen(function* () {
-    if (options.offline) return yield* cachedBase(home, repo, options.base);
-    const store = yield* ensureStore(home, repo);
+    const initialized = (yield* inspectStore(home, repo)) === "ready";
+    const selected = input.base ?? repo.baseBranch;
+    if (input.offline) {
+      const missing = (detail: string) =>
+        outpostError(
+          "base-missing",
+          `${repo.id} has no cached ${detail}. Run create online once, or pass a base fetched earlier.`
+        );
+      if (!initialized) return yield* Effect.fail(missing("refs yet"));
+      let branch = selected;
+      if (branch === undefined) {
+        const head = yield* gitResult(store, [
+          "symbolic-ref",
+          "--quiet",
+          "refs/remotes/origin/HEAD",
+        ]);
+        const prefix = "refs/remotes/origin/";
+        if (head.exitCode !== 0 || head.stdoutTruncated || !head.stdout.startsWith(prefix))
+          return yield* Effect.fail(missing("default branch"));
+        branch = head.stdout.trim().slice(prefix.length);
+      }
+      const commit = yield* resolveCommit(store, `refs/remotes/origin/${branch}`);
+      if (!commit) return yield* Effect.fail(missing(`base ${branch}`));
+      return { branch, commit, fetched: false };
+    }
     yield* validateTransport(repo.remoteUrl);
-    const followHead = options.base === undefined && repo.baseBranch === undefined;
-    const branch = options.base ?? repo.baseBranch ?? (yield* fetchRemoteHead(store, repo));
+    if (!initialized) yield* initializeStore(store, repo);
+    const branch = selected ?? (yield* fetchRemoteHead(store, repo));
     const commit = yield* fetchBranch(store, repo, branch);
-    if (followHead)
+    if (selected === undefined)
       yield* git(store, [
         "symbolic-ref",
         "refs/remotes/origin/HEAD",
         `refs/remotes/origin/${branch}`,
       ]);
-    return { branch, commit, fetched: true } satisfies BaseSelection;
+    return { branch, commit, fetched: true };
   });
 }
 
