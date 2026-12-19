@@ -5,6 +5,7 @@ import { connect } from "../shared/connection.js";
 import {
   buildId,
   home,
+  host,
   log,
   privateDirectory,
   readDaemon,
@@ -72,6 +73,21 @@ function launch() {
   );
 }
 
+const blocked =
+  /\b(?:EACCES|EPERM|ERR_ACCESS_DENIED|EADDRNOTAVAIL|ENETUNREACH|ENETDOWN|EHOSTUNREACH)\b/;
+const loopbackAction = `Ask for permission to listen and connect on loopback (${host}), then retry.`;
+
+export function daemonFailure(error: NodeJS.ErrnoException) {
+  if (error.syscall === "connect" && error.code && blocked.test(error.code))
+    return failure(
+      "daemon-unavailable",
+      `Could not connect to ${host} (${error.code}).`,
+      loopbackAction
+    );
+  const denied = error.message.includes(`listen on ${host}`) && blocked.test(error.message);
+  return failure("daemon-unavailable", error.message, denied ? loopbackAction : undefined);
+}
+
 type Connection = NonNullable<Awaited<ReturnType<typeof connect>>>;
 
 async function requestStop(connection: Connection) {
@@ -118,6 +134,7 @@ export async function call<T>(path: string, body: unknown): Promise<T> {
     try {
       connection = state && (await connect(state));
     } catch (error) {
+      if (blocked.test((error as NodeJS.ErrnoException).code ?? "")) throw error;
       detail = `Could not verify the recorded daemon: ${(error as Error).message}.`;
       await delay(100);
       continue;
@@ -155,8 +172,7 @@ export async function call<T>(path: string, body: unknown): Promise<T> {
       }
       const latest = readPrivate(log);
       if (failed || latest !== previousLog)
-        throw failure(
-          "daemon-unavailable",
+        throw new Error(
           latest
             ?.slice(previousLog?.length ?? 0)
             .trim()

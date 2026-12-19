@@ -91,6 +91,29 @@ it("reports the first new startup message even when a stack follows", async () =
   expect(JSON.parse(result.stderr).error.message).toBe(lines[2]);
 });
 
+it.skipIf(!process.allowedNodeEnvironmentFlags.has("--allow-net"))(
+  "asks for loopback permission when the daemon cannot listen or the client cannot connect",
+  async () => {
+    useHome();
+    await ok("list");
+    const { instance } = daemon();
+    process.env.NODE_OPTIONS =
+      "--permission --allow-fs-read=* --allow-fs-write=* --allow-child-process --no-warnings";
+    const connection = await fail("list");
+    expect(connection.reason).toBe("daemon-unavailable");
+    expect(connection.message).toContain("connect to 127.0.0.1 (ERR_ACCESS_DENIED)");
+    expect(daemon().instance).toBe(instance);
+
+    useHome();
+    const denied = await fail("list");
+    expect(denied.reason).toBe("daemon-unavailable");
+    expect(denied.message).toContain("listen on 127.0.0.1 (ERR_ACCESS_DENIED)");
+    expect(denied.action).toContain("Ask for permission");
+    expect(denied.action).toContain("loopback");
+    expect(connection.action).toBe(denied.action);
+  }
+);
+
 it("serves simultaneous first commands and upgrades from one surviving daemon", async () => {
   useHome();
   for (const binary of [otherBuild(), otherBuild()]) {
