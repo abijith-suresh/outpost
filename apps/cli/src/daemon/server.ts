@@ -48,6 +48,8 @@ class Refusal extends Error {
 }
 
 const maxBody = 1024 * 1024;
+// The idle test runs the foreground daemon with a short deadline.
+const idleMs = Number(process.env.OUTPOST_DAEMON_IDLE_MS) || 30 * 60_000;
 
 async function readBody(request: IncomingMessage) {
   if (!/^application\/json(?:;\s*charset=utf-8)?$/i.test(request.headers["content-type"] ?? ""))
@@ -83,7 +85,7 @@ export function createServer(state: Daemon, report: (message: string, error: unk
   };
   const rest = () => {
     if (stopping) stop();
-    else idle = setTimeout(stop, Number(process.env.OUTPOST_DAEMON_IDLE_MS) || 30 * 60_000).unref();
+    else idle = setTimeout(stop, idleMs).unref();
   };
   const server = httpServer(
     { requestTimeout: 10000, headersTimeout: 5000, connectionsCheckingInterval: 1000 },

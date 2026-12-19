@@ -381,7 +381,7 @@ const commands: Command[] = [
   ),
   {
     name: "ui",
-    description: "Print a one-time private link to the local manager",
+    description: "Print a single-use private link to the browser UI",
     json: false,
     options: { open: { description: "Open the link in your browser instead of printing it" } },
     async run(a) {
