@@ -42,7 +42,7 @@ export function parse(command: Command, tokens: string[]): Args {
     }
     const name = token.slice(2);
     const option = command.options && Object.hasOwn(command.options, name) && command.options[name];
-    if (!option) invalid(`Unknown option ${token}.`);
+    if (!option) invalid(`Unknown option ${token.split("=", 1)[0]}.`);
     if (!option.repeatable && values.has(name)) invalid(`${token} may only be provided once.`);
     const items = values.get(name) ?? [];
     if (option.value) {

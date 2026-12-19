@@ -50,6 +50,8 @@ Check status, resolve the cause and repeat the [removal preview](../SKILL.md#rem
   `--force` cannot override other blockers.
 - `wrong-branch`, `detached` require preserving commits before returning to
   the expected branch. Ask before changing the checkout.
+- `foreign` can also mean another worktree inside the member, often one a coding
+  agent made. Ask before moving or removing it.
 - For `missing`, `foreign`, `unknown` or `locked`, check the path, mounted
   drives and Git worktree registrations. Never unlock or replace work blindly.
 - For `untrusted`, verify the original registration, store and remote with

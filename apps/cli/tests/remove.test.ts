@@ -18,6 +18,7 @@ import {
   start,
   storeOf,
   useHome,
+  wrapGit,
 } from "./helpers.ts";
 
 async function workspace() {
@@ -392,9 +393,9 @@ fi
 
   it("records progress so a failed member can be retried without redoing completed ones", async () => {
     const w = await workspace();
-    // Git refuses to remove a linked checkout with submodule storage.
-    const modules = path.join(git(w.pathOf("b"), "rev-parse", "--absolute-git-dir"), "modules");
-    mkdirSync(modules);
+    const broken = path.join(w.home, "broken");
+    writeFileSync(broken, "");
+    wrapGit(`test -f "${broken}" && test "$5 $6" = "remove ${w.pathOf("b")}" && exit 1`);
     const failed = await partial("remove", "TCK-1");
     expect(failed).toMatchObject({ status: "partial", manifest: "kept" });
     expect(failed.members.map((m: { worktree: string }) => m.worktree)).toEqual([
@@ -405,7 +406,7 @@ fi
       expect.objectContaining({ id: "b", state: "active" }),
     ]);
     expect(w.branchOf("a")).toBeNull();
-    rmSync(modules, { recursive: true });
+    rmSync(broken);
     expect(await ok("remove", "TCK-1")).toMatchObject({ status: "removed", manifest: "deleted" });
     expect(existsSync(w.created.path)).toBe(false);
   });
@@ -472,19 +473,9 @@ if test "$1" = committed; then echo SECRET=1 > ../../worktrees/TCK-1/b/.env; fi
     const tip = w.commit("a");
     const store = storeOf(w.home, "a");
     const fetched = w.remotes.a.push("advance", "new base");
-    // Git asks its filesystem monitor about changes during the post-fetch status check.
-    const monitor = path.join(store, "hooks", "monitor");
-    writeFileSync(
-      monitor,
-      `#!/bin/sh
-if test "$(git rev-parse refs/remotes/origin/main)" = "${fetched}"; then
-  git -c core.fsmonitor=false update-ref refs/remotes/origin/main ${tip}
-fi
-printf 'token\\0/\\0'
-`,
-      { mode: 0o755 }
-    );
-    git(store, "config", "core.fsmonitor", monitor);
+    wrapGit(`if test "$4" = merge-base; then
+  PATH="$TEST_PATH" git -C "${store}" update-ref refs/remotes/origin/main ${tip} ${fetched}
+fi`);
     const removed = await ok("remove", "TCK-1");
     expect(git(store, "rev-parse", "refs/remotes/origin/main")).toBe(tip);
     expect(removed.members[0].branch).toMatchObject({ outcome: "kept", reason: "not-merged" });
@@ -517,5 +508,108 @@ printf 'token\\0/\\0'
     const removed = await ok("remove", "TCK-1", "--force", "--offline");
     expect(removed).toMatchObject({ status: "removed", leftovers: [] });
     expect(readFileSync(agents, "utf8")).toBe("someone else's guidance\n");
+  });
+
+  it("finds edits that index flags or a stale filesystem monitor hide from Git", async () => {
+    const w = await workspace();
+    const file = path.join(w.pathOf("a"), "README.md");
+    const original = readFileSync(file, "utf8");
+    const refuses = async () => {
+      writeFileSync(file, "local edit\n");
+      const blocked = await partial("remove", "TCK-1");
+      expect(blocked.blockers).toEqual([expect.objectContaining({ member: "a", code: "dirty" })]);
+      writeFileSync(file, original);
+    };
+    for (const flag of ["skip-worktree", "assume-unchanged"]) {
+      git(w.pathOf("a"), "update-index", `--${flag}`, "README.md");
+      await refuses();
+      git(w.pathOf("a"), "update-index", `--no-${flag}`, "README.md");
+    }
+    const monitor = path.join(storeOf(w.home, "a"), "hooks", "monitor");
+    writeFileSync(monitor, "#!/bin/sh\nprintf 'token\\0'\n", { mode: 0o755 });
+    git(storeOf(w.home, "a"), "config", "core.fsmonitor", monitor);
+    git(w.pathOf("a"), "status");
+    await refuses();
+    expect((await ok("remove", "TCK-1")).status).toBe("removed");
+  });
+
+  it("protects worktrees nested in a member, and asks before deleting submodule commits", async () => {
+    const w = await workspace();
+    const nested = path.join(w.pathOf("a"), ".agent", "other");
+    git(w.pathOf("a"), "worktree", "add", "--quiet", "-b", "other", nested);
+    const blocked = await partial("remove", "TCK-1", "--force");
+    expect(blocked.blockers).toEqual([expect.objectContaining({ member: "a", code: "foreign" })]);
+    git(w.pathOf("a"), "worktree", "remove", nested);
+    rmSync(path.join(w.pathOf("a"), ".agent"), { recursive: true });
+    mkdirSync(path.join(git(w.pathOf("a"), "rev-parse", "--absolute-git-dir"), "modules"));
+    const submodule = await partial("remove", "TCK-1");
+    expect(submodule.blockers).toEqual([expect.objectContaining({ member: "a", code: "dirty" })]);
+    expect((await ok("remove", "TCK-1", "--force")).status).toBe("removed");
+  });
+
+  it("keeps commits reachable when a detached checkout is moved away", async () => {
+    const w = await workspace();
+    git(w.pathOf("a"), "switch", "--quiet", "--detach");
+    const orphan = w.commit("a");
+    const moved = `${w.pathOf("a")}-moved`;
+    renameSync(w.pathOf("a"), moved);
+    const blocked = await partial("remove", "TCK-1", "--force");
+    expect(blocked.blockers).toEqual([expect.objectContaining({ member: "a", code: "unknown" })]);
+    expect(git(moved, "rev-parse", "HEAD")).toBe(orphan);
+  });
+
+  it("never changes another repository that discovery finds inside the store", async () => {
+    const w = await workspace();
+    w.commit("a");
+    await ok("remove", "TCK-1", "--offline");
+    const other = path.join(path.dirname(w.remotes.a.bare), "other");
+    git(path.dirname(other), "clone", "--quiet", w.remotes.a.bare, other);
+    git(other, "branch", "feat/TCK-1");
+    const tip = w.branchOf("a");
+    const link = path.join(storeOf(w.home, "a"), ".git");
+    writeFileSync(link, `gitdir: ${path.join(other, ".git")}\n`);
+    const kept = await ok("remove", "TCK-1");
+    expect(kept.members[0].branch).toMatchObject({ outcome: "kept", reason: "not-merged", tip });
+    expect(git(other, "rev-parse", "feat/TCK-1")).toBe(git(other, "rev-parse", "main"));
+    rmSync(link);
+    expect(w.branchOf("a")).toBe(tip);
+  });
+
+  it("ignores extra fetch mappings and replacement history when proving a merge", async () => {
+    const w = await workspace();
+    const tip = w.commit("a");
+    const store = storeOf(w.home, "a");
+    const main = w.remotes.a.push("advance", "new base");
+    git(store, "fetch", "--quiet", "origin", "main");
+    git(store, "replace", "--graft", main, tip);
+    git(store, "config", "remote.origin.fetch", "+refs/heads/main:refs/heads/feat/TCK-1");
+    const removed = await ok("remove", "TCK-1");
+    expect(removed.members[0].branch).toMatchObject({ outcome: "kept", reason: "not-merged", tip });
+    expect(w.branchOf("a")).toBe(tip);
+  });
+
+  it("keeps a branch that moves just before deletion, and one whose commit is unreadable", async () => {
+    const w = await workspace();
+    const tip = w.commit("a");
+    const store = storeOf(w.home, "a");
+    const base = git(store, "rev-parse", "origin/main");
+    wrapGit(`if test "$4" = update-ref; then
+  PATH="$TEST_PATH" git -C "${store}" update-ref refs/heads/feat/TCK-1 ${base}
+fi`);
+    const raced = await ok("remove", "TCK-1", "--offline", "--discard-branch", `a=${tip}`);
+    expect(raced.members[0].branch).toMatchObject({ outcome: "kept", reason: "approval-stale" });
+    expect(w.branchOf("a")).toBe(base);
+    process.env.PATH = process.env.TEST_PATH;
+    git(store, "update-ref", "refs/heads/feat/TCK-1", tip);
+    rmSync(path.join(store, "objects", tip.slice(0, 2), tip.slice(2)));
+    expect(await ok("remove", "TCK-1")).toMatchObject({ manifest: "kept" });
+    expect(w.branchOf("a")).toBe(tip);
+  });
+
+  it("finishes cleaning up after a removal stopped once its worktrees were gone", async () => {
+    const w = await workspace();
+    for (const id of ["a", "b"]) git(storeOf(w.home, id), "worktree", "remove", w.pathOf(id));
+    expect(await ok("remove", "TCK-1")).toMatchObject({ status: "removed", manifest: "deleted" });
+    expect(existsSync(w.created.path)).toBe(false);
   });
 });

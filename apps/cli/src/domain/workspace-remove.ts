@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import type { Data, Input, RemoveBlocker, RemovedMember } from "../protocol.js";
 import { loadForMutation } from "./config.js";
-import { deleteBranchAt, gitResult, hasChanges, resolveCommit } from "./git.js";
+import { deleteBranchAt, gitResult, hasChanges, inStore, resolveCommit } from "./git.js";
 import { COMMIT_HASH } from "./names.js";
 import { asOutpostError, outpostError } from "./outpost-error.js";
 import { fetchBranch } from "./repository-store.js";
@@ -18,7 +18,7 @@ import {
 } from "./workspace-status.js";
 
 function memberBlocker(member: MemberInspection, force: boolean): RemoveBlocker | undefined {
-  const { id, path, changes, locked, blockers } = member;
+  const { id, path, changes, locked, nested, submodules, blockers } = member;
   for (const { code, message } of blockers) {
     if (code === "missing" || code === "worktree-removed") continue;
     if (code === "unconfirmed" && isEmptyPending(member)) continue;
@@ -30,15 +30,22 @@ function memberBlocker(member: MemberInspection, force: boolean): RemoveBlocker 
       code: "locked",
       message: `${path} is locked with git worktree lock. Unlock it with Git first.`,
     };
-  if (!force && changes && hasChanges(changes)) {
+  if (nested)
+    return {
+      member: id,
+      code: "foreign",
+      message: `${path} contains another worktree, ${nested}. Move or remove it with Git first.`,
+    };
+  if (!force && changes && (hasChanges(changes) || submodules)) {
     const summary = Object.entries(changes)
       .filter(([, count]) => count > 0)
       .map(([label, count]) => `${count} ${label}`)
+      .concat(submodules ? "submodule" : [])
       .join(", ");
     return {
       member: id,
       code: "dirty",
-      message: `${path} has ${summary} entries. Ignored files such as .env or build output are deleted too. Removing them needs --force after the user approves.`,
+      message: `${path} has ${summary} entries. Ignored files such as .env, build output, nested repositories and commits made only in submodules are deleted too. Removing them needs --force after the user approves.`,
     };
   }
 }
@@ -92,12 +99,11 @@ function disposeBranch(
       branch.outcome = "kept";
       if ("reason" in target) return { ...branch, reason: target.reason };
       if (tip !== target.commit) {
-        const merged = yield* gitResult(member.store, [
-          "merge-base",
-          "--is-ancestor",
-          tip,
-          target.commit,
-        ]);
+        const merged = yield* gitResult(
+          member.store,
+          [...inStore, "merge-base", "--is-ancestor", tip, target.commit],
+          { env: { GIT_NO_REPLACE_OBJECTS: "1" } }
+        );
         if (merged.exitCode !== 0) return { ...branch, reason: "not-merged" as const };
       }
       branch.reason = "merged";
@@ -220,6 +226,7 @@ export function removeWorkspace({ ticket, discard, dryRun, force, offline }: Inp
         // Let Git finish unregistering this checkout before releasing the home lock.
         const removed = yield* Effect.uninterruptible(
           gitResult(member.store, [
+            ...inStore,
             "worktree",
             "remove",
             ...(force ? ["--force"] : []),
@@ -255,10 +262,11 @@ export function removeWorkspace({ ticket, discard, dryRun, force, offline }: Inp
       return result;
     }
 
-    // A retry for retained branches must never touch a replacement folder.
-    if (removedWorktree) {
+    // A retry must never touch a replacement folder, but an interrupted removal can leave
+    // the generated guidance behind. Its hash proves that Outpost wrote it.
+    const current = yield* inspectAgents(path);
+    if (removedWorktree || current === "generated") {
       const fs = yield* FileSystem.FileSystem;
-      const current = yield* inspectAgents(path);
       if (current === "generated" || (current === "modified" && force && agents === "modified"))
         yield* fs.remove(agentsPath(path), { force: true });
       yield* removeEmptyDirectory(path);

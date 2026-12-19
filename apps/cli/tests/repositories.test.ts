@@ -117,6 +117,13 @@ describe("repository registration", () => {
     expect(existsSync(home)).toBe(false);
   });
 
+  it("refuses SSH addresses that could carry a password or token", async () => {
+    useHome();
+    for (const url of ["me:secret@example.com:app.git", "git@example.com:app.git?t=secret"])
+      expect(JSON.stringify(await fail("repo", "add", url))).not.toContain("secret");
+    expect((await ok("repo", "list")).repositories).toEqual([]);
+  });
+
   it("accepts SSH users and derives a portable id", async () => {
     useHome();
     const added = await ok("repo", "add", "git@github.com:Team/Pricing-Service.git", "--dry-run");
@@ -338,8 +345,9 @@ describe("default base verification", () => {
     expect(JSON.stringify(registration)).not.toContain("hunter2");
 
     await ok("repo", "add", url);
-    // Trace output includes the rewritten URL even when Git hides it in the fatal message.
-    process.env.GIT_TRACE = "1";
+    // A trace includes the rewritten URL even when Git hides it in the fatal message.
+    const trace = path.join(createTempDir(), "trace");
+    process.env.GIT_TRACE = trace;
     for (const base of [[], ["--base", "main"]]) {
       const error = await fail("create", "T-1", "--repo", "app", ...base);
       expect(error.reason).toBe("fetch-failed");
@@ -347,6 +355,7 @@ describe("default base verification", () => {
       expect(error.message).toContain("127.0.0.1:9");
       expect(JSON.stringify(error)).not.toContain("hunter2");
     }
+    expect(existsSync(trace)).toBe(false);
   });
 
   it("keeps tag edits, clearing, default-less and dry-run registration and offline create off the network", async () => {

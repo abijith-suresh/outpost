@@ -19,7 +19,12 @@ import {
   workspacePath,
 } from "./workspace-manifest.js";
 
-export type MemberInspection = StatusMember & { registered: boolean };
+export type MemberInspection = StatusMember & {
+  registered: boolean;
+  /** Another worktree of this store inside the checkout. */
+  nested: string | null;
+  submodules: boolean;
+};
 
 /** Even an absent path and branch can leave a registered (possibly locked) worktree. */
 export function isEmptyPending(member: MemberInspection) {
@@ -60,6 +65,8 @@ export function inspectMember(state: State, manifest: Manifest, member: Member) 
       store,
       worktree: "none",
       registered: false,
+      nested: null,
+      submodules: false,
       locked: false,
       expectedBranch: manifest.branch,
       branch: null,
@@ -97,7 +104,10 @@ export function inspectMember(state: State, manifest: Manifest, member: Member) 
     const key = yield* getCanonicalPortablePathKey(path);
     let entry: (typeof entries)[number] | undefined;
     for (const candidate of entries) {
-      if ((yield* getCanonicalPortablePathKey(candidate.path)) !== key) continue;
+      const candidateKey = yield* getCanonicalPortablePathKey(candidate.path);
+      if (candidateKey.startsWith(`${key}/`) && (yield* fs.exists(candidate.path)))
+        result.nested = candidate.path;
+      if (candidateKey !== key) continue;
       if (entry) return block("unknown", `Multiple worktree registrations match ${path}.`);
       entry = candidate;
       result.registered = true;
@@ -127,6 +137,11 @@ export function inspectMember(state: State, manifest: Manifest, member: Member) 
         `The worktree was removed and branch ${manifest.branch} was kept${result.branchTip ? ` at ${result.branchTip}` : ""} in ${store}. Rerun outpost remove after it is merged, or approve discarding it.`
       );
     }
+    if (!exists && entry && entry.branch !== ref)
+      return block(
+        "unknown",
+        `${path} is missing, but Git last recorded it away from ${manifest.branch} at ${entry.head}. Restore the folder, or keep that commit on a branch and run git worktree prune.`
+      );
     if (!exists) return block("missing", `${path} does not exist.`);
     // The path must be this store's own linked worktree: registered there, not reached
     // through a symlink, and with its Git directory inside the store's worktrees folder.
@@ -158,6 +173,7 @@ export function inspectMember(state: State, manifest: Manifest, member: Member) 
     const status = yield* readWorktreeStatus(path).pipe(Effect.option);
     if (Option.isNone(status)) return block("unknown", `git status failed in ${path}.`);
     result.worktree = "present";
+    result.submodules = yield* fs.exists(`${gitDir}/modules`);
     result.branch = status.value.branch;
     result.head = status.value.head;
     result.changes = status.value.changes;
@@ -225,7 +241,9 @@ export function workspaceStatus({ ticket }: Input<"status">) {
       branch: manifest.branch,
       createdAt: manifest.createdAt,
       ready: members.every((member) => member.blockers.length === 0),
-      members: members.map(({ registered: _registered, ...member }) => member),
+      members: members.map(
+        ({ registered: _registered, nested: _nested, submodules: _submodules, ...member }) => member
+      ),
     } satisfies Data<"status">;
   });
 }

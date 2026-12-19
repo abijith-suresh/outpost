@@ -55,7 +55,8 @@ after a failed fetch without asking.
 
 1. Run `outpost remove TCK-1234 --dry-run --json`. Read `data.blockers`.
 2. For `dirty` or `agents-modified`, show what would be lost across **all**
-   members. Include ignored files such as `.env` and edits to `AGENTS.md`.
+   members. Include ignored files such as `.env`, nested Git
+   repositories, submodule commits that were never pushed and edits to `AGENTS.md`.
    Offer to preserve the work. Add `--force` only after explicit approval
    to discard it. If the work changes, ask again. Stop for [other blockers](references/recovery.md#blocked-removal).
 3. Run `outpost remove TCK-1234 --json` with only the approved flags.

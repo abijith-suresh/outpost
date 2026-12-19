@@ -18,6 +18,9 @@ const repositoryVariables = new Set([
   "GIT_REPLACE_REF_BASE",
 ]);
 
+// Traces print credentials and private headers.
+const diagnostics = /^GIT_(?:TRACE|CURL_VERBOSE)/i;
+
 export type GitOptions = {
   env?: Readonly<Record<string, string>>;
   maxOutputBytes?: number;
@@ -53,18 +56,19 @@ export function runGit(args: readonly string[], options: GitOptions = {}) {
 
     const maxOutputBytes = options.maxOutputBytes ?? 256 * 1024;
     const platformOptions = process.platform === "win32" ? ["-c", "core.longpaths=true"] : [];
+    const inherited = Object.entries(environment).filter(
+      ([key]) => !repositoryVariables.has(key.toUpperCase()) && !diagnostics.test(key)
+    );
     const env: NodeJS.ProcessEnv = {
-      ...environment,
+      ...Object.fromEntries(inherited),
       ...options.env,
       GCM_INTERACTIVE: "never",
       GIT_TERMINAL_PROMPT: "0",
-      // Trace2 can expose URLs before repository discovery.
+      // Configuration can also turn on trace2.
       GIT_TRACE2: "0",
       GIT_TRACE2_EVENT: "0",
       GIT_TRACE2_PERF: "0",
     };
-    for (const key of Object.keys(env))
-      if (repositoryVariables.has(key.toUpperCase())) delete env[key];
 
     return yield* Effect.scoped(
       Effect.gen(function* () {

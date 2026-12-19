@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import type { Input } from "../protocol.js";
 import type { Repository } from "./config.js";
-import { git, gitResult, resolveCommit } from "./git.js";
+import { git, gitResult, inStore, resolveCommit } from "./git.js";
 import { asOutpostError, outpostError } from "./outpost-error.js";
 import { validateWindowsGitPath } from "./windows-git-path.js";
 
@@ -14,11 +14,10 @@ export function storePath(home: string, id: string) {
 
 type StoreOwner = Pick<Repository, "id" | "remoteUrl">;
 
-// Explicit --git-dir prevents discovery from accepting a parent repository's config.
 function verifyStore(store: string, repo: StoreOwner) {
   return Effect.gen(function* () {
     const config = yield* gitResult(store, [
-      "--git-dir=.",
+      ...inStore,
       "config",
       "--local",
       "--null",
@@ -97,7 +96,7 @@ export function validateTransport(remoteUrl: string) {
 
 function fetchRemoteHead(store: string, repo: Repository) {
   return Effect.gen(function* () {
-    const result = yield* gitResult(store, ["ls-remote", "--symref", "origin", "HEAD"]);
+    const result = yield* gitResult(store, [...inStore, "ls-remote", "--symref", "origin", "HEAD"]);
     if (result.exitCode !== 0)
       return yield* Effect.fail(
         outpostError(
@@ -132,6 +131,7 @@ export function selectBase(home: string, repo: Repository, input: Input<"create"
       let branch = selected;
       if (branch === undefined) {
         const head = yield* gitResult(store, [
+          ...inStore,
           "symbolic-ref",
           "--quiet",
           "refs/remotes/origin/HEAD",
@@ -145,12 +145,12 @@ export function selectBase(home: string, repo: Repository, input: Input<"create"
       if (!commit) return yield* Effect.fail(missing(`base ${branch}`));
       return { branch, commit, fetched: false };
     }
-    yield* validateTransport(repo.remoteUrl);
     if (!initialized) yield* initializeStore(store, repo);
     const branch = selected ?? (yield* fetchRemoteHead(store, repo));
     const commit = yield* fetchBranch(store, repo, branch);
     if (selected === undefined)
       yield* git(store, [
+        ...inStore,
         "symbolic-ref",
         "refs/remotes/origin/HEAD",
         `refs/remotes/origin/${branch}`,
@@ -162,7 +162,10 @@ export function selectBase(home: string, repo: Repository, input: Input<"create"
 export function fetchBranch(store: string, repo: Pick<Repository, "id">, branch: string) {
   return Effect.gen(function* () {
     const result = yield* gitResult(store, [
+      ...inStore,
       "fetch",
+      // Configured mappings could overwrite a local branch.
+      "--refmap=",
       "--quiet",
       "--no-tags",
       "--no-write-fetch-head",
@@ -173,6 +176,7 @@ export function fetchBranch(store: string, repo: Pick<Repository, "id">, branch:
     if (result.exitCode !== 0) {
       // Classify by exit status, not message text: 2 means the remote lacks the branch.
       const probe = yield* gitResult(store, [
+        ...inStore,
         "ls-remote",
         "--exit-code",
         "origin",

@@ -197,24 +197,22 @@ export function readJson(file: string) {
   return JSON.parse(readFileSync(file, "utf8"));
 }
 
-export function pauseGit(id: string, action: "add" | "remove" = "add") {
+export function wrapGit(script: string) {
   const dir = createTempDir();
-  const file = path.join(dir, "paused");
-  process.env.TEST_STORE = storeOf(process.env.OUTPOST_HOME as string, id);
-  process.env.TEST_GATE = file;
   process.env.TEST_PATH = process.env.PATH;
-  writeFileSync(
-    path.join(dir, "git"),
-    `#!/bin/sh
-if test "$2" = "$TEST_STORE" && test "$3 $4" = "worktree ${action}"; then
-  touch "$TEST_GATE"
-  while test -f "$TEST_GATE"; do sleep 0.02; done
-fi
-PATH="$TEST_PATH" exec git "$@"
-`,
-    { mode: 0o755 }
-  );
+  writeFileSync(path.join(dir, "git"), `#!/bin/sh\n${script}\nPATH="$TEST_PATH" exec git "$@"\n`, {
+    mode: 0o755,
+  });
   process.env.PATH = `${dir}:${process.env.PATH}`;
+}
+
+export function pauseGit(id: string, action: "add" | "remove" = "add") {
+  const file = path.join(createTempDir(), "paused");
+  const store = storeOf(process.env.OUTPOST_HOME as string, id);
+  wrapGit(`if test "$2" = "${store}" && test "$4 $5" = "worktree ${action}"; then
+  touch "${file}"
+  while test -f "${file}"; do sleep 0.02; done
+fi`);
   return {
     wait: () =>
       vi.waitFor(() => expect(existsSync(file)).toBe(true), { timeout: 5000, interval: 20 }),

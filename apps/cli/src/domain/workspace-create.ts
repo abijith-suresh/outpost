@@ -2,11 +2,11 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import type { Data, Input, Selection } from "../protocol.js";
 import { findRepository, loadForMutation, matchesTags, type State } from "./config.js";
-import { deleteBranchAt, git, gitResult, hasChanges, resolveCommit } from "./git.js";
+import { deleteBranchAt, git, gitResult, hasChanges, inStore, resolveCommit } from "./git.js";
 import { asOutpostError, outpostError } from "./outpost-error.js";
 import { validateWorktreeGuidancePath } from "./path-safety.js";
 import { validateBranchName } from "./repositories.js";
-import { inspectStore, selectBase, storePath } from "./repository-store.js";
+import { inspectStore, selectBase, storePath, validateTransport } from "./repository-store.js";
 import { removeEmptyDirectory } from "./store.js";
 import { validateWindowsWorktreePlan } from "./windows-git-path.js";
 import { renderAgentsMarkdown, writeAgents } from "./workspace-agents.js";
@@ -105,6 +105,7 @@ export function createWorkspace(input: Input<"create">) {
           const path = memberPath(location, repo.id);
           yield* validateWorktreeGuidancePath(folder, path);
           yield* validateWindowsWorktreePlan(store, path);
+          if (!offline) yield* validateTransport(repo.remoteUrl);
           if ((yield* inspectStore(home, repo)) === "ready")
             yield* requireBranchAbsent(store, repo.id, branch);
           return { repo, store, path };
@@ -182,6 +183,7 @@ export function createWorkspace(input: Input<"create">) {
         yield* Effect.uninterruptible(
           Effect.gen(function* () {
             yield* git(store, [
+              ...inStore,
               "worktree",
               "add",
               "--quiet",
@@ -216,6 +218,7 @@ function rollback(state: State, manifest: Manifest, folder: string) {
       if (
         current.blockers.length ||
         current.locked ||
+        current.nested ||
         !current.changes ||
         hasChanges(current.changes) ||
         current.head !== member.baseCommit
@@ -223,7 +226,12 @@ function rollback(state: State, manifest: Manifest, folder: string) {
         remaining.unshift(member);
         continue;
       }
-      const { exitCode } = yield* gitResult(current.store, ["worktree", "remove", current.path]);
+      const { exitCode } = yield* gitResult(current.store, [
+        ...inStore,
+        "worktree",
+        "remove",
+        current.path,
+      ]);
       if (exitCode !== 0) remaining.unshift(member);
       else if (
         (yield* deleteBranchAt(current.store, manifest.branch, member.baseCommit)) !== "deleted"

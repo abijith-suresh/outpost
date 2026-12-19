@@ -9,6 +9,11 @@ function redact(text: string) {
   return text.replace(/:\/\/[^\s/]+@/g, "://");
 }
 
+// Pin discovery so checks and changes always reach the same store.
+export const inStore = ["--git-dir=."];
+
+const commandName = (args: ReadonlyArray<string>) => args.find((arg) => /^[a-z][a-z-]*$/.test(arg));
+
 export function gitResult(cwd: string, args: ReadonlyArray<string>, options: GitOptions = {}) {
   return runGit(["-C", cwd, ...args], options).pipe(
     Effect.map((result) => ({
@@ -21,7 +26,10 @@ export function gitResult(cwd: string, args: ReadonlyArray<string>, options: Git
         : redact(result.stderr.text).trim().slice(0, 2000),
     })),
     Effect.mapError((error) =>
-      outpostError("operation-failed", `git ${args[0]} could not run: ${redact(error.message)}`)
+      outpostError(
+        "operation-failed",
+        `git ${commandName(args)} could not run: ${redact(error.message)}`
+      )
     )
   );
 }
@@ -38,50 +46,60 @@ export function git(
       return yield* Effect.fail(
         outpostError(
           reason,
-          `git ${args[0]} failed (exit status ${result.exitCode}): ${result.stderr}`
+          `git ${commandName(args)} failed (exit status ${result.exitCode}): ${result.stderr}`
         )
       );
     if (result.stdoutTruncated)
       return yield* Effect.fail(
-        outpostError("operation-failed", `git ${args[0]} exceeded the output limit.`)
+        outpostError("operation-failed", `git ${commandName(args)} exceeded the output limit.`)
       );
     return result.stdout;
   });
 }
 
-export function resolveCommit(repo: string, ref: string) {
+/** Reads a branch tip even when its object is missing, so damage never looks like absence. */
+export function resolveCommit(store: string, ref: string) {
   return Effect.gen(function* () {
-    const result = yield* gitResult(repo, [
+    const result = yield* gitResult(store, [
+      ...inStore,
       "rev-parse",
       "--verify",
       "--quiet",
       "--end-of-options",
-      `${ref}^{commit}`,
+      ref,
     ]);
     if (result.exitCode === 1) return null;
     const commit = result.stdout.trim();
     if (result.exitCode !== 0 || result.stdoutTruncated || !COMMIT_HASH.test(commit))
-      return yield* Effect.fail(outpostError("invalid-state", `Cannot resolve ${ref} in ${repo}.`));
+      return yield* Effect.fail(
+        outpostError("invalid-state", `Cannot resolve ${ref} in ${store}.`)
+      );
     return commit;
   });
 }
 
 // Dereferencing a symbolic ref could delete a different branch, even at the same tip.
-export function deleteBranchAt(repo: string, branch: string, tip: string) {
+export function deleteBranchAt(store: string, branch: string, tip: string) {
   return Effect.gen(function* () {
     const ref = `refs/heads/${branch}`;
-    if ((yield* listWorktrees(repo)).some((entry) => entry.branch === ref))
+    if ((yield* listWorktrees(store)).some((entry) => entry.branch === ref))
       return "checked-out" as const;
-    const symbolic = yield* gitResult(repo, ["symbolic-ref", "--quiet", ref]);
+    const symbolic = yield* gitResult(store, [...inStore, "symbolic-ref", "--quiet", ref]);
     if (symbolic.exitCode !== 1) return "symbolic-ref" as const;
-    const deleted = yield* gitResult(repo, ["update-ref", "--no-deref", "-d", ref, tip]);
+    const deleted = yield* gitResult(store, [
+      ...inStore,
+      "update-ref",
+      "--no-deref",
+      "-d",
+      ref,
+      tip,
+    ]);
     return deleted.exitCode === 0 ? ("deleted" as const) : ("approval-stale" as const);
   });
 }
 
 export function listWorktrees(store: string) {
-  // Registration and locks must come from the same bare directory as the ownership proof.
-  return git(store, ["--git-dir=.", "worktree", "list", "--porcelain", "-z"], "invalid-state", {
+  return git(store, [...inStore, "worktree", "list", "--porcelain", "-z"], "invalid-state", {
     maxOutputBytes: 8 * 1024 * 1024,
   }).pipe(
     Effect.map((output) =>
@@ -103,24 +121,37 @@ export function listWorktrees(store: string) {
   );
 }
 
-// User settings must not hide untracked, ignored or submodule changes or refresh the index.
+// User settings must not hide changes or refresh the index.
 export function readWorktreeStatus(worktree: string) {
-  return git(
-    worktree,
+  const read = (args: string[]) =>
+    git(worktree, args, "invalid-state", {
+      maxOutputBytes: 16 * 1024 * 1024,
+      env: { GIT_OPTIONAL_LOCKS: "0" },
+    });
+  return Effect.all(
     [
-      "status",
-      "--porcelain=v2",
-      "--branch",
-      "-z",
-      "--untracked-files=normal",
-      "--ignored=matching",
-      "--ignore-submodules=none",
+      read([
+        "-c",
+        "core.fsmonitor=false",
+        // Sparse checkout handling reveals edits under skip-worktree.
+        "-c",
+        "core.sparseCheckout=true",
+        "status",
+        "--porcelain=v2",
+        "--branch",
+        "-z",
+        "--untracked-files=normal",
+        "--ignored=matching",
+        "--ignore-submodules=none",
+      ]),
+      read(["ls-files", "-v", "-z"]),
     ],
-    "invalid-state",
-    { maxOutputBytes: 16 * 1024 * 1024, env: { GIT_OPTIONAL_LOCKS: "0" } }
+    { concurrency: "unbounded" }
   ).pipe(
-    Effect.map((output) => {
+    Effect.map(([output, files]) => {
       const changes: Changes = { staged: 0, unstaged: 0, untracked: 0, conflicted: 0, ignored: 0 };
+      // A lowercase tag marks an assume-unchanged file. Git will not say whether it was edited.
+      changes.unstaged = files.split("\0").filter((file) => /^[a-z] /.test(file)).length;
       let head: string | null = null;
       let branch: string | null = null;
       const fields = output.split("\0");
