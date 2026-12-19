@@ -45,7 +45,7 @@
     "test": "node ../../scripts/check-lock.mjs node scripts/vitest.mjs run",
     "test:watch": "node ../../scripts/check-lock.mjs node scripts/vitest.mjs",
     "test:smoke": "node ../../scripts/check-lock.mjs node scripts/smoke.mjs",
-    "typecheck": "node ../../scripts/check-lock.mjs node ../../scripts/tsc.mjs -p tsconfig.json",
+    "typecheck": "node ../../scripts/check-lock.mjs node scripts/tsc.mjs -p tsconfig.json",
     "verify": "node ../../scripts/check-lock.mjs --shell \"npm run typecheck && npm test && node scripts/generate-docs.mjs --check\"",
     "docs:generate": "node ../../scripts/check-lock.mjs --shell \"node scripts/build.mjs --client && node scripts/generate-docs.mjs\"",
     "docs:check": "node ../../scripts/check-lock.mjs --shell \"node scripts/build.mjs --client && node scripts/generate-docs.mjs --check\""
