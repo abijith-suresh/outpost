@@ -20,12 +20,6 @@ function run<A, E>(effect: Effect.Effect<A, E, ApplicationInvocation | NodeServi
 }
 
 describe("Git child processes", () => {
-  it("drains finite multi-megabyte stderr before waiting for an exit status", async () => {
-    const result = await run(
-      runGit(alias('process.stderr.write("x".repeat(2 * 1024 * 1024)); process.exitCode = 23'))
-    );
-    expect(result.exitCode).toBe(23);
-  });
   it("checks exit status before accepting stdout", async () => {
     const args = alias(
       'process.stdout.write("plausible result"); process.stderr.write("failure detail"); process.exitCode = 9'
@@ -34,12 +28,19 @@ describe("Git child processes", () => {
   });
   it("bounds retained bytes while draining both streams", async () => {
     const args = alias(
-      'process.stdout.write("o".repeat(2 * 1024 * 1024)); process.stderr.write("e".repeat(2 * 1024 * 1024))'
+      'process.stdout.write("o".repeat(2 * 1024 * 1024)); process.stderr.write("e".repeat(2 * 1024 * 1024)); process.exitCode = 23'
     );
     const result = await run(runGit(args, { maxOutputBytes: 1024 }));
     expect(result.stdout).toEqual({ text: "o".repeat(1024), truncated: true });
     expect(result.stderr).toEqual({ text: "e".repeat(1024), truncated: true });
-    expect(result.exitCode).toBe(0);
+    expect(result.exitCode).toBe(23);
+  });
+  it("filters a listing larger than the output limit", async () => {
+    const args = alias(
+      'process.stdout.write("H file\\0".repeat(300000) + "h kept\\0" + "H file\\0".repeat(300000))'
+    );
+    const result = await run(runGit(args, { maxOutputBytes: 1024, keep: /^h / }));
+    expect(result.stdout).toEqual({ text: "h kept\0", truncated: false });
   });
   it("rejects truncated stdout and terminates on timeout", async () => {
     const args = alias('process.stdout.write("x".repeat(8192))');

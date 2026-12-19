@@ -62,8 +62,7 @@ export function git(cwd: string, ...args: string[]): string {
 }
 
 /** Selects a fresh disposable Outpost home for this test. */
-export function useHome(): string {
-  const home = path.join(createTempDir("outpost-home-"), "home");
+export function useHome(home = path.join(createTempDir("outpost-home-"), "home")): string {
   homes.add(home);
   process.env.OUTPOST_HOME = home;
   return home;

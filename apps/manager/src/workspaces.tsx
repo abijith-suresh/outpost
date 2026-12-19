@@ -20,9 +20,9 @@ function memberSummary(m: StatusMember) {
         : `${m.branch} (expected ${m.expectedBranch})`;
   const c = m.changes;
   const changes = c
-    ? ` · ${c.staged} staged, ${c.unstaged} unstaged, ${c.untracked} untracked, ${c.conflicted} conflicts`
+    ? ` · ${c.staged} staged, ${c.unstaged} unstaged, ${c.untracked} untracked, ${c.ignored} ignored, ${c.conflicted} conflicts`
     : "";
-  return `${m.id} (${m.state}): worktree ${m.worktree}${m.worktree === "present" ? `, ${branch}` : ""}${changes}`;
+  return `${m.id} (${m.state}): worktree ${m.worktree}${m.locked ? ", locked" : ""}${m.worktree === "present" ? `, ${branch}` : ""}${changes}`;
 }
 
 type Recorded = Extract<ListedWorkspace, { state: "recorded" }>;

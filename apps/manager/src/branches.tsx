@@ -159,8 +159,11 @@ export function BranchPicker(props: {
               move(-1);
             } else if (event.key === "Enter") {
               event.preventDefault();
-              const option = open() ? options()[highlighted()] : undefined;
+              // Typed text with no match yet must not turn into the remote default.
+              const typed = active() !== highlighted();
+              const option = open() && !typed ? options()[highlighted()] : undefined;
               if (option) choose(option);
+              else setOpen(false);
             } else if (event.key === "Escape" && open()) {
               event.preventDefault();
               event.stopPropagation();

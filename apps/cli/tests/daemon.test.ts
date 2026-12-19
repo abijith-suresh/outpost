@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, cpSync, rmSync, statSync } from "node:fs";
+import { appendFileSync, cpSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { type AddressInfo, createServer as listen, type Socket } from "node:net";
 import { expect, it, vi } from "vitest";
@@ -232,6 +232,19 @@ it("never sends a copied home's commands to the original home's daemon", async (
   await ok("config", "set", "worktreesRoot", root);
   expect((await ok("config", "show")).worktreesRoot).toBe(root);
   expect(existsSync(path.join(original, "config.json"))).toBe(false);
+});
+
+it("treats a home reached through a link as the same home", async () => {
+  const home = useHome();
+  await ok("repo", "add", createRemote("svc").url);
+  await ok("daemon", "stop");
+  const link = path.join(createTempDir(), "link");
+  symlinkSync(home, link, process.platform === "win32" ? "junction" : "dir");
+  useHome(link);
+  await ok("create", "T-1", "--repo", "svc");
+  await ok("daemon", "stop");
+  process.env.OUTPOST_HOME = home;
+  expect((await ok("status", "T-1")).ready).toBe(true);
 });
 
 it("refuses work as soon as its record is replaced", async () => {

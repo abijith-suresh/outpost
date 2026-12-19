@@ -27,9 +27,11 @@ under [apps/cli/src](apps/cli/src).
 2. In [client/commands.ts](apps/cli/src/client/commands.ts), register the syntax,
    map arguments to input and render the result. Keep Effect and domain imports
    out of the client. [client/cli.ts](apps/cli/src/client/cli.ts) handles JSON and exits.
-3. Register the input schema, mutation flag and handler in
+3. Register the input schema, handler, mutation flag and browser access in
    [daemon/operations.ts](apps/cli/src/daemon/operations.ts). Put domain logic in
    [domain/](apps/cli/src/domain). Only the daemon runs it.
+   A handler that writes starts with `loadForMutation`, which also takes the lock
+   other processes respect.
 
 Test through the CLI or HTTP with a real daemon and Git. Update the
 [skill](apps/cli/skills/outpost/SKILL.md) if the workflow changes. Run

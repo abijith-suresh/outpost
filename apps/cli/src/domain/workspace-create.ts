@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import type { Data, Input, Selection } from "../protocol.js";
 import { findRepository, loadForMutation, matchesTags, type State } from "./config.js";
-import { deleteBranchAt, git, gitResult, hasChanges, inStore, resolveCommit } from "./git.js";
+import { deleteBranchAt, git, gitResult, hasChanges, inStore, readRefTip } from "./git.js";
 import { asOutpostError, outpostError } from "./outpost-error.js";
 import { validateWorktreeGuidancePath } from "./path-safety.js";
 import { validateBranchName } from "./repositories.js";
@@ -57,7 +57,7 @@ export function selectRepositories(state: State, { repos, tags }: Selection) {
 
 function requireBranchAbsent(store: string, id: string, branch: string) {
   return Effect.gen(function* () {
-    const commit = yield* resolveCommit(store, `refs/heads/${branch}`);
+    const commit = yield* readRefTip(store, `refs/heads/${branch}`);
     if (commit !== null)
       return yield* Effect.fail(
         outpostError(

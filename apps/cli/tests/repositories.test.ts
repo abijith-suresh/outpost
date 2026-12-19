@@ -119,7 +119,12 @@ describe("repository registration", () => {
 
   it("refuses SSH addresses that could carry a password or token", async () => {
     useHome();
-    for (const url of ["me:secret@example.com:app.git", "git@example.com:app.git?t=secret"])
+    for (const url of [
+      "me:secret@example.com:app.git",
+      "me:secret@example.com/team/app.git",
+      "git@example.com:app.git?t=secret",
+      "https::https://me:secret@example.com/app.git",
+    ])
       expect(JSON.stringify(await fail("repo", "add", url))).not.toContain("secret");
     expect((await ok("repo", "list")).repositories).toEqual([]);
   });

@@ -54,7 +54,7 @@ after a failed fetch without asking.
 ## Remove a ticket
 
 1. Run `outpost remove TCK-1234 --dry-run --json`. Read `data.blockers`.
-2. For `dirty` or `agents-modified`, show what would be lost across **all**
+2. For `dirty`, `missing` or `agents-modified`, show what would be lost across **all**
    members. Include ignored files such as `.env`, nested Git
    repositories, submodule commits that were never pushed and edits to `AGENTS.md`.
    Offer to preserve the work. Add `--force` only after explicit approval

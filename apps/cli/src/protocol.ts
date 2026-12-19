@@ -1,7 +1,8 @@
 /**
  * The contract between the Outpost daemon and its clients (the CLI and the browser UI).
- * Every operation is `POST /api/v1/<name with "/" for spaces>` with a JSON `Request` body and a
- * JSON `Reply`. This module stays free of runtime dependencies so every client can import it.
+ * Every operation is `POST /api/v1/<name with "/" for spaces>` with a JSON body
+ * `{ input, environment? }` and a JSON `Reply`. Only the CLI may send its environment, so that Git
+ * sees the caller's SSH agent, proxy and credentials. This module stays free of runtime dependencies so every client can import it.
  */
 export type Changes = {
   staged: number;
@@ -66,6 +67,7 @@ export type RemoveBlocker = {
   code:
     | "dirty"
     | "agents-modified"
+    | "missing"
     | "foreign"
     | "locked"
     | "unknown"
@@ -257,12 +259,6 @@ export type Input<Name extends OperationName> = Operations[Name]["input"];
 export type Data<Name extends OperationName> = Operations[Name]["data"];
 type Empty = Record<string, never>;
 
-/** `environment` is the caller's, so Git sees the caller's SSH agent, proxy and credentials. */
-export type Request<Name extends OperationName = OperationName> = {
-  input: Input<Name>;
-  /** Sent by the CLI only. The browser's operations run with the daemon's own environment. */
-  environment?: Readonly<Record<string, string>>;
-};
 export type Reply<T> = { ok: true; data: T } | { ok: false; error: OutpostFailure };
 
 /** `reason` is the stable contract; `message` is for people. */

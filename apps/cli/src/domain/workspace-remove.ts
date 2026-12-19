@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import type { Data, Input, RemoveBlocker, RemovedMember } from "../protocol.js";
 import { loadForMutation } from "./config.js";
-import { deleteBranchAt, gitResult, hasChanges, inStore, resolveCommit } from "./git.js";
+import { deleteBranchAt, gitResult, hasChanges, inStore, readRefTip } from "./git.js";
 import { COMMIT_HASH } from "./names.js";
 import { asOutpostError, outpostError } from "./outpost-error.js";
 import { fetchBranch } from "./repository-store.js";
@@ -20,7 +20,8 @@ import {
 function memberBlocker(member: MemberInspection, force: boolean): RemoveBlocker | undefined {
   const { id, path, changes, locked, nested, submodules, blockers } = member;
   for (const { code, message } of blockers) {
-    if (code === "missing" || code === "worktree-removed") continue;
+    if (code === "worktree-removed") continue;
+    if (code === "missing" && (force || !member.registered)) continue;
     if (code === "unconfirmed" && isEmptyPending(member)) continue;
     return { member: id, code, message };
   }
@@ -92,7 +93,7 @@ function disposeBranch(
 ) {
   return Effect.gen(function* () {
     // Worktree removal may have raced a ref change. Use this tip all the way to update-ref.
-    const tip = yield* resolveCommit(member.store, `refs/heads/${member.expectedBranch}`);
+    const tip = yield* readRefTip(member.store, `refs/heads/${member.expectedBranch}`);
     const branch = branchPlan(member, approved, !target, tip);
     if (!tip || branch.outcome === "kept") return branch;
     if (target) {
@@ -262,10 +263,11 @@ export function removeWorkspace({ ticket, discard, dryRun, force, offline }: Inp
       return result;
     }
 
-    // A retry must never touch a replacement folder, but an interrupted removal can leave
-    // the generated guidance behind. Its hash proves that Outpost wrote it.
+    // A retry for retained branches must never touch a replacement folder. A member still active
+    // means an earlier removal was interrupted before it could clean up.
     const current = yield* inspectAgents(path);
-    if (removedWorktree || current === "generated") {
+    const interrupted = manifest.members.some((member) => member.state === "active");
+    if (removedWorktree || (interrupted && current === "generated")) {
       const fs = yield* FileSystem.FileSystem;
       if (current === "generated" || (current === "modified" && force && agents === "modified"))
         yield* fs.remove(agentsPath(path), { force: true });

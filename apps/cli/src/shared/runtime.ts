@@ -5,8 +5,20 @@ import { join, resolve } from "node:path";
 declare const OUTPOST_VERSION: string;
 export const version = OUTPOST_VERSION;
 export const host = "127.0.0.1";
+
+// Records keep absolute paths, so every spelling of one home must resolve to the same path.
+function canonical(path: string) {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return path;
+  }
+}
+
 const { OUTPOST_HOME, HOME, USERPROFILE } = process.env;
-export const home = resolve(OUTPOST_HOME || join(HOME ?? USERPROFILE ?? process.cwd(), ".outpost"));
+export const home = canonical(
+  resolve(OUTPOST_HOME || join(HOME ?? USERPROFILE ?? process.cwd(), ".outpost"))
+);
 const directory = join(home, ".daemon");
 export const record = join(directory, "daemon.json");
 export const log = join(directory, "daemon.log");

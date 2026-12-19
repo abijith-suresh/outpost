@@ -4,7 +4,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import type { BlockerCode, Data, Input, StatusMember } from "../protocol.js";
 import { loadState, type State } from "./config.js";
-import { gitResult, listWorktrees, readWorktreeStatus, resolveCommit } from "./git.js";
+import { gitResult, listWorktrees, readRefTip, readWorktreeStatus } from "./git.js";
 import { COMMIT_HASH } from "./names.js";
 import { asOutpostError, outpostError } from "./outpost-error.js";
 import { getCanonicalPortablePathKey } from "./path-safety.js";
@@ -122,7 +122,7 @@ export function inspectMember(state: State, manifest: Manifest, member: Member) 
         COMMIT_HASH.test(entry.head) &&
         !/^0+$/.test(entry.head)
           ? entry.head
-          : yield* resolveCommit(store, ref);
+          : yield* readRefTip(store, ref);
 
     if (member.state === "pending") {
       return block(
@@ -142,7 +142,13 @@ export function inspectMember(state: State, manifest: Manifest, member: Member) 
         "unknown",
         `${path} is missing, but Git last recorded it away from ${manifest.branch} at ${entry.head}. Restore the folder, or keep that commit on a branch and run git worktree prune.`
       );
-    if (!exists) return block("missing", `${path} does not exist.`);
+    if (!exists)
+      return block(
+        "missing",
+        entry
+          ? `${path} does not exist, but Git still tracks it. If the folder was moved, put it back: removing it now loses its staged changes and any commits made only in submodules. Otherwise removing it needs --force after the user approves.`
+          : `${path} does not exist.`
+      );
     // The path must be this store's own linked worktree: registered there, not reached
     // through a symlink, and with its Git directory inside the store's worktrees folder.
     const dirs = yield* gitResult(path, [

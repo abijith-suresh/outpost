@@ -142,6 +142,8 @@ describe("persisted state", () => {
     expect(set.trustedWorktreesRoots).toEqual([path.join(home, "worktrees"), next]);
     expect((await ok("create", "T-2", "--repo", "svc")).path).toBe(path.join(next, "T-2"));
     expect((await ok("status", "T-1")).path).toBe(path.join(home, "worktrees", "T-1"));
+    const inside = path.join(next, "T-1", "svc", "inner");
+    expect((await fail("config", "set", "worktreesRoot", inside)).reason).toBe("invalid-arguments");
     expect(await fail("config", "set", "worktreesRoot", "relative")).toMatchObject({
       reason: "invalid-arguments",
     });

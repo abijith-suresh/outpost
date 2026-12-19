@@ -4,7 +4,7 @@ import { extname, join } from "node:path";
 import { type ErrorReason, failure } from "../protocol.js";
 import { type Daemon, host, ownsRecord, proof } from "../shared/runtime.js";
 import { BrowserSession, equal } from "./auth.js";
-import { prepare } from "./operations.js";
+import { findOperation, prepare } from "./operations.js";
 
 const SECURITY_HEADERS = {
   "Cache-Control": "no-store",
@@ -140,12 +140,14 @@ export function createServer(state: Daemon, report: (message: string, error: unk
         }
         const authorization = headers.authorization ?? "";
         const cli = equal(authorization, `Bearer ${state.token}`);
-        if (!cli) {
-          if (!browser.accepts(authorization))
-            throw new Refusal(401, "Invalid session.", "unauthorized");
-          if (path === "remove" || path === "daemon/link" || "environment" in body)
-            throw new Refusal(403, "CLI access required.", "unauthorized");
-        }
+        if (!cli && !browser.accepts(authorization))
+          throw new Refusal(401, "Invalid session.", "unauthorized");
+        const operation = findOperation(path);
+        if (
+          !cli &&
+          (path === "daemon/link" || operation?.browser === false || "environment" in body)
+        )
+          throw new Refusal(403, "CLI access required.", "unauthorized");
         if (path === "daemon/link" || path === "daemon/stop") {
           if (Object.keys(body).length) throw new Refusal(400, "Expected an empty object.");
           if (path === "daemon/link")
@@ -153,14 +155,14 @@ export function createServer(state: Daemon, report: (message: string, error: unk
           stop();
           return success(null);
         }
-        const operation = prepare(path, body);
         if (!operation) throw new Refusal(404, "Unknown operation.");
-        if (operation._tag === "Failure") throw new Refusal(400, operation.failure.message);
-        operationName = operation.success.name;
+        operationName = operation.name;
+        const run = prepare(operation.name, body);
+        if (run._tag === "Failure") throw new Refusal(400, run.failure.message);
         if (abort.signal.aborted) return;
         response.flushHeaders();
         heartbeat = setInterval(() => response.write("\n"), 10_000);
-        json(await operation.success.run(abort.signal));
+        json(await run.success(abort.signal));
       } catch (error) {
         if (abort.signal.aborted) return;
         request.resume();

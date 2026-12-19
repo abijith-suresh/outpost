@@ -39,6 +39,8 @@ const mutations = Semaphore.makeUnsafe(1);
 type Operation<K extends OperationName> = {
   input: Schema.Codec<Input<K>>;
   mutation: boolean;
+  /** Whether the paired browser may call it. */
+  browser: boolean;
   handler: (
     input: Input<K>
   ) => Effect.Effect<
@@ -52,10 +54,16 @@ const operations: { [K in OperationName]: Operation<K> } = {
   create: {
     input: Schema.Struct({ ...selection, offline: flag, dryRun: flag }),
     mutation: true,
+    browser: true,
     handler: createWorkspace,
   },
-  status: { input: Schema.Struct({ ticket: text }), mutation: false, handler: workspaceStatus },
-  list: { input: empty, mutation: false, handler: listWorkspaces },
+  status: {
+    input: Schema.Struct({ ticket: text }),
+    mutation: false,
+    browser: true,
+    handler: workspaceStatus,
+  },
+  list: { input: empty, mutation: false, browser: true, handler: listWorkspaces },
   remove: {
     input: Schema.Struct({
       ticket: text,
@@ -65,6 +73,7 @@ const operations: { [K in OperationName]: Operation<K> } = {
       discard: Schema.Record(text, text),
     }),
     mutation: true,
+    browser: false,
     handler: removeWorkspace,
   },
   "repo add": {
@@ -77,11 +86,13 @@ const operations: { [K in OperationName]: Operation<K> } = {
       dryRun: flag,
     }),
     mutation: true,
+    browser: true,
     handler: addRepository,
   },
   "repo list": {
     input: Schema.Struct({ tags: strings }),
     mutation: false,
+    browser: true,
     handler: listRepositories,
   },
   "repo set": {
@@ -92,11 +103,13 @@ const operations: { [K in OperationName]: Operation<K> } = {
       removeTags: strings,
     }),
     mutation: true,
+    browser: true,
     handler: setRepository,
   },
   "repo remove": {
     input: Schema.Struct({ id: text, dryRun: flag }),
     mutation: true,
+    browser: true,
     handler: removeRepository,
   },
   "repo branches": {
@@ -105,26 +118,34 @@ const operations: { [K in OperationName]: Operation<K> } = {
       Schema.Struct({ source: text, remote: optional }),
     ]),
     mutation: false,
+    browser: true,
     handler: repositoryBranches,
   },
-  "config show": { input: empty, mutation: false, handler: showConfig },
+  "config show": { input: empty, mutation: false, browser: true, handler: showConfig },
   "config set": {
     input: Schema.Struct({ worktreesRoot: text }),
     mutation: true,
+    browser: true,
     handler: setConfig,
   },
   "guidance preview": {
     input: Schema.Struct(selection),
     mutation: false,
+    browser: true,
     handler: previewGuidance,
   },
-  "guidance set": { input: Schema.Struct({ text }), mutation: true, handler: setGuidance },
-  doctor: { input: empty, mutation: false, handler: runDoctor },
+  "guidance set": {
+    input: Schema.Struct({ text }),
+    mutation: true,
+    browser: true,
+    handler: setGuidance,
+  },
+  doctor: { input: empty, mutation: false, browser: true, handler: runDoctor },
 };
 
 const environment = Schema.optional(Schema.Record(text, text));
 
-function decode<K extends OperationName>(name: K, body: unknown) {
+export function prepare<K extends OperationName>(name: K, body: unknown) {
   const { input, mutation, handler }: Operation<K> = operations[name];
   const request = Schema.decodeUnknownResult(Schema.Struct({ input, environment }), {
     onExcessProperty: "error",
@@ -148,13 +169,12 @@ function decode<K extends OperationName>(name: K, body: unknown) {
       onSuccess: (data) => ({ ok: true as const, data }),
     })
   );
-  return Result.succeed({
-    name,
-    run: (signal: AbortSignal): Promise<Reply<Data<K>>> => Effect.runPromise(program, { signal }),
-  });
+  return Result.succeed(
+    (signal: AbortSignal): Promise<Reply<Data<K>>> => Effect.runPromise(program, { signal })
+  );
 }
 
-export function prepare(path: string, body: unknown) {
+export function findOperation(path: string) {
   const name = path.replaceAll("/", " ") as OperationName;
-  if (Object.hasOwn(operations, name)) return decode(name, body);
+  if (Object.hasOwn(operations, name)) return { name, browser: operations[name].browser };
 }

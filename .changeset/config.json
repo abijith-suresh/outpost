@@ -13,8 +13,6 @@
     "src/**",
     "scripts/**",
     "skills/**",
-    "man/**",
-    "schemas/**",
     "fonts/**",
     "package.json",
     "tsconfig.json",
@@ -24,7 +22,6 @@
     "!**/*.test.*",
     "!scripts/*smoke*.mjs",
     "!scripts/benchmark.mjs",
-    "!scripts/vitest.mjs",
-    "!scripts/runtime-dependencies.mjs"
+    "!scripts/vitest.mjs"
   ]
 }

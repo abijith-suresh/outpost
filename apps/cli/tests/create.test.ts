@@ -79,12 +79,11 @@ describe("create", () => {
   it("fetches the latest base on every online create, reusing each store", async () => {
     const { home, remotes } = await registered("svc");
     await ok("create", "A-1", "--repo", "svc");
-    const storeId = git(storeOf(home, "svc"), "rev-parse", "--git-dir");
     const newer = remotes.svc.push("change.txt", "new\n");
     const second = await ok("create", "A-2", "--repo", "svc", "--type", "fix");
     expect(second.branch).toBe("fix/A-2");
     expect(second.members[0].baseCommit).toBe(newer);
-    expect(git(storeOf(home, "svc"), "rev-parse", "--git-dir")).toBe(storeId);
+    expect(git(storeOf(home, "svc"), "branch", "--list", "feat/A-1")).toContain("feat/A-1");
   });
 
   it("follows the remote HEAD by default and honors repository and explicit bases", async () => {
@@ -226,6 +225,14 @@ describe("create", () => {
     expect(await fail("create", "../G", "--repo", "svc")).toMatchObject({
       reason: "invalid-arguments",
     });
+  });
+
+  it("keeps a store usable after sparse checkout is turned on in a worktree", async () => {
+    await registered("svc");
+    const first = await ok("create", "A-1", "--repo", "svc");
+    git(path.join(first.path, "svc"), "sparse-checkout", "init", "--cone");
+    expect((await ok("status", "A-1")).ready).toBe(true);
+    await ok("create", "A-2", "--repo", "svc");
   });
 
   it("refuses a repository id that would collide with the generated AGENTS.md", async () => {

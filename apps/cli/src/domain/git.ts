@@ -58,7 +58,7 @@ export function git(
 }
 
 /** Reads a branch tip even when its object is missing, so damage never looks like absence. */
-export function resolveCommit(store: string, ref: string) {
+export function readRefTip(store: string, ref: string) {
   return Effect.gen(function* () {
     const result = yield* gitResult(store, [
       ...inStore,
@@ -94,7 +94,16 @@ export function deleteBranchAt(store: string, branch: string, tip: string) {
       ref,
       tip,
     ]);
-    return deleted.exitCode === 0 ? ("deleted" as const) : ("approval-stale" as const);
+    if (deleted.exitCode !== 0) return "approval-stale" as const;
+    // A later branch with this name must not inherit an upstream. Most branches have no section.
+    yield* gitResult(store, [
+      ...inStore,
+      "config",
+      "--local",
+      "--remove-section",
+      `branch.${branch}`,
+    ]);
+    return "deleted" as const;
   });
 }
 
@@ -123,8 +132,9 @@ export function listWorktrees(store: string) {
 
 // User settings must not hide changes or refresh the index.
 export function readWorktreeStatus(worktree: string) {
-  const read = (args: string[]) =>
+  const read = (args: string[], keep?: RegExp) =>
     git(worktree, args, "invalid-state", {
+      keep,
       maxOutputBytes: 16 * 1024 * 1024,
       env: { GIT_OPTIONAL_LOCKS: "0" },
     });
@@ -144,14 +154,14 @@ export function readWorktreeStatus(worktree: string) {
         "--ignored=matching",
         "--ignore-submodules=none",
       ]),
-      read(["ls-files", "-v", "-z"]),
+      // A lowercase tag marks an assume-unchanged file. Git will not say whether it was edited.
+      read(["ls-files", "-v", "-z"], /^[a-z] /),
     ],
     { concurrency: "unbounded" }
   ).pipe(
-    Effect.map(([output, files]) => {
+    Effect.map(([output, assumed]) => {
       const changes: Changes = { staged: 0, unstaged: 0, untracked: 0, conflicted: 0, ignored: 0 };
-      // A lowercase tag marks an assume-unchanged file. Git will not say whether it was edited.
-      changes.unstaged = files.split("\0").filter((file) => /^[a-z] /.test(file)).length;
+      changes.unstaged = assumed.split("\0").length - 1;
       let head: string | null = null;
       let branch: string | null = null;
       const fields = output.split("\0");

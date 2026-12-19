@@ -84,7 +84,8 @@ export function parseRemoteUrl(
     }
     // SCP-like syntax: [user@]host:path, where the colon precedes any slash.
     if (scp && urlLike) {
-      if (/[?#]|^[^/]*@[^/]*:/.test(scp[3]))
+      // Also covers user:password@host/path and remote helpers such as https::<url>.
+      if (/[?#]|^:|^[^/]*@/.test(scp[3]))
         return Effect.fail(invalid("it may contain credentials. Use [user@]host:path."));
       const result = finish(value, scp[2], scp[3]);
       return result

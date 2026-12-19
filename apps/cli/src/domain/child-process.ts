@@ -24,15 +24,30 @@ const diagnostics = /^GIT_(?:TRACE|CURL_VERBOSE)/i;
 export type GitOptions = {
   env?: Readonly<Record<string, string>>;
   maxOutputBytes?: number;
+  /** Keep only matching NUL-terminated records, so a listing of every file stays small. */
+  keep?: RegExp;
 };
 
-function capture(stream: Stream.Stream<Uint8Array, PlatformError>, limit: number) {
+function capture(stream: Stream.Stream<Uint8Array, PlatformError>, limit: number, keep?: RegExp) {
+  const input = new TextDecoder();
   const decoder = new TextDecoder();
   let remaining = limit;
+  let partial = "";
+  const matching = (chunk: Uint8Array) => {
+    const records = (partial + input.decode(chunk, { stream: true })).split("\0");
+    partial = records.pop() ?? "";
+    return Buffer.from(
+      records
+        .filter((record) => keep?.test(record))
+        .map((record) => `${record}\0`)
+        .join("")
+    );
+  };
   let text = "";
   let truncated = false;
-  return Stream.runForEach(stream, (chunk) =>
+  return Stream.runForEach(stream, (bytes) =>
     Effect.sync(() => {
+      const chunk = keep ? matching(bytes) : bytes;
       const retained = chunk.subarray(0, remaining);
       text += decoder.decode(retained, { stream: true });
       remaining -= retained.byteLength;
@@ -83,7 +98,7 @@ export function runGit(args: readonly string[], options: GitOptions = {}) {
         // Drain both pipes even after truncation so Git can exit.
         const [stdout, stderr, exitCode] = yield* Effect.all(
           [
-            capture(child.stdout, maxOutputBytes),
+            capture(child.stdout, maxOutputBytes, options.keep),
             capture(child.stderr, maxOutputBytes),
             child.exitCode,
           ],

@@ -46,13 +46,13 @@ Read `data.blockers[].code` for removal and `data.members[].blockers[].code`
 for status. A `partial` removal may already have removed some members.
 Check status, resolve the cause and repeat the [removal preview](../SKILL.md#remove-a-ticket).
 
-- `dirty`, `agents-modified` require [explicit consent](../SKILL.md#remove-a-ticket).
+- `dirty`, `missing`, `agents-modified` require [explicit consent](../SKILL.md#remove-a-ticket).
   `--force` cannot override other blockers.
 - `wrong-branch`, `detached` require preserving commits before returning to
   the expected branch. Ask before changing the checkout.
 - `foreign` can also mean another worktree inside the member, often one a coding
   agent made. Ask before moving or removing it.
-- For `missing`, `foreign`, `unknown` or `locked`, check the path, mounted
+- For `foreign`, `unknown` or `locked`, check the path, mounted
   drives and Git worktree registrations. Never unlock or replace work blindly.
 - For `untrusted`, verify the original registration, store and remote with
   the user. For `changed`, inspect the new state and renew any affected consent.

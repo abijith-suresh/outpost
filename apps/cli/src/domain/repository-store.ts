@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import type { Input } from "../protocol.js";
 import type { Repository } from "./config.js";
-import { git, gitResult, inStore, resolveCommit } from "./git.js";
+import { git, gitResult, inStore, readRefTip } from "./git.js";
 import { asOutpostError, outpostError } from "./outpost-error.js";
 import { validateWindowsGitPath } from "./windows-git-path.js";
 
@@ -19,12 +19,14 @@ function verifyStore(store: string, repo: StoreOwner) {
     const config = yield* gitResult(store, [
       ...inStore,
       "config",
-      "--local",
+      "--show-scope",
       "--null",
       "--get-regexp",
       "^(core\\.bare|outpost\\.repository|remote\\.origin\\.url)$",
     ]);
-    const entries = config.stdout.split("\0");
+    const fields = config.stdout.split("\0");
+    // Global settings prove nothing. Sparse checkout moves core.bare to the worktree scope.
+    const entries = fields.filter((_, i) => /^(local|worktree)$/.test(fields[i - 1] ?? ""));
     const single = (key: string) => {
       // A valueless occurrence still counts toward uniqueness.
       const values = entries.filter((entry) => entry === key || entry.startsWith(`${key}\n`));
@@ -141,7 +143,7 @@ export function selectBase(home: string, repo: Repository, input: Input<"create"
           return yield* Effect.fail(missing("default branch"));
         branch = head.stdout.trim().slice(prefix.length);
       }
-      const commit = yield* resolveCommit(store, `refs/remotes/origin/${branch}`);
+      const commit = yield* readRefTip(store, `refs/remotes/origin/${branch}`);
       if (!commit) return yield* Effect.fail(missing(`base ${branch}`));
       return { branch, commit, fetched: false };
     }
@@ -194,7 +196,7 @@ export function fetchBranch(store: string, repo: Pick<Repository, "id">, branch:
             )
       );
     }
-    const commit = yield* resolveCommit(store, `refs/remotes/origin/${branch}`);
+    const commit = yield* readRefTip(store, `refs/remotes/origin/${branch}`);
     if (!commit)
       return yield* Effect.fail(
         outpostError("fetch-failed", `Fetching ${branch} for ${repo.id} recorded no commit.`)
