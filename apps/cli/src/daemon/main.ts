@@ -20,12 +20,9 @@ function report(message: string, error?: unknown) {
     const info = lstatSync(log, { throwIfNoEntry: false });
     if (info && (!info.isFile() || info.nlink !== 1)) return;
     // Error messages can contain arguments or secrets. Keep just the stack frames.
-    const frames = error instanceof Error && error.stack?.match(/^ +at .+$/gm);
-    appendFileSync(
-      log,
-      `${new Date().toISOString()} ${message}\n${frames ? frames.join("\n") + "\n" : ""}`,
-      { mode: 0o600 }
-    );
+    const lines = [`${new Date().toISOString()} ${message}`];
+    if (error instanceof Error) lines.push(...(error.stack?.match(/^ +at .+$/gm) ?? []));
+    appendFileSync(log, `${lines.join("\n")}\n`, { mode: 0o600 });
   } catch {
     // Diagnostics must not turn an operation failure into a daemon crash.
   }
