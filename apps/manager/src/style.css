@@ -593,7 +593,7 @@ label.check {
   min-height: 100dvh;
   transition: grid-template-columns calc(var(--base) * var(--motion)) var(--ease);
 }
-.shell.collapsed {
+.shell:has(aside.collapsed) {
   grid-template-columns: var(--sidebar-collapsed) minmax(0, 1fr);
 }
 .skip {
@@ -678,7 +678,7 @@ nav {
   box-shadow: inset 2px 0 var(--accent-ink);
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
 }
-.aside-actions {
+aside .aside-actions {
   display: flex;
   flex-direction: column;
   gap: var(--s-3);
@@ -688,18 +688,18 @@ nav {
 }
 
 /* Collapsed sidebar: icons only. Names stay available to assistive technology and tooltips. */
-.collapsed aside {
+aside.collapsed {
   padding-inline: var(--s-2);
 }
-.collapsed .aside-head {
+aside.collapsed .aside-head {
   flex-direction: column;
   gap: var(--s-3);
 }
-.collapsed aside .brand {
+aside.collapsed .brand {
   padding: 0;
 }
-.collapsed aside .label,
-.collapsed aside .appearance legend {
+aside.collapsed .label,
+aside.collapsed .appearance legend {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -707,11 +707,11 @@ nav {
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.collapsed aside .nav-item {
+aside.collapsed .nav-item {
   justify-content: center;
   padding: 0;
 }
-.collapsed aside .segmented {
+aside.collapsed .segmented {
   flex-direction: column;
 }
 
@@ -1174,7 +1174,7 @@ dialog details {
 
 @media (max-width: 860px) {
   .shell,
-  .shell.collapsed {
+  .shell:has(aside.collapsed) {
     display: block;
   }
   aside {
@@ -1211,6 +1211,9 @@ dialog details {
     background: var(--surface);
     box-shadow: var(--elevation-sm);
     animation: enter var(--base) var(--ease);
+  }
+  .mobile-panel .aside-actions {
+    display: contents;
   }
   .mobile-panel .nav-item {
     color: var(--fg);

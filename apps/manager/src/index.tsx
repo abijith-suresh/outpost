@@ -1,4 +1,4 @@
-import { createEffect, createSignal, Show } from "solid-js";
+import { createSignal, Show } from "solid-js";
 import { render } from "solid-js/web";
 import {
   ApiError,
@@ -24,7 +24,7 @@ import { createInventory, type Section } from "./inventory";
 import { createOperations } from "./operations";
 import { createRepositoryList, RepositoriesView } from "./repositories";
 import { createSettingsState, SettingsView } from "./settings";
-import { type Appearance, Brand, MobileHeader, Sidebar } from "./shell";
+import { Brand, Navigation } from "./shell";
 import { WorkspacesView } from "./workspaces";
 import "./style.css";
 
@@ -34,10 +34,6 @@ function App() {
   const [session, setSession] = createSignal(false),
     [stopped, setStopped] = createSignal(false),
     [section, setSection] = createSignal<Section>("repositories");
-  // Appearance and layout choices last for this page only: nothing is written to browser storage.
-  const [appearance, setAppearance] = createSignal<Appearance>("system"),
-    [collapsed, setCollapsed] = createSignal(false),
-    [menu, setMenu] = createSignal(false);
   const [problem, setProblem] = createSignal<Problem>(),
     [dialogError, setDialogError] = createSignal<Omit<Problem, "place">>(),
     [toasts, setToasts] = createSignal<Toast[]>([]);
@@ -108,12 +104,6 @@ function App() {
   });
   const { busy, operation, active } = operations;
 
-  createEffect(() => {
-    const choice = appearance();
-    if (choice === "system") delete document.documentElement.dataset.theme;
-    else document.documentElement.dataset.theme = choice;
-  });
-
   /** After a stale refusal: fetch the latest revision and, for edits, the latest saved values. */
   async function reloadDialog() {
     try {
@@ -144,7 +134,6 @@ function App() {
       ?.querySelector<HTMLButtonElement>(".mobile-actions-toggle");
     if (mobileTrigger?.getClientRects().length) dialogTrigger = mobileTrigger;
     repoList.setRepoActions("");
-    setMenu(false);
     setSelected(handle);
     setDialogError(undefined);
     setDialog(kind);
@@ -225,11 +214,6 @@ function App() {
   onSessionExpired(expired);
   repair();
 
-  function go(item: Section) {
-    setSection(item);
-    setMenu(false);
-  }
-
   const dialogProgress = () =>
     busy() && dialog() !== "stop"
       ? operation()?.state === "draining"
@@ -277,30 +261,11 @@ function App() {
           </main>
         }
       >
-        <div class="shell" classList={{ collapsed: collapsed() }}>
+        <div class="shell">
           <button type="button" class="skip" onClick={() => main?.focus()}>
             Skip to content
           </button>
-          <Sidebar
-            section={section()}
-            collapsed={collapsed()}
-            appearance={appearance()}
-            onGo={go}
-            onToggleCollapsed={() => setCollapsed(!collapsed())}
-            onAppearance={setAppearance}
-            onStop={() => openDialog("stop")}
-          />
-          <MobileHeader
-            section={section()}
-            collapsed={collapsed()}
-            appearance={appearance()}
-            menu={menu()}
-            dialogOpen={!!dialog()}
-            onGo={go}
-            onAppearance={setAppearance}
-            onStop={() => openDialog("stop")}
-            onMenuChange={setMenu}
-          />
+          <Navigation section={section()} onGo={setSection} onStop={() => openDialog("stop")} />
           <main ref={main} tabindex="-1">
             <ProblemAt place="page" problem={problem()} onDismiss={() => setProblem(undefined)} />
             <Show
