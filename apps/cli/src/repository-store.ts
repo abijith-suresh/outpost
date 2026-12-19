@@ -77,7 +77,7 @@ function initializeStore(store: string, repo: Repository) {
     yield* validateWindowsGitPath(store, "gitdir");
     const parent = dirname(store);
     yield* fs.makeDirectory(parent, { recursive: true });
-    const temporary = yield* fs.makeTempDirectory({ directory: parent, prefix: "." });
+    const temporary = yield* fs.makeTempDirectory({ directory: parent });
     yield* Effect.gen(function* () {
       // URLs exclude controls. JSON quoting escapes backslashes and double quotes for Git.
       const config = `[outpost]\n\trepository = ${repo.id}\n[remote "origin"]\n\turl = ${JSON.stringify(repo.remoteUrl)}\n`;

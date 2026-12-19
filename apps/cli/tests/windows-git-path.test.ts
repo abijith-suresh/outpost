@@ -89,6 +89,16 @@ describe("bounded Windows Git paths", () => {
     );
   });
 
+  it("budgets the temporary directory only when the store needs initialization", async () => {
+    const outer = createTempDir();
+    const parent = path.join(outer, "x".repeat(213 - Buffer.byteLength(outer)));
+    const store = path.join(parent, "a.git");
+    const plan = () => provided(validateWindowsWorktreePlan(store, path.join(outer, "a"), "win32"));
+    rejection(await plan(), "221 UTF-8 bytes", "maximum 220");
+    mkdirSync(store, { recursive: true });
+    expect(Exit.isSuccess(await plan())).toBe(true);
+  });
+
   it("checks real Unicode/space current directories at and beyond the native process budget", async () => {
     const outer = realpathSync.native(createTempDir());
     const prefix = path.join(outer, "界 café ");

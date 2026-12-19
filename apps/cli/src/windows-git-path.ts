@@ -80,6 +80,15 @@ export function administrativeNameBudget(name: string, existingEntries: number) 
   return `${sanitizedWorktreeName(name)}${"9".repeat(String(existingEntries + 1).length)}`;
 }
 
+// Git and mkdtemp choose a free leaf. An occupied example may link to a shorter directory.
+function validateNewPath(parent: string, name: string, kind: WindowsGitPathKind) {
+  return Effect.gen(function* () {
+    const canonical = yield* resolveCanonicalPath(parent);
+    yield* validateWindowsGitPathLength(path.join(canonical, name), kind);
+    yield* validateWindowsGitPathLength(path.resolve(parent, name), kind);
+  });
+}
+
 export function validateWindowsWorktreePlan(
   managed: string,
   checkout: string,
@@ -89,6 +98,9 @@ export function validateWindowsWorktreePlan(
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     yield* validateWindowsGitPath(managed, "gitdir", platform);
+    // A new store's temporary sibling uses six ASCII bytes, one more than a.git.
+    if (path.basename(managed).length < 6 && !(yield* fs.exists(managed)))
+      yield* validateNewPath(path.dirname(managed), "XXXXXX", "gitdir");
     yield* validateWindowsCheckout(checkout, platform);
     const adminRoot = path.join(managed, "worktrees");
     const parent = path.dirname(
@@ -96,15 +108,6 @@ export function validateWindowsWorktreePlan(
     );
     const entries = (yield* fs.exists(parent)) ? yield* fs.readDirectory(parent) : [];
     const name = administrativeNameBudget(path.basename(checkout), entries.length);
-    const candidate = path.join(adminRoot, name);
-    // This is a length representative, not necessarily Git's next free name.
-    // An occupied representative may be a junction to a shorter directory.
-    // Resolve only its parent so it cannot undercount the prospective free path.
-    const canonicalParent = yield* resolveCanonicalPath(parent);
-    yield* validateWindowsGitPathLength(
-      path.join(canonicalParent, path.basename(candidate)),
-      "administrative-directory"
-    );
-    yield* validateWindowsGitPathLength(path.resolve(candidate), "administrative-directory");
+    yield* validateNewPath(parent, path.basename(name), "administrative-directory");
   });
 }
