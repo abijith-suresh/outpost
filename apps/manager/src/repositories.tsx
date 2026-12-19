@@ -1,7 +1,7 @@
 import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import type { Repository } from "../../cli/src/protocol.js";
 import { AddRepositoryDialog, Dialog, EditRepositoryDialog } from "./dialogs.js";
-import { copy, ListNotice } from "./feedback.js";
+import { copy, ListNotice, notify } from "./feedback.js";
 import { useManager } from "./inventory.js";
 
 type Action = { kind: "add" } | { kind: "edit" | "unregister"; repo: Repository };
@@ -43,7 +43,8 @@ export function RepositoriesView(props: { active: boolean }) {
 
   async function unregister(id: string) {
     await mutate("repo remove", { id, dryRun: false }, `Unregistering ${id}…`);
-    return `Unregistered ${id}. Its storage was kept.`;
+    notify(`Unregistered ${id}. Its storage was kept.`);
+    close();
   }
 
   function Row(row: { repo: Repository }) {

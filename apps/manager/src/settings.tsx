@@ -66,14 +66,15 @@ export function SettingsView(props: { active: boolean }) {
     await mutate("guidance set", { text }, text ? "Saving guidance…" : "Removing guidance…");
     setSettings((old) => old && { ...old, extraInstructions: text });
     if (guidanceDraft() === draft) setGuidanceDraft(undefined);
-    return text
-      ? "Saved guidance for future workspaces."
-      : "Cleared guidance for future workspaces.";
+    notify(
+      text ? "Saved guidance for future workspaces." : "Cleared guidance for future workspaces."
+    );
+    setClearing(false);
   }
 
   async function saveText() {
     try {
-      notify(await saveGuidance(instructions()));
+      await saveGuidance(instructions());
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return notify("Cancelled.");
       setGuidanceError({ text: errorMessage(error) });

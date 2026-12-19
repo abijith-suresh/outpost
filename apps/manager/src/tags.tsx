@@ -7,6 +7,13 @@ const MAX_TAGS = 128;
 
 export type TagField = ReturnType<typeof createTagField>;
 
+export function tagWords(text: string) {
+  return text
+    .split(/[\s,]+/)
+    .map((word) => word.trim().toLowerCase())
+    .filter(Boolean);
+}
+
 /** Chosen tags plus the text still being typed. Nothing here talks to the manager. */
 export function createTagField(initial: readonly string[] = []) {
   const [tags, setTags] = createSignal<string[]>([...initial]);
@@ -14,10 +21,7 @@ export function createTagField(initial: readonly string[] = []) {
   const [error, setError] = createSignal("");
   /** Adds every complete tag in `text`. Returns false and keeps the rest when one is invalid. */
   const add = (text: string) => {
-    const words = text
-      .split(/[\s,]+/)
-      .map((word) => word.trim().toLowerCase())
-      .filter(Boolean);
+    const words = tagWords(text);
     const invalid = words.filter((word) => !TAG.test(word));
     const next = [...tags()];
     for (const word of words) if (TAG.test(word) && !next.includes(word)) next.push(word);

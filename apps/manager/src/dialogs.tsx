@@ -1,10 +1,10 @@
 import { createMemo, createSignal, For, type JSX, onCleanup, onMount, Show } from "solid-js";
 import type { Repository } from "../../cli/src/protocol.js";
-import { ApiError, errorMessage } from "./api.js";
+import { ApiError, errorMessage, session } from "./api.js";
 import { BranchPicker } from "./branches.js";
 import { notify, type Problem, ProblemNotice, Progress, setPageProblem } from "./feedback.js";
 import { useManager } from "./inventory.js";
-import { createTagField, TagInput } from "./tags.js";
+import { createTagField, TagInput, tagWords } from "./tags.js";
 
 type DialogKind = "add" | "create" | "edit" | "unregister" | "clear" | "stop";
 
@@ -33,7 +33,7 @@ export function Dialog(
     kind: DialogKind;
     subject?: string;
     submitDisabled?: boolean;
-    onConfirm: () => Promise<string | void>;
+    onConfirm: () => Promise<void>;
     children: JSX.Element;
   }
 ) {
@@ -58,12 +58,9 @@ export function Dialog(
     setPageProblem(undefined);
     setSubmitting(true);
     try {
-      const message = await props.onConfirm();
-      if (message) {
-        notify(message);
-        if (dialog.open) props.onClose();
-      }
+      await props.onConfirm();
     } catch (error) {
+      if (!session()) return;
       if (error instanceof DOMException && error.name === "AbortError") {
         notify("Cancelled.");
         return;
@@ -123,7 +120,7 @@ export function Dialog(
 export function AddRepositoryDialog(props: DialogProps) {
   const { mutate } = useManager();
   const [source, setSource] = createSignal("");
-  const [repoId, setRepoId] = createSignal("");
+  let repoId!: HTMLInputElement;
   const [remoteName, setRemoteName] = createSignal("");
   const [baseBranch, setBaseBranch] = createSignal("");
   const [fieldError, setFieldError] = createSignal("");
@@ -144,16 +141,19 @@ export function AddRepositoryDialog(props: DialogProps) {
       {
         dryRun: false,
         source: source().trim(),
-        id: optional(repoId()),
+        id: optional(repoId.value),
         remote: optional(remoteName()),
         base,
         tags: tags.tags(),
       },
       base ? `Checking ${base} on the remote and adding the repository…` : "Adding repository…"
     );
-    return action === "already-registered"
-      ? `${repository.id} is already registered.`
-      : `Registered ${repository.id}.`;
+    notify(
+      action === "already-registered"
+        ? `${repository.id} is already registered.`
+        : `Registered ${repository.id}.`
+    );
+    props.onClose();
   };
 
   return (
@@ -178,12 +178,7 @@ export function AddRepositoryDialog(props: DialogProps) {
         </p>
       </Show>
       <label for="repo-id">Repository id (optional)</label>
-      <input
-        id="repo-id"
-        spellcheck={false}
-        value={repoId()}
-        onInput={(e) => setRepoId(e.currentTarget.value)}
-      />
+      <input id="repo-id" ref={repoId} spellcheck={false} />
       <label for="remote">Remote name (optional)</label>
       <input
         id="remote"
@@ -215,31 +210,32 @@ export function CreateWorkspaceDialog(
 ) {
   const { mutate } = useManager();
   const [issue, setIssue] = createSignal("");
-  const [ticket, setTicket] = createSignal("");
-  const [type, setType] = createSignal("feat");
-  const [branch, setBranch] = createSignal("");
-  const [base, setBase] = createSignal("");
-  const [offline, setOffline] = createSignal(false);
+  let ticket!: HTMLInputElement;
+  let type!: HTMLInputElement;
+  let branch!: HTMLInputElement;
+  let base!: HTMLInputElement;
+  let offline!: HTMLInputElement;
   const [selectedRepos, setSelectedRepos] = createSignal<string[]>([]);
   const tags = createTagField();
 
-  const matches = createMemo(() =>
-    props.repos
+  const required = createMemo(() => [...tags.tags(), ...tagWords(tags.draft())]);
+  const matches = createMemo(() => {
+    const selected = new Set(selectedRepos());
+    return props.repos
       .filter(
-        (r) =>
-          (!selectedRepos().length || selectedRepos().includes(r.id)) &&
-          tags.tags().every((t) => r.tags.includes(t))
+        (r) => (!selected.size || selected.has(r.id)) && required().every((t) => r.tags.includes(t))
       )
-      .map((r) => r.id)
-  );
+      .map((r) => r.id);
+  });
 
   const confirm = async () => {
     if (!tags.commit()) return document.getElementById("create-tags")?.focus();
-    const name = ticket().trim();
-    const exactBranch = optional(branch());
+    const name = ticket.value.trim();
+    const exactBranch = optional(branch.value);
     let error = "";
     if (!name) error = "Enter a ticket.";
-    else if (!optional(type()) && !exactBranch) error = "Enter a branch type or an exact branch.";
+    else if (!optional(type.value) && !exactBranch)
+      error = "Enter a branch type or an exact branch.";
     else if (!selectedRepos().length && !tags.tags().length)
       error = "Select repositories or enter tags.";
     else if (!matches().length) error = "No repositories match the selection and tags.";
@@ -252,19 +248,21 @@ export function CreateWorkspaceDialog(
         ticket: name,
         repos: matches(),
         tags: [],
-        ...(exactBranch ? { branch: exactBranch } : { type: optional(type()) }),
-        base: optional(base()),
-        offline: offline(),
+        ...(exactBranch ? { branch: exactBranch } : { type: optional(type.value) }),
+        base: optional(base.value),
+        offline: offline.checked,
         dryRun: false,
       },
-      offline()
+      offline.checked
         ? `Creating ${name} from bases fetched earlier…`
         : `Creating ${name}: fetching the latest bases and adding worktrees…`
     );
     props.onClose();
     const result = await creating;
     const count = result.members.length;
-    return `Created ${result.ticket} on ${result.branch} with ${count} ${count === 1 ? "repository" : "repositories"}.`;
+    notify(
+      `Created ${result.ticket} on ${result.branch} with ${count} ${count === 1 ? "repository" : "repositories"}.`
+    );
   };
 
   return (
@@ -275,19 +273,9 @@ export function CreateWorkspaceDialog(
       </p>
       <ProblemNotice problem={issue() ? { text: issue() } : undefined} />
       <label for="create-ticket">Ticket</label>
-      <input
-        id="create-ticket"
-        spellcheck={false}
-        value={ticket()}
-        onInput={(e) => setTicket(e.currentTarget.value)}
-      />
+      <input id="create-ticket" ref={ticket} spellcheck={false} />
       <label for="create-type">Branch type</label>
-      <input
-        id="create-type"
-        spellcheck={false}
-        value={type()}
-        onInput={(e) => setType(e.currentTarget.value)}
-      />
+      <input id="create-type" ref={type} spellcheck={false} value="feat" />
       <fieldset class="create-repos">
         <legend>Repositories</legend>
         <For each={props.repos}>
@@ -298,7 +286,7 @@ export function CreateWorkspaceDialog(
                 checked={selectedRepos().includes(r.id)}
                 onChange={(e) =>
                   setSelectedRepos((old) =>
-                    e.currentTarget.checked ? [...old, r.id] : old.filter((h) => h !== r.id)
+                    e.currentTarget.checked ? [...old, r.id] : old.filter((id) => id !== r.id)
                   )
                 }
               />{" "}
@@ -313,7 +301,7 @@ export function CreateWorkspaceDialog(
         field={tags}
         hint="Only repositories with every tag listed here are used. Press Enter or comma to add a tag."
       />
-      <Show when={tags.tags().length}>
+      <Show when={required().length}>
         <p class="hint" role="status">
           Selected repositories: {matches().join(", ") || "none"}
         </p>
@@ -321,30 +309,15 @@ export function CreateWorkspaceDialog(
       <details>
         <summary>Base and branch options</summary>
         <label for="create-branch">Exact branch (optional, replaces the branch type)</label>
-        <input
-          id="create-branch"
-          spellcheck={false}
-          value={branch()}
-          onInput={(e) => setBranch(e.currentTarget.value)}
-        />
+        <input id="create-branch" ref={branch} spellcheck={false} />
         <label for="create-base">Base branch (optional)</label>
-        <input
-          id="create-base"
-          spellcheck={false}
-          value={base()}
-          onInput={(e) => setBase(e.currentTarget.value)}
-        />
+        <input id="create-base" ref={base} spellcheck={false} />
         <p>
           Without a base, each repository uses its default base or the remote HEAD. A base here
           applies to this workspace only, for example master for a hotfix.
         </p>
         <label class="check">
-          <input
-            type="checkbox"
-            checked={offline()}
-            onChange={(e) => setOffline(e.currentTarget.checked)}
-          />{" "}
-          Offline: start from bases fetched earlier
+          <input type="checkbox" ref={offline} /> Offline: start from bases fetched earlier
         </label>
       </details>
     </Dialog>
@@ -381,7 +354,8 @@ export function EditRepositoryDialog(props: DialogProps & { repo: Repository }) 
         ? `Checking ${input.base} on the remote and saving ${repo.id}…`
         : `Saving changes to ${repo.id}…`
     );
-    return `Updated ${repo.id} for future workspaces.`;
+    notify(`Updated ${repo.id} for future workspaces.`);
+    props.onClose();
   }
 
   return (
