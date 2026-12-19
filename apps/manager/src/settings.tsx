@@ -1,51 +1,87 @@
-import { createSignal, Show } from "solid-js";
-import { api, errorMessage, type OperationInput, type Settings } from "./api";
-import { type Problem, ProblemAt } from "./feedback";
-import type { SubmitOptions } from "./operations";
+import { createEffect, createSignal, onCleanup, Show } from "solid-js";
+import type { Data } from "../../cli/src/protocol.js";
+import { call, errorMessage } from "./api.js";
+import { Dialog } from "./dialogs.js";
+import { notify, type Problem, ProblemNotice } from "./feedback.js";
+import { useManager } from "./inventory.js";
 
-export function pathSeparator(root: string) {
+function pathSeparator(root: string) {
   return /^[A-Za-z]:\\|^\\\\/.test(root) ? "\\" : "/";
 }
 
-/**
- * Saved settings plus the two drafts. Fields the user has not edited follow the latest
- * saved value; edited fields keep their text. After a save, `saved` names the field and
- * the text it held when submitted: that field shows the stored value unless the user
- * typed something newer while the save was in flight.
- */
-export function createSettingsState() {
-  const [settings, setSettings] = createSignal<Settings>();
+export function SettingsView(props: { active: boolean }) {
+  const { mutate, pending } = useManager();
+  const [settings, setSettings] = createSignal<Data<"config show">>();
   const [loadError, setLoadError] = createSignal("");
-  const [path, setPath] = createSignal("");
-  const [instructions, setInstructions] = createSignal("");
+  const [rootDraft, setRootDraft] = createSignal<string>();
+  const [guidanceDraft, setGuidanceDraft] = createSignal<string>();
+  const [rootError, setRootError] = createSignal<Problem>();
+  const [guidanceError, setGuidanceError] = createSignal<Problem>();
+  const [clearing, setClearing] = createSignal(false);
+  const path = () => rootDraft() ?? settings()?.worktreesRoot ?? "";
+  const instructions = () => guidanceDraft() ?? settings()?.extraInstructions ?? "";
+  let request: AbortController | undefined;
 
-  async function loadSettings(saved?: { field: "root" | "guidance"; draft: string }) {
+  async function load() {
+    request?.abort();
+    const controller = new AbortController();
+    request = controller;
     try {
-      const previous = settings();
-      const latest = await api.settings();
-      setSettings(latest);
+      const saved = await call("config show", {}, controller.signal);
+      if (controller.signal.aborted) return;
+      setSettings(saved);
       setLoadError("");
-      const after = (field: "root" | "guidance", draft: string) =>
-        saved?.field === field && draft === saved.draft;
-      if (!previous || after("root", path()) || path() === previous.worktreesRoot)
-        setPath(latest.worktreesRoot);
-      if (
-        !previous ||
-        after("guidance", instructions()) ||
-        instructions() === previous.extraInstructions
-      )
-        setInstructions(latest.extraInstructions);
-    } catch (e) {
-      setLoadError(errorMessage(e));
+    } catch (error) {
+      if (!controller.signal.aborted) setLoadError(errorMessage(error));
+    }
+  }
+  createEffect(() => {
+    if (props.active) void load();
+    onCleanup(() => request?.abort());
+  });
+
+  async function saveRoot() {
+    setRootError(undefined);
+    request?.abort();
+    const draft = path();
+    try {
+      const result = await mutate(
+        "config set",
+        { worktreesRoot: draft.trim() },
+        "Saving worktrees root…"
+      );
+      setSettings((old) => old && { ...old, ...result });
+      if (rootDraft() === draft) setRootDraft(undefined);
+      notify("Saved the root for future workspaces.");
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return notify("Cancelled.");
+      setRootError({ text: errorMessage(error) });
+    }
+  }
+
+  async function saveGuidance(text: string) {
+    setGuidanceError(undefined);
+    request?.abort();
+    const draft = guidanceDraft();
+    await mutate("guidance set", { text }, text ? "Saving guidance…" : "Removing guidance…");
+    setSettings((old) => old && { ...old, extraInstructions: text });
+    if (guidanceDraft() === draft) setGuidanceDraft(undefined);
+    return text
+      ? "Saved guidance for future workspaces."
+      : "Cleared guidance for future workspaces.";
+  }
+
+  async function saveText() {
+    try {
+      notify(await saveGuidance(instructions()));
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return notify("Cancelled.");
+      setGuidanceError({ text: errorMessage(error) });
     }
   }
 
   const rootChanged = () => !!settings() && path().trim() !== settings()?.worktreesRoot;
   const guidanceChanged = () => !!settings() && instructions() !== settings()?.extraInstructions;
-  /** Loads on entering Settings unless an unsaved edit is already on screen. */
-  const loadIfUnedited = () => {
-    if (!settings() || (!rootChanged() && !guidanceChanged())) void loadSettings();
-  };
   const exampleRoot = () => {
     const draft = path().trim();
     const root = /^(?:[A-Za-z]:[\\/]|[\\/])/.test(draft)
@@ -54,64 +90,25 @@ export function createSettingsState() {
     return root.replace(/[\\/]+$/, "");
   };
 
-  return {
-    settings,
-    setSettings,
-    loadError,
-    path,
-    setPath,
-    instructions,
-    setInstructions,
-    loadSettings,
-    loadIfUnedited,
-    rootChanged,
-    guidanceChanged,
-    exampleRoot,
-  };
-}
-export type SettingsState = ReturnType<typeof createSettingsState>;
-
-export function SettingsView(props: {
-  state: SettingsState;
-  problem: Problem | undefined;
-  busy: boolean;
-  activeKind: OperationInput["kind"] | undefined;
-  onDismissProblem: () => void;
-  submit: (input: OperationInput, options?: SubmitOptions) => Promise<void>;
-  onRemoveGuidance: () => void;
-}) {
-  const state = props.state;
-  const saveRoot = (revision: string) =>
-    void props.submit(
-      { kind: "set-future-root", absolutePath: state.path().trim() },
-      { revision, draft: state.path() }
-    );
-  const saveGuidance = (revision: string) =>
-    void props.submit(
-      state.instructions()
-        ? { kind: "set-instructions", text: state.instructions() }
-        : { kind: "clear-instructions" },
-      { revision, draft: state.instructions() }
-    );
   return (
-    <>
+    <Show when={props.active}>
       <h1>Settings</h1>
       <p class="muted">
         Settings apply to workspaces you create after saving. Existing workspaces keep their folders
         and their AGENTS.md.
       </p>
-      <Show when={state.loadError()}>
+      <Show when={loadError()}>
         <div class="notice" role="alert">
-          Settings could not be loaded. {state.loadError()}
-          <button type="button" onClick={() => void state.loadSettings()}>
+          Settings could not be loaded. {loadError()}
+          <button type="button" onClick={load}>
             Try again
           </button>
         </div>
       </Show>
       <Show
-        when={state.settings()}
+        when={settings()}
         fallback={
-          <Show when={!state.loadError()}>
+          <Show when={!loadError()}>
             <p class="muted">Loading settings…</p>
           </Show>
         }
@@ -124,7 +121,7 @@ export function SettingsView(props: {
                 The folder where Outpost creates new ticket workspaces. Each ticket gets its own
                 folder here, with one worktree per repository inside it.
               </p>
-              <Show when={state.exampleRoot()}>
+              <Show when={exampleRoot()}>
                 {(root) => (
                   <p class="example">
                     For example, creating TCK-1234 for pricing-service makes{" "}
@@ -140,27 +137,31 @@ export function SettingsView(props: {
                 id="worktree-root"
                 aria-describedby="worktree-root-hint"
                 spellcheck={false}
-                value={state.path()}
-                onInput={(e) => state.setPath(e.currentTarget.value)}
+                value={path()}
+                onInput={(e) =>
+                  setRootDraft(
+                    e.currentTarget.value === s().worktreesRoot ? undefined : e.currentTarget.value
+                  )
+                }
               />
               <p id="worktree-root-hint" class="hint">
                 Use a full path. Existing workspaces stay where they are.
               </p>
-              <ProblemAt place="root" problem={props.problem} onDismiss={props.onDismissProblem} />
+              <ProblemNotice problem={rootError()} onDismiss={() => setRootError(undefined)} />
               <div class="actions">
                 <button
                   type="button"
                   class="primary"
-                  disabled={props.busy || !state.rootChanged() || !state.path().trim()}
-                  onClick={() => saveRoot(s().revision)}
+                  disabled={!!pending() || !rootChanged() || !path().trim()}
+                  onClick={saveRoot}
                 >
-                  {props.busy && props.activeKind === "set-future-root" ? "Saving…" : "Save root"}
+                  {pending()?.name === "config set" ? "Saving…" : "Save root"}
                 </button>
-                <Show when={state.rootChanged()}>
+                <Show when={rootChanged()}>
                   <button
                     type="button"
-                    disabled={props.busy}
-                    onClick={() => state.setPath(s().worktreesRoot)}
+                    disabled={!!pending()}
+                    onClick={() => setRootDraft(undefined)}
                   >
                     Undo changes
                   </button>
@@ -181,34 +182,37 @@ export function SettingsView(props: {
                 id="instructions"
                 aria-describedby="instructions-hint"
                 placeholder="Run npm test in each repository before committing."
-                value={state.instructions()}
-                onInput={(e) => state.setInstructions(e.currentTarget.value)}
+                value={instructions()}
+                onInput={(e) =>
+                  setGuidanceDraft(
+                    e.currentTarget.value === s().extraInstructions
+                      ? undefined
+                      : e.currentTarget.value
+                  )
+                }
               />
               <p id="instructions-hint" class="hint">
                 Saved exactly as written. Only workspaces created after you save get it. To stop
                 adding it, choose Remove guidance, or empty the box and save.
               </p>
-              <ProblemAt
-                place="guidance"
-                problem={props.problem}
-                onDismiss={props.onDismissProblem}
+              <ProblemNotice
+                problem={guidanceError()}
+                onDismiss={() => setGuidanceError(undefined)}
               />
               <div class="actions">
                 <button
                   type="button"
                   class="primary"
-                  disabled={props.busy || !state.guidanceChanged()}
-                  onClick={() => saveGuidance(s().revision)}
+                  disabled={!!pending() || !guidanceChanged()}
+                  onClick={saveText}
                 >
-                  {props.busy && props.activeKind === "set-instructions"
-                    ? "Saving…"
-                    : "Save guidance"}
+                  {pending()?.name === "guidance set" && !clearing() ? "Saving…" : "Save guidance"}
                 </button>
-                <Show when={state.guidanceChanged()}>
+                <Show when={guidanceChanged()}>
                   <button
                     type="button"
-                    disabled={props.busy}
-                    onClick={() => state.setInstructions(s().extraInstructions)}
+                    disabled={!!pending()}
+                    onClick={() => setGuidanceDraft(undefined)}
                   >
                     Undo changes
                   </button>
@@ -216,8 +220,8 @@ export function SettingsView(props: {
                 <button
                   type="button"
                   class="danger"
-                  disabled={props.busy || !s().extraInstructions}
-                  onClick={props.onRemoveGuidance}
+                  disabled={!!pending() || !s().extraInstructions}
+                  onClick={() => setClearing(true)}
                 >
                   Remove guidance
                 </button>
@@ -226,6 +230,14 @@ export function SettingsView(props: {
           </>
         )}
       </Show>
-    </>
+      <Show when={clearing()}>
+        <Dialog kind="clear" onClose={() => setClearing(false)} onConfirm={() => saveGuidance("")}>
+          <p>
+            Workspaces created from now on will not include this guidance. Existing workspaces keep
+            their AGENTS.md as it is.
+          </p>
+        </Dialog>
+      </Show>
+    </Show>
   );
 }

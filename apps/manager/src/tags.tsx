@@ -1,5 +1,5 @@
 import { createSignal, For, Show } from "solid-js";
-import { Icon } from "./icons";
+import { Icon } from "./icons.js";
 
 /** Mirrors the CLI tag rule so mistakes show before anything is sent. */
 const TAG = /^[a-z0-9][a-z0-9._-]{0,63}$/;

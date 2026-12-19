@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
-import { ApiError, api, type BranchListing, type BranchQuery } from "./api.js";
+import type { Data, Input } from "../../cli/src/protocol.js";
+import { ApiError, call, errorMessage } from "./api.js";
 import { Icon } from "./icons.js";
 
 const SHOWN = 50;
@@ -11,11 +12,11 @@ export function BranchPicker(props: {
   label: string;
   value: string;
   onChange: (value: string) => void;
-  query?: BranchQuery;
+  query?: Input<"repo branches">;
   hint: string;
   saved?: string;
 }) {
-  const [listing, setListing] = createSignal<BranchListing>();
+  const [listing, setListing] = createSignal<Data<"repo branches">>();
   const [loading, setLoading] = createSignal<AbortController>();
   const [error, setError] = createSignal<{ text: string; retry: boolean }>();
   const [open, setOpen] = createSignal(false);
@@ -47,16 +48,13 @@ export function BranchPicker(props: {
     setLoading(request);
     setError(undefined);
     try {
-      const data = await api.remoteBranches(props.query, request.signal);
+      const data = await call("repo branches", props.query, request.signal);
       if (!request.signal.aborted) setListing(data);
     } catch (e) {
       if (!request.signal.aborted)
         setError({
-          text:
-            e instanceof ApiError
-              ? e.message
-              : "The manager did not answer. Check that it is still running, then retry.",
-          retry: !(e instanceof ApiError) || e.code !== "invalid-input",
+          text: errorMessage(e),
+          retry: !(e instanceof ApiError) || e.failure.retryable,
         });
     } finally {
       if (!request.signal.aborted) setLoading(undefined);

@@ -1,100 +1,136 @@
-import { createEffect, createSignal, onCleanup, untrack } from "solid-js";
-import { errorMessage, fetchSnapshotPages, type RecordedWorkspace, type Snapshot } from "./api";
+import {
+  createContext,
+  createEffect,
+  createSignal,
+  onCleanup,
+  untrack,
+  useContext,
+} from "solid-js";
+import { createStore, reconcile } from "solid-js/store";
+import type { Data, Input } from "../../cli/src/protocol.js";
+import { call, errorMessage } from "./api.js";
 
 export type Section = "repositories" | "workspaces" | "settings";
 
-/**
- * The recorded repositories and workspaces: one snapshot at a time, refreshed every
- * five seconds while the section is visible and no dialog is open. Settings load
- * through settings.tsx instead, so this poller leaves that section alone.
- */
-export function createInventory(deps: {
-  section: () => Section;
-  session: () => boolean;
-  stopped: () => boolean;
-  dialog: () => string;
-  onEnteredSettings: () => void;
-}) {
-  const [snapshot, setSnapshot] = createSignal<Snapshot>();
-  const [stale, setStale] = createSignal("");
-  const [detail, setDetail] = createSignal<RecordedWorkspace>();
-  let loadedPages = 1;
-  let controller: AbortController | undefined;
+function createList<T>(read: (signal: AbortSignal) => Promise<readonly T[]>, key: string) {
+  const [list, setList] = createStore<{
+    items?: readonly T[];
+    error?: string;
+    observedAt?: string;
+  }>({});
+  let request: AbortController | undefined;
+  onCleanup(() => request?.abort());
 
-  async function load(cursor?: string) {
-    if (deps.section() === "settings" || !deps.session() || deps.stopped()) return;
-    controller?.abort();
-    const c = new AbortController();
-    controller = c;
+  async function load() {
+    request?.abort();
+    const controller = new AbortController();
+    request = controller;
     try {
-      const data = await fetchSnapshotPages(deps.section() as "repositories" | "workspaces", {
-        cursor,
-        maxPages: cursor ? 1 : loadedPages,
-        signal: c.signal,
-      });
-      if (cursor) loadedPages++;
-      if (c.signal.aborted) return;
-      setSnapshot((old) =>
-        !cursor &&
-        old &&
-        old.revision === data.revision &&
-        old.state === data.state &&
-        old.notice === data.notice &&
-        old.repositories.length === data.repositories.length &&
-        old.workspaces.length === data.workspaces.length
-          ? old
-          : cursor && old
-            ? {
-                ...data,
-                repositories: [...old.repositories, ...data.repositories],
-                workspaces: [...old.workspaces, ...data.workspaces],
-              }
-            : data
-      );
-      const open = detail();
-      const current = open && data.workspaces.find((w) => w.handle === open.handle);
-      if (current?.state === "recorded") setDetail(current);
-      setStale("");
-    } catch (e) {
-      if (!c.signal.aborted) setStale(errorMessage(e));
+      const items = await read(controller.signal);
+      if (controller.signal.aborted) return;
+      // Keep focused rows mounted across background refreshes.
+      setList("items", reconcile(items, { key }));
+      setList({ error: undefined, observedAt: new Date().toISOString() });
+    } catch (error) {
+      if (!controller.signal.aborted) setList("error", errorMessage(error));
+    } finally {
+      if (request === controller) request = undefined;
+    }
+  }
+  return {
+    list,
+    load,
+    refresh: () => {
+      if (!request) void load();
+    },
+  };
+}
+
+type Mutation = "repo add" | "repo set" | "repo remove" | "create" | "config set" | "guidance set";
+
+export function createManager(section: () => Section) {
+  const repos = createList(
+    async (signal) => (await call("repo list", { tags: [] }, signal)).repositories,
+    "id"
+  );
+  const workspaces = createList(
+    async (signal) => (await call("list", {}, signal)).workspaces,
+    "ticket"
+  );
+  const [pending, setPending] = createSignal<{
+    name: Mutation;
+    progress: string;
+    controller: AbortController;
+  }>();
+  const [initialized, setInitialized] = createSignal(true);
+
+  createEffect(() => {
+    if (repos.list.items?.length !== 0) return;
+    const request = new AbortController();
+    onCleanup(() => request.abort());
+    void call("config show", {}, request.signal).then(
+      (config) => setInitialized(config.initialized),
+      () => setInitialized(true)
+    );
+  });
+
+  createEffect(() => {
+    const active = section();
+    if (active === "settings") return;
+    const current = active === "repositories" ? repos : workspaces;
+    function refresh() {
+      if (!document.hidden && !pending()) current.refresh();
+    }
+    untrack(refresh);
+    const timer = window.setInterval(refresh, 15000);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    onCleanup(() => {
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    });
+  });
+
+  function warn(event: BeforeUnloadEvent) {
+    event.preventDefault();
+    event.returnValue = true;
+  }
+  let disposed = false;
+  onCleanup(() => {
+    disposed = true;
+    pending()?.controller.abort();
+    window.removeEventListener("beforeunload", warn);
+  });
+
+  async function mutate<Name extends Mutation>(
+    name: Name,
+    input: Input<Name>,
+    progress: string
+  ): Promise<Data<Name>> {
+    const controller = new AbortController();
+    setPending({ name, progress, controller });
+    window.addEventListener("beforeunload", warn);
+    try {
+      const result = await call(name, input, controller.signal);
+      setInitialized(true);
+      return result;
+    } finally {
+      window.removeEventListener("beforeunload", warn);
+      setPending(undefined);
+      if (!disposed) {
+        void repos.load();
+        void workspaces.load();
+      }
     }
   }
 
-  createEffect(() => {
-    const view = deps.section();
-    const paired = deps.session();
-    const halted = deps.stopped();
-    controller?.abort();
-    setSnapshot(undefined);
-    loadedPages = 1;
-    setDetail(undefined);
-    let cancelled = false;
-    let scheduled: number | undefined;
-    onCleanup(() => {
-      cancelled = true;
-      if (scheduled !== undefined) clearTimeout(scheduled);
-      controller?.abort();
-    });
-    if (!paired || halted) return;
-    if (view === "settings") {
-      untrack(() => deps.onEnteredSettings());
-      return;
-    }
-    const tick = async () => {
-      if (cancelled) return;
-      if (document.visibilityState === "visible" && !untrack(deps.dialog)) await load();
-      if (!cancelled) scheduled = window.setTimeout(tick, 5000);
-    };
-    void tick();
-  });
-
-  const visibility = () => {
-    if (deps.stopped()) return;
-    if (document.visibilityState === "hidden") controller?.abort();
-    else void load();
-  };
-  document.addEventListener("visibilitychange", visibility);
-
-  return { snapshot, setSnapshot, stale, detail, setDetail, load };
+  return { repos, workspaces, pending, mutate, initialized };
 }
-export type Inventory = ReturnType<typeof createInventory>;
+
+export const Manager = createContext<ReturnType<typeof createManager>>();
+export function useManager() {
+  const manager = useContext(Manager);
+  if (!manager) throw new Error("Missing manager context.");
+  return manager;
+}
