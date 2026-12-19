@@ -13,13 +13,11 @@ export function SettingsView(props: { active: boolean }) {
   const { mutate, pending } = useManager();
   const [settings, setSettings] = createSignal<Data<"config show">>();
   const [loadError, setLoadError] = createSignal("");
-  const [rootDraft, setRootDraft] = createSignal<string>();
-  const [guidanceDraft, setGuidanceDraft] = createSignal<string>();
+  const [path, setPath] = createSignal("");
+  const [instructions, setInstructions] = createSignal("");
   const [rootError, setRootError] = createSignal<Problem>();
   const [guidanceError, setGuidanceError] = createSignal<Problem>();
   const [clearing, setClearing] = createSignal(false);
-  const path = () => rootDraft() ?? settings()?.worktreesRoot ?? "";
-  const instructions = () => guidanceDraft() ?? settings()?.extraInstructions ?? "";
   let request: AbortController | undefined;
 
   async function load() {
@@ -29,6 +27,10 @@ export function SettingsView(props: { active: boolean }) {
     try {
       const saved = await call("config show", {}, controller.signal);
       if (controller.signal.aborted) return;
+      const previous = settings();
+      if (!previous || path() === previous.worktreesRoot) setPath(saved.worktreesRoot);
+      if (!previous || instructions() === previous.extraInstructions)
+        setInstructions(saved.extraInstructions);
       setSettings(saved);
       setLoadError("");
     } catch (error) {
@@ -41,48 +43,44 @@ export function SettingsView(props: { active: boolean }) {
   });
 
   async function saveRoot() {
-    setRootError(undefined);
-    request?.abort();
     const draft = path();
-    try {
-      const result = await mutate(
-        "config set",
-        { worktreesRoot: draft.trim() },
-        "Saving worktrees root…"
-      );
-      setSettings((old) => old && { ...old, ...result });
-      if (rootDraft() === draft) setRootDraft(undefined);
-      notify("Saved the root for future workspaces.");
-    } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") return notify("Cancelled.");
-      setRootError({ text: errorMessage(error) });
-    }
+    const result = await mutate(
+      "config set",
+      { worktreesRoot: draft.trim() },
+      "Saving worktrees root…"
+    );
+    request?.abort();
+    setSettings((old) => old && { ...old, ...result });
+    if (path() === draft) setPath(result.worktreesRoot);
+    notify("Saved the root for future workspaces.");
   }
 
   async function saveGuidance(text: string) {
-    setGuidanceError(undefined);
-    request?.abort();
-    const draft = guidanceDraft();
+    const draft = instructions();
     await mutate("guidance set", { text }, text ? "Saving guidance…" : "Removing guidance…");
+    request?.abort();
     setSettings((old) => old && { ...old, extraInstructions: text });
-    if (guidanceDraft() === draft) setGuidanceDraft(undefined);
+    if (instructions() === draft) setInstructions(text);
     notify(
       text ? "Saved guidance for future workspaces." : "Cleared guidance for future workspaces."
     );
     setClearing(false);
   }
 
-  async function saveText() {
+  async function save(field: "root" | "guidance") {
+    const setError = field === "root" ? setRootError : setGuidanceError;
+    setError(undefined);
     try {
-      await saveGuidance(instructions());
+      if (field === "root") await saveRoot();
+      else await saveGuidance(instructions());
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return notify("Cancelled.");
-      setGuidanceError({ text: errorMessage(error) });
+      setError({ text: errorMessage(error) });
     }
   }
 
-  const rootChanged = () => !!settings() && path().trim() !== settings()?.worktreesRoot;
-  const guidanceChanged = () => !!settings() && instructions() !== settings()?.extraInstructions;
+  const rootChanged = () => path().trim() !== settings()?.worktreesRoot;
+  const guidanceChanged = () => instructions() !== settings()?.extraInstructions;
   const exampleRoot = () => {
     const draft = path().trim();
     const root = /^(?:[A-Za-z]:[\\/]|[\\/])/.test(draft)
@@ -139,11 +137,7 @@ export function SettingsView(props: { active: boolean }) {
                 aria-describedby="worktree-root-hint"
                 spellcheck={false}
                 value={path()}
-                onInput={(e) =>
-                  setRootDraft(
-                    e.currentTarget.value === s().worktreesRoot ? undefined : e.currentTarget.value
-                  )
-                }
+                onInput={(e) => setPath(e.currentTarget.value)}
               />
               <p id="worktree-root-hint" class="hint">
                 Use a full path. Existing workspaces stay where they are.
@@ -154,7 +148,7 @@ export function SettingsView(props: { active: boolean }) {
                   type="button"
                   class="primary"
                   disabled={!!pending() || !rootChanged() || !path().trim()}
-                  onClick={saveRoot}
+                  onClick={() => save("root")}
                 >
                   {pending()?.name === "config set" ? "Saving…" : "Save root"}
                 </button>
@@ -162,7 +156,7 @@ export function SettingsView(props: { active: boolean }) {
                   <button
                     type="button"
                     disabled={!!pending()}
-                    onClick={() => setRootDraft(undefined)}
+                    onClick={() => setPath(s().worktreesRoot)}
                   >
                     Undo changes
                   </button>
@@ -184,13 +178,7 @@ export function SettingsView(props: { active: boolean }) {
                 aria-describedby="instructions-hint"
                 placeholder="Run npm test in each repository before committing."
                 value={instructions()}
-                onInput={(e) =>
-                  setGuidanceDraft(
-                    e.currentTarget.value === s().extraInstructions
-                      ? undefined
-                      : e.currentTarget.value
-                  )
-                }
+                onInput={(e) => setInstructions(e.currentTarget.value)}
               />
               <p id="instructions-hint" class="hint">
                 Saved exactly as written. Only workspaces created after you save get it. To stop
@@ -205,7 +193,7 @@ export function SettingsView(props: { active: boolean }) {
                   type="button"
                   class="primary"
                   disabled={!!pending() || !guidanceChanged()}
-                  onClick={saveText}
+                  onClick={() => save("guidance")}
                 >
                   {pending()?.name === "guidance set" && !clearing() ? "Saving…" : "Save guidance"}
                 </button>
@@ -213,7 +201,7 @@ export function SettingsView(props: { active: boolean }) {
                   <button
                     type="button"
                     disabled={!!pending()}
-                    onClick={() => setGuidanceDraft(undefined)}
+                    onClick={() => setInstructions(s().extraInstructions)}
                   >
                     Undo changes
                   </button>
@@ -222,7 +210,10 @@ export function SettingsView(props: { active: boolean }) {
                   type="button"
                   class="danger"
                   disabled={!!pending() || !s().extraInstructions}
-                  onClick={() => setClearing(true)}
+                  onClick={() => {
+                    setGuidanceError(undefined);
+                    setClearing(true);
+                  }}
                 >
                   Remove guidance
                 </button>
