@@ -2,9 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
 import { inspectAgents, renderAgentsMarkdown } from "../src/domain/workspace-agents.ts";
-import { createTempDir, path, setupAfterEach, writeFileSync } from "./helpers.ts";
-
-setupAfterEach();
+import { createTempDir, path, writeFileSync } from "./helpers.ts";
 
 const manifest = {
   ticket: "TCK-1",

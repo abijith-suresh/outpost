@@ -33,21 +33,19 @@ export function createTempDir(prefix = "outpost-test-"): string {
   return dir;
 }
 
-export function setupAfterEach(): void {
-  afterEach(() => {
-    for (const home of homes) {
-      if (existsSync(path.join(home, ".daemon", "daemon.json")))
-        execFileSync(process.execPath, [entry, "daemon", "stop"], {
-          env: { ...ORIGINAL_ENV, OUTPOST_HOME: home },
-          timeout: 35000,
-        });
-    }
-    homes.clear();
-    process.env = { ...ORIGINAL_ENV };
-    for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
-    tempDirs.clear();
-  });
-}
+afterEach(() => {
+  for (const home of homes) {
+    if (existsSync(path.join(home, ".daemon", "daemon.json")))
+      execFileSync(process.execPath, [entry, "daemon", "stop"], {
+        env: { ...ORIGINAL_ENV, OUTPOST_HOME: home },
+        timeout: 35000,
+      });
+  }
+  homes.clear();
+  process.env = { ...ORIGINAL_ENV };
+  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  tempDirs.clear();
+});
 
 export function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", ["-C", cwd, ...args], {
@@ -111,7 +109,8 @@ export function createRemote(
 }
 
 export function start(args: string[], options: { cwd?: string; binary?: string } = {}) {
-  if (!process.env.OUTPOST_HOME) throw new Error("Call useHome() before invoking the CLI.");
+  const home = process.env.OUTPOST_HOME;
+  if (!home || !homes.has(home)) throw new Error("Call useHome() before invoking the CLI.");
   const child = spawn(process.execPath, [options.binary ?? entry, ...args], {
     cwd: options.cwd,
     stdio: ["ignore", "pipe", "pipe"],

@@ -13,14 +13,11 @@ import {
   path,
   preserved,
   readJson,
-  setupAfterEach,
   snapshot,
   storeOf,
   useHome,
   writeFileSync,
 } from "./helpers.ts";
-
-setupAfterEach();
 
 describe("persisted state", () => {
   it("creates versioned state only on the first change", async () => {

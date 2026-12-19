@@ -12,9 +12,8 @@ import {
   validateWindowsGitPathLength,
   validateWindowsWorktreePlan,
 } from "../src/domain/windows-git-path.ts";
-import { createTempDir, mkdirSync, path, setupAfterEach, writeFileSync } from "./helpers.ts";
+import { createTempDir, mkdirSync, path, writeFileSync } from "./helpers.ts";
 
-setupAfterEach();
 const run = <A, E>(effect: Effect.Effect<A, E, never>) => Effect.runPromise(Effect.exit(effect));
 const provided = <A, E>(effect: Effect.Effect<A, E, import("effect/FileSystem").FileSystem>) =>
   run(effect.pipe(Effect.provide(NodeServices.layer)));

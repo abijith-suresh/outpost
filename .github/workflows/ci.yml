@@ -108,7 +108,7 @@ jobs:
           npm install --global "npm@${npm_version}"
           npm ci --ignore-scripts
       - name: Run portable CLI and daemon tests on native Windows
-        run: npm run test --workspace @abijith-suresh/outpost -- --exclude tests/child-process.test.ts --testTimeout=30000
+        run: npm run test --workspace @abijith-suresh/outpost -- --testTimeout=30000
 
   cli-smoke:
     name: cli-smoke (${{ matrix.os }})

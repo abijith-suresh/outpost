@@ -13,15 +13,12 @@ import {
   preserved,
   readFileSync,
   readJson,
-  setupAfterEach,
   snapshot,
   start,
   storeOf,
   useHome,
   writeFileSync,
 } from "./helpers.ts";
-
-setupAfterEach();
 
 describe("repository registration", () => {
   it("records a remote URL without cloning, fetching or creating a store", async () => {

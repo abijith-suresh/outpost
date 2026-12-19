@@ -7,12 +7,9 @@ import {
   path,
   readFileSync,
   readJson,
-  setupAfterEach,
   useHome,
   writeFileSync,
 } from "./helpers.ts";
-
-setupAfterEach();
 
 describe("settings and guidance", () => {
   it("applies extra instructions to future workspaces only", async () => {

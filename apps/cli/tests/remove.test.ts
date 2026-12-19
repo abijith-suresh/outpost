@@ -14,14 +14,11 @@ import {
   type Remote,
   readFileSync,
   readJson,
-  setupAfterEach,
   snapshot,
   start,
   storeOf,
   useHome,
 } from "./helpers.ts";
-
-setupAfterEach();
 
 async function workspace() {
   const ticket = "TCK-1";

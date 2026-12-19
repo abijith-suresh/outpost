@@ -1,23 +1,10 @@
-import { execFileSync } from "node:child_process";
-import { chmodSync } from "node:fs";
 import { NodeServices } from "@effect/platform-node";
 import { Effect, Fiber } from "effect";
 import { describe, expect, it } from "vitest";
 import { runGit } from "../src/domain/child-process.ts";
 import { ApplicationInvocation } from "../src/domain/context.ts";
 import { git } from "../src/domain/git.ts";
-import {
-  createRemote,
-  createTempDir,
-  fail,
-  ok,
-  path,
-  setupAfterEach,
-  useHome,
-  writeFileSync,
-} from "./helpers.ts";
-
-setupAfterEach();
+import { createTempDir, fail, ok, useHome } from "./helpers.ts";
 
 function alias(script: string) {
   return ["-c", `alias.probe=!node -e '${script}'`, "probe"];
@@ -78,26 +65,14 @@ describe("Git child processes", () => {
 });
 
 it("keeps a fetch failure flooding stderr bounded and classified", async () => {
-  const root = createTempDir("outpost-noisy-git-");
-  const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
-  writeFileSync(
-    path.join(root, "git"),
-    `#!${process.execPath}
-const args = process.argv.slice(2);
-if (args.includes("fetch")) {
-  process.stderr.write("x\\n".repeat(200000));
-  process.exitCode = 23;
-} else {
-  const result = require("node:child_process").spawnSync(${JSON.stringify(realGit)}, args, { stdio: "inherit" });
-  process.exitCode = result.status ?? 1;
-}
-`
-  );
-  chmodSync(path.join(root, "git"), 0o755);
   useHome();
-  await ok("repo", "add", createRemote("svc").url);
-  process.env.PATH = `${root}:${process.env.PATH}`;
-  const error = await fail("create", "T-1", "--repo", "svc");
+  await ok("repo", "add", "ssh://git@example.invalid/team/svc.git");
+  // Emit a URL whose credentials cross the capture limit.
+  process.env.GIT_SSH_VARIANT = "ssh";
+  process.env.GIT_SSH_COMMAND = `node -e 'process.stderr.write("https://user:secret" + "x".repeat(400000) + "@example.invalid"); process.exitCode = 23' --`;
+  const error = await fail("create", "T-1", "--repo", "svc", "--base", "main");
   expect(error.reason).toBe("fetch-failed");
+  expect(error.message).toContain("stderr exceeded");
+  expect(error.message).not.toContain("secret");
   expect(error.message.length).toBeLessThan(3000);
 });

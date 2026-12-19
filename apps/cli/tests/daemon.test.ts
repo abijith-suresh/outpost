@@ -15,14 +15,11 @@ import {
   pauseGit,
   readFileSync,
   readJson,
-  setupAfterEach,
   start,
   useHome,
   version,
   writeFileSync,
 } from "./helpers.ts";
-
-setupAfterEach();
 
 const record = () => path.join(process.env.OUTPOST_HOME as string, ".daemon", "daemon.json");
 const daemon = () => readJson(record());
@@ -375,6 +372,7 @@ it("pins browser requests to this origin and pairs only one restricted session",
   const branches = await post("repo/branches", { input: { source: remote.url } }, token);
   expect(branches.reply.data).toEqual({ branches: ["main"], head: "main", truncated: false });
   const next = await post("pair", { proof: await link() });
+  expect(existsSync(path.join(path.dirname(record()), "daemon.log"))).toBe(false);
   expect((await post("list", { input: {} }, token)).status).toBe(401);
   expect((await post("daemon/stop", {}, next.reply.data.bearer)).reply).toEqual({
     ok: true,
