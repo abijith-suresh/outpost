@@ -5,8 +5,8 @@ for each repository. Your existing checkouts stay on their current branches.
 
 ## Install or update
 
-With Node.js 24.19.0 or later and Git installed, run both commands.
-Repeat them to update the CLI and agent skill.
+Use Node.js 24.19.0+ and Git 2.36+. Run both commands to install the CLI
+and agent skill. Repeat them to update.
 
 ```sh
 npm install -g @abijith-suresh/outpost

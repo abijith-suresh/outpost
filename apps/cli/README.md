@@ -5,7 +5,7 @@ repository. Your existing checkouts stay in place.
 
 ## Install or update
 
-Use Node.js 24.19.0 or later and Git. Run both commands again to update.
+Use Node.js 24.19.0+ and Git 2.36+. Run both commands again to update.
 
 ```sh
 npm install -g @abijith-suresh/outpost
