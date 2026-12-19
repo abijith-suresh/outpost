@@ -3,6 +3,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import { commandResult, gitCommand } from "./child-process.js";
 import type { ErrorReason } from "./error-reasons.js";
 import { outpostError } from "./outpost-error.js";
+import type { Changes } from "./protocol.js";
 
 type GitOptions = {
   maxOutputBytes?: number;
@@ -83,67 +84,28 @@ export function deleteBranchAt(repo: string, branch: string, tip: string) {
   });
 }
 
-export type WorktreeEntry = {
-  path: string;
-  head: string | null;
-  branch: string | null;
-  bare: boolean;
-  locked: boolean;
-  prunable: boolean;
-};
-
 export function listWorktrees(store: string) {
   return git(store, ["worktree", "list", "--porcelain", "-z"], "invalid-state", {
     maxOutputBytes: 8 * 1024 * 1024,
   }).pipe(
-    Effect.map((output) => {
-      const entries: WorktreeEntry[] = [];
-      let current: WorktreeEntry | undefined;
-      for (const field of output.split("\0")) {
-        if (field === "") {
-          if (current) entries.push(current);
-          current = undefined;
-          continue;
-        }
-        const space = field.indexOf(" ");
-        const key = space === -1 ? field : field.slice(0, space);
-        const value = space === -1 ? "" : field.slice(space + 1);
-        if (key === "worktree") {
-          current = {
-            path: value,
-            head: null,
-            branch: null,
-            bare: false,
-            locked: false,
-            prunable: false,
+    Effect.map((output) =>
+      output
+        .split("\0\0")
+        .filter(Boolean)
+        .map((record) => {
+          const fields = record.split("\0");
+          const value = (prefix: string) =>
+            fields.find((field) => field.startsWith(prefix))?.slice(prefix.length);
+          return {
+            path: value("worktree ") ?? "",
+            head: value("HEAD "),
+            branch: value("branch "),
+            locked: fields.some((field) => field === "locked" || field.startsWith("locked ")),
           };
-        } else if (current) {
-          if (key === "HEAD") current.head = value;
-          else if (key === "branch") current.branch = value;
-          else if (key === "bare") current.bare = true;
-          else if (key === "locked") current.locked = true;
-          else if (key === "prunable") current.prunable = true;
-        }
-      }
-      if (current) entries.push(current);
-      return entries;
-    })
+        })
+    )
   );
 }
-
-export type WorkingChanges = {
-  staged: number;
-  unstaged: number;
-  untracked: number;
-  conflicted: number;
-  ignored: number;
-};
-
-export type WorktreeStatus = {
-  head: string | null;
-  branch: string | null;
-  changes: WorkingChanges;
-};
 
 /**
  * One porcelain status call. Options are explicit so user configuration cannot hide
@@ -164,8 +126,8 @@ export function readWorktreeStatus(worktree: string) {
     "invalid-state",
     { maxOutputBytes: 16 * 1024 * 1024 }
   ).pipe(
-    Effect.map((output): WorktreeStatus => {
-      const changes = { staged: 0, unstaged: 0, untracked: 0, conflicted: 0, ignored: 0 };
+    Effect.map((output) => {
+      const changes: Changes = { staged: 0, unstaged: 0, untracked: 0, conflicted: 0, ignored: 0 };
       let head: string | null = null;
       let branch: string | null = null;
       const fields = output.split("\0");
@@ -191,8 +153,6 @@ export function readWorktreeStatus(worktree: string) {
   );
 }
 
-export function hasChanges(changes: WorkingChanges) {
-  return (
-    changes.staged + changes.unstaged + changes.untracked + changes.conflicted + changes.ignored > 0
-  );
+export function hasChanges(changes: Changes) {
+  return Object.values(changes).some((count) => count > 0);
 }

@@ -348,7 +348,7 @@ export class ManagerOperations {
             return yield* invalidSelection();
           // Read-only: admitted without the write lock, pinned to the revision before and after.
           admit();
-          const status = yield* workspaceStatus(ticket);
+          const status = yield* workspaceStatus({ ticket });
           if ((yield* this.inventory.revision()) !== revision)
             return yield* new InvocationError({
               message: "Recorded state changed during the check. Reload and check again.",

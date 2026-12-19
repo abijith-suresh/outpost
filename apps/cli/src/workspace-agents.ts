@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { asOutpostError } from "./outpost-error.js";
+import type { AgentsState } from "./protocol.js";
 import type { Manifest } from "./workspace-manifest.js";
 
 export const AGENTS_MARKER_PREFIX = "<!-- outpost:workspace-agents sha256=";
@@ -62,8 +63,6 @@ export function renderAgentsMarkdown(manifest: AgentsManifest, extraInstructions
   }
   return `${AGENTS_MARKER_PREFIX}${sha256(body)} -->\n${body}`;
 }
-
-export type AgentsState = "missing" | "generated" | "modified";
 
 export function agentsPath(workspaceDir: string) {
   return Effect.map(Path.Path, (path) => path.join(workspaceDir, "AGENTS.md"));

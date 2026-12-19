@@ -3,18 +3,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import { loadState, type State } from "../config.js";
-import {
-  gitResult,
-  listWorktrees,
-  readWorktreeStatus,
-  resolveCommit,
-  type WorkingChanges,
-  type WorktreeEntry,
-} from "../git.js";
+import { gitResult, listWorktrees, readWorktreeStatus, resolveCommit } from "../git.js";
+import { COMMIT_HASH } from "../names.js";
 import { asOutpostError, outpostError } from "../outpost-error.js";
 import { getCanonicalPortablePathKey } from "../path-safety.js";
+import type { BlockerCode, Data, Input, StatusMember } from "../protocol.js";
 import { inspectStore, storePath } from "../repository-store.js";
-import { type AgentsState, inspectAgents } from "../workspace-agents.js";
+import { inspectAgents } from "../workspace-agents.js";
 import {
   type Manifest,
   type Member,
@@ -24,40 +19,7 @@ import {
   workspacePath,
 } from "../workspace-manifest.js";
 
-export type BlockerCode =
-  | "unconfirmed"
-  | "missing"
-  | "foreign"
-  | "unknown"
-  | "detached"
-  | "wrong-branch"
-  | "worktree-removed"
-  | "untrusted";
-
-export type Blocker = { code: BlockerCode; message: string };
-
-export type MemberInspection = {
-  id: string;
-  state: Member["state"];
-  path: string;
-  store: string;
-  /** present: an Outpost worktree of this store is at path. */
-  worktree: "present" | "missing" | "foreign" | "unknown" | "none";
-  registered: boolean;
-  locked: boolean;
-  expectedBranch: string;
-  branch: string | null;
-  head: string | null;
-  /** Commit of the ticket branch in the store, or null if it no longer exists. */
-  branchTip: string | null;
-  base: { branch: string; commit: string };
-  changes: WorkingChanges | null;
-  blocker: Blocker | null;
-};
-
-function sameWorktree(entry: WorktreeEntry, key: string) {
-  return getCanonicalPortablePathKey(entry.path).pipe(Effect.map((candidate) => candidate === key));
-}
+export type MemberInspection = StatusMember & { registered: boolean };
 
 function samePath(left: string, right: string) {
   return Effect.gen(function* () {
@@ -74,26 +36,6 @@ function isSymlink(path: string) {
       Effect.orElseSucceed(() => false)
     )
   );
-}
-
-/**
- * Why this member's store cannot be trusted, or null. The registration and the store's own
- * marker and origin must still name the remote recorded at creation, so a repointed store
- * or a reused id is never fetched from, inspected as ours or mutated.
- */
-function untrustedStore(state: State, member: Member) {
-  return Effect.gen(function* () {
-    const registered = state.registry.repositories.find((repo) => repo.id === member.id);
-    if (!registered)
-      return `${member.id} is no longer registered. Register ${member.remoteUrl} as ${member.id} again before changing this workspace.`;
-    if (registered.remoteUrl !== member.remoteUrl)
-      return `${member.id} is now registered for a different remote than this workspace used. Outpost will not use it for this ticket.`;
-    const store = yield* inspectStore(state.home, member).pipe(Effect.result);
-    if (Result.isFailure(store)) return store.failure.message;
-    if (store.success === "absent" && member.state !== "pending")
-      return `The store for ${member.id} is missing.`;
-    return null;
-  });
 }
 
 /** Read-only member inspection shared by status and remove. Never fetches or writes. */
@@ -116,56 +58,67 @@ export function inspectMember(state: State, manifest: Manifest, member: Member) 
       branchTip: null,
       base: { branch: member.base, commit: member.baseCommit },
       changes: null,
-      blocker: null,
+      blockers: [],
     };
-    const block = (code: BlockerCode, message: string) => {
-      result.blocker = { code, message };
-    };
+    const block = (code: BlockerCode, message: string): MemberInspection => ({
+      ...result,
+      blockers: [{ code, message }],
+    });
     const exists = yield* fs.exists(path);
-    const untrusted = yield* untrustedStore(state, member);
-    if (untrusted !== null) {
-      result.worktree = exists ? "unknown" : "missing";
-      block("untrusted", untrusted);
-      return result;
-    }
-    const storeExists = yield* fs.exists(store);
-    if (storeExists)
-      result.branchTip = yield* resolveCommit(store, `refs/heads/${manifest.branch}`);
-    // Registration and locks are reported for every state; a missing folder can still be a
-    // registered, locked worktree (say on an unmounted drive), and removal must see that lock.
+    result.worktree = exists ? "unknown" : "missing";
+    const registered = state.registry.repositories.find((repo) => repo.id === member.id);
+    if (!registered)
+      return block(
+        "untrusted",
+        `${member.id} is no longer registered. Register ${member.remoteUrl} as ${member.id} again before changing this workspace.`
+      );
+    if (registered.remoteUrl !== member.remoteUrl)
+      return block(
+        "untrusted",
+        `${member.id} is now registered for a different remote than this workspace used. Outpost will not use it for this ticket.`
+      );
+    const inspected = yield* inspectStore(state.home, member).pipe(Effect.result);
+    if (Result.isFailure(inspected)) return block("untrusted", inspected.failure.message);
+    if (inspected.success === "absent" && member.state !== "pending")
+      return block("untrusted", `The store for ${member.id} is missing.`);
+
+    // Missing folders can still have locked registrations, even on an unmounted drive.
+    const ref = `refs/heads/${manifest.branch}`;
+    const entries = inspected.success === "ready" ? yield* listWorktrees(store) : [];
     const key = yield* getCanonicalPortablePathKey(path);
-    const entries = storeExists
-      ? yield* listWorktrees(store).pipe(Effect.orElseSucceed(() => []))
-      : [];
-    let entry: WorktreeEntry | undefined;
-    for (const candidate of entries)
-      if (yield* sameWorktree(candidate, key)) {
-        entry = candidate;
-        result.registered = true;
-        result.locked = candidate.locked;
-      }
+    let entry: (typeof entries)[number] | undefined;
+    for (const candidate of entries) {
+      if ((yield* getCanonicalPortablePathKey(candidate.path)) !== key) continue;
+      if (entry) return block("unknown", `Multiple worktree registrations match ${path}.`);
+      entry = candidate;
+      result.registered = true;
+      result.locked = candidate.locked;
+    }
+    // Git already resolves the checked-out branch in worktree list. Cross-check it
+    // against the checkout below. Other states need a separate lookup in the store.
+    if (inspected.success === "ready")
+      result.branchTip =
+        entry?.branch === ref &&
+        entry.head &&
+        COMMIT_HASH.test(entry.head) &&
+        !/^0+$/.test(entry.head)
+          ? entry.head
+          : yield* resolveCommit(store, ref);
 
     if (member.state === "pending") {
-      block(
+      return block(
         "unconfirmed",
         `Creation of ${member.id} was interrupted before Outpost confirmed it. Outpost will not adopt or delete ${path} or branch ${manifest.branch}; inspect them with git -C ${store} worktree list, remove anything unwanted with Git, then rerun outpost remove.`
       );
-      result.worktree = exists ? "unknown" : "missing";
-      return result;
     }
     if (member.state === "retained") {
       result.worktree = "none";
-      block(
+      return block(
         "worktree-removed",
         `The worktree was removed and branch ${manifest.branch} was kept${result.branchTip ? ` at ${result.branchTip}` : ""} in ${store}. Rerun outpost remove after it is merged, or approve discarding it.`
       );
-      return result;
     }
-    if (!exists) {
-      result.worktree = "missing";
-      block("missing", `${path} does not exist.`);
-      return result;
-    }
+    if (!exists) return block("missing", `${path} does not exist.`);
     // The path must be this store's own linked worktree: registered there, not reached
     // through a symlink, and with its Git directory inside the store's worktrees folder.
     const dirs = yield* gitResult(path, [
@@ -178,6 +131,7 @@ export function inspectMember(state: State, manifest: Manifest, member: Member) 
     const owned =
       entry !== undefined &&
       dirs.exitCode === 0 &&
+      !dirs.stdoutTruncated &&
       common !== undefined &&
       gitDir !== undefined &&
       !(yield* isSymlink(path)) &&
@@ -187,44 +141,34 @@ export function inspectMember(state: State, manifest: Manifest, member: Member) 
       );
     if (!owned) {
       result.worktree = "foreign";
-      block(
+      return block(
         "foreign",
         `${path} is not this workspace's worktree of ${store}. Outpost will not touch it.`
       );
-      return result;
     }
     const status = yield* readWorktreeStatus(path).pipe(Effect.option);
-    if (Option.isNone(status)) {
-      result.worktree = "unknown";
-      block("unknown", `git status failed in ${path}.`);
-      return result;
-    }
+    if (Option.isNone(status)) return block("unknown", `git status failed in ${path}.`);
     result.worktree = "present";
     result.branch = status.value.branch;
     result.head = status.value.head;
     result.changes = status.value.changes;
     if (result.branch === null)
-      block(
+      return block(
         "detached",
         `HEAD is detached at ${result.head ?? "an unknown commit"}; commits made here are only reachable from this checkout. Check out ${manifest.branch}, or keep the work on a branch, before removing.`
       );
-    else if (result.branch !== manifest.branch)
-      block(
+    if (result.branch !== manifest.branch)
+      return block(
         "wrong-branch",
         `${result.branch} is checked out instead of ${manifest.branch}. Check out ${manifest.branch} before removing; Outpost only removes checkouts of its own branch.`
       );
-    else if (entry?.branch !== `refs/heads/${manifest.branch}` || entry.head !== result.head)
-      block("unknown", `Git's worktree record for ${path} disagrees with its checkout.`);
+    if (entry?.branch !== ref || entry.head !== result.head)
+      return block("unknown", `Git's worktree record for ${path} disagrees with its checkout.`);
     return result;
   }).pipe(Effect.mapError(asOutpostError("invalid-state")));
 }
 
-export type WorkspaceInspection = {
-  manifest: Manifest;
-  path: string;
-  agents: AgentsState;
-  members: MemberInspection[];
-};
+export type WorkspaceInspection = Effect.Success<ReturnType<typeof inspectWorkspace>>;
 
 /**
  * The ticket folder must be the real <root>/<ticket>, not a symlink or junction to somewhere
@@ -261,42 +205,21 @@ export function inspectWorkspace(state: State, ticket: string) {
         // Each member runs several Git children; a few at a time keeps large tickets bounded.
         { concurrency: 4 }
       ),
-    } satisfies WorkspaceInspection;
-  });
-}
-
-function presentMember(member: MemberInspection) {
-  return {
-    id: member.id,
-    state: member.state,
-    path: member.path,
-    store: member.store,
-    worktree: member.worktree,
-    locked: member.locked,
-    expectedBranch: member.expectedBranch,
-    branch: member.branch,
-    head: member.head,
-    branchTip: member.branchTip,
-    base: member.base,
-    changes: member.changes,
-    blockers: member.blocker ? [member.blocker] : [],
-  };
-}
-
-/** One read-only report for resuming work: ready means every member is usable as recorded. */
-export function workspaceStatus(ticket: string) {
-  return Effect.gen(function* () {
-    const state = yield* loadState();
-    const inspection = yield* inspectWorkspace(state, ticket);
-    const members = inspection.members.map(presentMember);
-    return {
-      ticket: inspection.manifest.ticket,
-      path: inspection.path,
-      branch: inspection.manifest.branch,
-      createdAt: inspection.manifest.createdAt,
-      ready: inspection.members.every((member) => member.blocker === null),
-      agents: inspection.agents,
-      members,
     };
+  }).pipe(Effect.mapError(asOutpostError("invalid-state")));
+}
+
+export function workspaceStatus({ ticket }: Input<"status">) {
+  return Effect.gen(function* () {
+    const { manifest, path, agents, members } = yield* inspectWorkspace(yield* loadState(), ticket);
+    return {
+      ticket,
+      path,
+      agents,
+      branch: manifest.branch,
+      createdAt: manifest.createdAt,
+      ready: members.every((member) => member.blockers.length === 0),
+      members: members.map(({ registered: _registered, ...member }) => member),
+    } satisfies Data<"status">;
   });
 }

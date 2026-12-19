@@ -84,7 +84,9 @@ const ROUTES: Record<string, Route> = {
       })
     ),
   status: (input) =>
-    command("status", workspaceStatus(arg(input, "ticket")), (data) => (data.ready ? 0 : 1)),
+    command("status", workspaceStatus({ ticket: arg(input, "ticket") }), (data) =>
+      data.ready ? 0 : 1
+    ),
   list: () => command("list", listWorkspaces()),
   remove: (input) =>
     command(
