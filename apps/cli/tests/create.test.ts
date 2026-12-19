@@ -323,7 +323,7 @@ cp ../../seed/AGENTS.md ../AGENTS.md
     writeFileSync(
       path.join(store, "hooks", "reference-transaction"),
       `#!/bin/sh
-if test "$1" = prepared; then
+if test "$1" = prepared && grep -q " refs/heads/"; then
   echo "refused by test hook" >&2
   exit 1
 fi
