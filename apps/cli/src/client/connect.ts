@@ -1,18 +1,18 @@
 import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
-import { connect } from "../connection.js";
 import { failure } from "../protocol.js";
+import { connect } from "../shared/connection.js";
 import {
   buildId,
   home,
+  host,
   log,
   privateDirectory,
   readDaemon,
   readPrivate,
   record,
-} from "../runtime.js";
+} from "../shared/runtime.js";
 
-/** One Windows command-line argument, quoted by the rules the C runtime parses. */
 function quoteWindowsArgument(value: string) {
   if (value && !/[\s"]/.test(value)) return value;
   let quoted = '"';
@@ -30,13 +30,8 @@ function quoteWindowsArgument(value: string) {
   return `${quoted}${"\\".repeat(slashes * 2)}"`;
 }
 
-/**
- * The script runs with values from its environment, never from its command line. Start-Process
- * without redirection or -NoNewWindow uses ShellExecuteEx, which creates the daemon without
- * inheriting handles. A plain spawn would give the long-lived daemon every inheritable handle
- * the CLI itself inherited from cmd.exe and its callers, including a caller's output pipe, which
- * then never closes.
- */
+// Start-Process without redirection uses ShellExecuteEx. Inheriting a caller's
+// output pipe would keep that pipe open for the lifetime of the daemon.
 const WINDOWS_LAUNCH = [
   "$ErrorActionPreference = 'Stop'",
   "$file = $env:OUTPOST_DAEMON_FILE",
@@ -76,6 +71,21 @@ function launch() {
       },
     }
   );
+}
+
+const blocked =
+  /\b(?:EACCES|EPERM|ERR_ACCESS_DENIED|EADDRNOTAVAIL|ENETUNREACH|ENETDOWN|EHOSTUNREACH)\b/;
+const loopbackAction = `Ask for permission to listen and connect on loopback (${host}), then retry.`;
+
+export function daemonFailure(error: NodeJS.ErrnoException) {
+  if (error.syscall === "connect" && error.code && blocked.test(error.code))
+    return failure(
+      "daemon-unavailable",
+      `Could not connect to ${host} (${error.code}).`,
+      loopbackAction
+    );
+  const denied = error.message.includes(`listen on ${host}`) && blocked.test(error.message);
+  return failure("daemon-unavailable", error.message, denied ? loopbackAction : undefined);
 }
 
 type Connection = NonNullable<Awaited<ReturnType<typeof connect>>>;
@@ -124,6 +134,7 @@ export async function call<T>(path: string, body: unknown): Promise<T> {
     try {
       connection = state && (await connect(state));
     } catch (error) {
+      if (blocked.test((error as NodeJS.ErrnoException).code ?? "")) throw error;
       detail = `Could not verify the recorded daemon: ${(error as Error).message}.`;
       await delay(100);
       continue;
@@ -161,13 +172,11 @@ export async function call<T>(path: string, body: unknown): Promise<T> {
       }
       const latest = readPrivate(log);
       if (failed || latest !== previousLog)
-        throw failure(
-          "daemon-unavailable",
+        throw new Error(
           latest
             ?.slice(previousLog?.length ?? 0)
             .trim()
-            .split("\n")
-            .at(-1) || "Daemon start failed."
+            .split("\n", 1)[0] || "Daemon start failed."
         );
       await delay(10);
     }

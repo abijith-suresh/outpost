@@ -2,14 +2,14 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-import { loadState, type State } from "../config.js";
-import { gitResult, listWorktrees, readWorktreeStatus, resolveCommit } from "../git.js";
-import { COMMIT_HASH } from "../names.js";
-import { asOutpostError, outpostError } from "../outpost-error.js";
-import { getCanonicalPortablePathKey } from "../path-safety.js";
 import type { BlockerCode, Data, Input, StatusMember } from "../protocol.js";
-import { inspectStore, storePath } from "../repository-store.js";
-import { inspectAgents } from "../workspace-agents.js";
+import { loadState, type State } from "./config.js";
+import { gitResult, listWorktrees, readWorktreeStatus, resolveCommit } from "./git.js";
+import { COMMIT_HASH } from "./names.js";
+import { asOutpostError, outpostError } from "./outpost-error.js";
+import { getCanonicalPortablePathKey } from "./path-safety.js";
+import { inspectStore, storePath } from "./repository-store.js";
+import { inspectAgents } from "./workspace-agents.js";
 import {
   type Manifest,
   type Member,
@@ -17,7 +17,7 @@ import {
   readManifest,
   trustRoot,
   workspacePath,
-} from "../workspace-manifest.js";
+} from "./workspace-manifest.js";
 
 export type MemberInspection = StatusMember & { registered: boolean };
 
@@ -48,12 +48,11 @@ function isSymlink(path: string) {
   );
 }
 
-/** Read-only member inspection shared by status and remove. Never fetches or writes. */
 export function inspectMember(state: State, manifest: Manifest, member: Member) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const store = yield* storePath(state.home, member.id);
-    const path = yield* memberPath(manifest, member.id);
+    const store = storePath(state.home, member.id);
+    const path = memberPath(manifest, member.id);
     const result: MemberInspection = {
       id: member.id,
       state: member.state,
@@ -180,10 +179,7 @@ export function inspectMember(state: State, manifest: Manifest, member: Member) 
 
 export type WorkspaceInspection = Effect.Success<ReturnType<typeof inspectWorkspace>>;
 
-/**
- * The ticket folder must be the real <root>/<ticket>, not a symlink or junction to somewhere
- * else, before anything inside it is inspected or removed.
- */
+// A replaced ticket folder could redirect every member check to another workspace.
 function verifyFolder(manifest: Manifest, folder: string) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -203,7 +199,7 @@ export function inspectWorkspace(state: State, ticket: string) {
   return Effect.gen(function* () {
     const manifest = yield* readManifest(state.home, ticket);
     yield* trustRoot(state.config, manifest);
-    const path = yield* workspacePath(manifest);
+    const path = workspacePath(manifest);
     yield* verifyFolder(manifest, path);
     return {
       manifest,

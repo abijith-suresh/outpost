@@ -49,7 +49,7 @@ jobs:
         run: |
           npm run build --workspace @abijith-suresh/outpost
           npm test
-      - name: Install Chromium for bundled manager acceptance
+      - name: Install Chromium for the browser smoke test
         run: npm exec -- playwright install chromium
       - name: Smoke-test the installed CLI
         run: npm run test:smoke
@@ -121,7 +121,7 @@ jobs:
         run: |
           npm run build --workspace @abijith-suresh/outpost
           npm test
-      - name: Install Chromium for bundled manager acceptance
+      - name: Install Chromium for the browser smoke test
         if: steps.version.outputs.version != ''
         run: npm exec -- playwright install chromium
       - name: Pack and smoke-test the installed CLI

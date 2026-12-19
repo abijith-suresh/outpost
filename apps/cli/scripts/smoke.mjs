@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "@playwright/test";
-import { parseNpmPackOutput, runNpm } from "../../../scripts/npm-command.mjs";
+import { runNpm } from "../../../scripts/npm-command.mjs";
 
 const [flag, provided, ...extra] = process.argv.slice(2);
 assert(
@@ -46,9 +46,11 @@ function data(...args) {
 
 function pack() {
   runNpm(["run", "build"], { stdio: "inherit" });
-  const [packed] = parseNpmPackOutput(
-    runNpm(["pack", "--json", "--ignore-scripts", "--pack-destination", root], { encoding: "utf8" })
-  );
+  const output = runNpm(["pack", "--json", "--ignore-scripts", "--pack-destination", root], {
+    encoding: "utf8",
+  });
+  // npm 11 returns an array. npm 12 keys entries by package name.
+  const [packed] = Object.values(JSON.parse(output));
   return join(root, packed.filename);
 }
 

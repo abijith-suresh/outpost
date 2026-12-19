@@ -13,14 +13,11 @@ import {
   type Remote,
   readFileSync,
   readJson,
-  setupAfterEach,
   snapshot,
   start,
   storeOf,
   useHome,
 } from "./helpers.ts";
-
-setupAfterEach();
 
 async function registered(...names: string[]) {
   const home = useHome();
@@ -49,7 +46,7 @@ describe("create", () => {
     const folder = path.join(home, "worktrees", "TCK-1234");
     expect(created).toMatchObject({ ticket: "TCK-1234", path: folder, branch: "feat/TCK-1234" });
     for (const member of created.members) {
-      const remote = remotes[member.id] as Remote;
+      const remote = remotes[member.id];
       expect(member).toMatchObject({
         path: path.join(folder, member.id),
         base: "main",
@@ -83,7 +80,7 @@ describe("create", () => {
     const { home, remotes } = await registered("svc");
     await ok("create", "A-1", "--repo", "svc");
     const storeId = git(storeOf(home, "svc"), "rev-parse", "--git-dir");
-    const newer = remotes.svc?.push("change.txt", "new\n") as string;
+    const newer = remotes.svc.push("change.txt", "new\n");
     const second = await ok("create", "A-2", "--repo", "svc", "--type", "fix");
     expect(second.branch).toBe("fix/A-2");
     expect(second.members[0].baseCommit).toBe(newer);
@@ -120,9 +117,9 @@ describe("create", () => {
   it("fails without falling back when the remote cannot be fetched, then works offline from the cache", async () => {
     const { home, remotes } = await registered("svc");
     await ok("create", "C-1", "--repo", "svc");
-    const cached = git(remotes.svc?.bare as string, "rev-parse", "main");
-    remotes.svc?.push("later.txt", "later\n");
-    rmSync(remotes.svc?.bare as string, { recursive: true, force: true });
+    const cached = git(remotes.svc.bare, "rev-parse", "main");
+    remotes.svc.push("later.txt", "later\n");
+    rmSync(remotes.svc.bare, { recursive: true, force: true });
     expect(await fail("create", "C-2", "--repo", "svc")).toMatchObject({ reason: "fetch-failed" });
     expect(existsSync(path.join(home, "worktrees", "C-2"))).toBe(false);
     expect(existsSync(path.join(home, "workspaces", "C-2.json"))).toBe(false);
@@ -154,7 +151,7 @@ describe("create", () => {
     const { home, remotes } = await registered("svc");
     await ok("create", "E-1", "--repo", "svc");
     const before = snapshot(home);
-    const remoteBefore = snapshot(remotes.svc?.bare as string);
+    const remoteBefore = snapshot(remotes.svc.bare);
     const preview = await ok("create", "E-2", "--repo", "svc", "--dry-run");
     expect(preview).toMatchObject({
       dryRun: true,
@@ -170,9 +167,7 @@ describe("create", () => {
       "--base",
       "main"
     );
-    expect(offline.members[0].baseCommit).toBe(
-      git(remotes.svc?.bare as string, "rev-parse", "main")
-    );
+    expect(offline.members[0].baseCommit).toBe(git(remotes.svc.bare, "rev-parse", "main"));
     // Without --base, the offline preview uses the cached remote HEAD, like offline create.
     const followed = await ok("create", "E-3", "--repo", "svc", "--dry-run", "--offline");
     expect(followed.members[0]).toMatchObject({
@@ -346,11 +341,15 @@ fi
       const { home } = await registered("a", "b");
       const gate = pauseGit("b");
       const { child, result } = start(["create", "I-1", "--repo", "a", "--repo", "b"]);
-      await gate.wait();
-      expect(existsSync(path.join(home, "worktrees", "I-1", "a"))).toBe(true);
-      child.kill("SIGINT");
-      expect((await result).code).toBe(130);
-      gate.release();
+      try {
+        await gate.wait();
+        expect(existsSync(path.join(home, "worktrees", "I-1", "a"))).toBe(true);
+        child.kill("SIGINT");
+        expect((await result).code).toBe(130);
+        expect(existsSync(path.join(home, ".mutation.lock"))).toBe(true);
+      } finally {
+        gate.release();
+      }
       await vi.waitFor(() => expect(existsSync(path.join(home, ".mutation.lock"))).toBe(false), {
         timeout: 5000,
       });

@@ -1,18 +1,17 @@
 import { isAbsolute } from "node:path";
 import * as Effect from "effect/Effect";
-import { loadState, validateExtraInstructions, writeConfig } from "../config.js";
-import { acquireHomeLock } from "../mutation-lock.js";
-import { asOutpostError, outpostError } from "../outpost-error.js";
-import { resolveCanonicalPath } from "../path-safety.js";
 import type { Data, Input } from "../protocol.js";
-import { validateWindowsGitPath } from "../windows-git-path.js";
-import { renderAgentsMarkdown } from "../workspace-agents.js";
+import { loadForMutation, loadState, validateExtraInstructions, writeConfig } from "./config.js";
+import { asOutpostError, outpostError } from "./outpost-error.js";
+import { resolveCanonicalPath } from "./path-safety.js";
+import { validateWindowsGitPath } from "./windows-git-path.js";
+import { renderAgentsMarkdown } from "./workspace-agents.js";
 import { selectRepositories, workspaceBranch } from "./workspace-create.js";
 
-export function showConfig(_input: Input<"config show">) {
+export function showConfig() {
   return Effect.gen(function* () {
-    const { config, paths, initialized } = yield* loadState();
-    return { ...config, ...paths, initialized } satisfies Data<"config show">;
+    const { config, home, configFile, registryFile, initialized } = yield* loadState();
+    return { ...config, home, configFile, registryFile, initialized } satisfies Data<"config show">;
   });
 }
 
@@ -26,8 +25,7 @@ export function setConfig({ worktreesRoot }: Input<"config set">) {
       Effect.mapError(asOutpostError("invalid-arguments"))
     );
     yield* validateWindowsGitPath(root, "cwd");
-    yield* acquireHomeLock((yield* loadState()).home, "config set");
-    const state = yield* loadState();
+    const state = yield* loadForMutation("config set");
     const settings = {
       worktreesRoot: root,
       trustedWorktreesRoots: [...new Set([...state.config.trustedWorktreesRoots, root])],
@@ -40,8 +38,7 @@ export function setConfig({ worktreesRoot }: Input<"config set">) {
 export function setGuidance({ text }: Input<"guidance set">) {
   return Effect.gen(function* () {
     yield* validateExtraInstructions(text);
-    yield* acquireHomeLock((yield* loadState()).home, "guidance set");
-    const state = yield* loadState();
+    const state = yield* loadForMutation("guidance set");
     yield* writeConfig(state, { ...state.config, extraInstructions: text });
     return { bytes: Buffer.byteLength(text) } satisfies Data<"guidance set">;
   }).pipe(Effect.scoped);

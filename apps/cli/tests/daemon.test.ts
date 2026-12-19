@@ -15,14 +15,11 @@ import {
   pauseGit,
   readFileSync,
   readJson,
-  setupAfterEach,
   start,
   useHome,
   version,
   writeFileSync,
 } from "./helpers.ts";
-
-setupAfterEach();
 
 const record = () => path.join(process.env.OUTPOST_HOME as string, ".daemon", "daemon.json");
 const daemon = () => readJson(record());
@@ -74,6 +71,48 @@ it("reports a failed start without logging the request or environment", async ()
     message: log.trim(),
   });
 });
+
+it("reports the first new startup message even when a stack follows", async () => {
+  useHome();
+  await ok("list");
+  await ok("daemon", "stop");
+  const log = path.join(path.dirname(record()), "daemon.log");
+  writeFileSync(log, "prior failure\n    at prior frame\n", { mode: 0o600 });
+  const binary = otherBuild();
+  appendFileSync(
+    path.join(path.dirname(binary), "daemon.js"),
+    'process.nextTick(() => { throw new Error("private-value") });\n'
+  );
+  const result = await start(["list", "--json"], { binary }).result;
+  const lines = readFileSync(log, "utf8").split("\n");
+  expect(lines[2]).toContain("Uncaught exception.");
+  expect(lines[3]).toMatch(/^ +at /);
+  expect(lines.join("")).not.toContain("private-value");
+  expect(JSON.parse(result.stderr).error.message).toBe(lines[2]);
+});
+
+it.skipIf(!process.allowedNodeEnvironmentFlags.has("--allow-net"))(
+  "asks for loopback permission when the daemon cannot listen or the client cannot connect",
+  async () => {
+    useHome();
+    await ok("list");
+    const { instance } = daemon();
+    process.env.NODE_OPTIONS =
+      "--permission --allow-fs-read=* --allow-fs-write=* --allow-child-process --no-warnings";
+    const connection = await fail("list");
+    expect(connection.reason).toBe("daemon-unavailable");
+    expect(connection.message).toContain("connect to 127.0.0.1 (ERR_ACCESS_DENIED)");
+    expect(daemon().instance).toBe(instance);
+
+    useHome();
+    const denied = await fail("list");
+    expect(denied.reason).toBe("daemon-unavailable");
+    expect(denied.message).toContain("listen on 127.0.0.1 (ERR_ACCESS_DENIED)");
+    expect(denied.action).toContain("Ask for permission");
+    expect(denied.action).toContain("loopback");
+    expect(connection.action).toBe(denied.action);
+  }
+);
 
 it("serves simultaneous first commands and upgrades from one surviving daemon", async () => {
   useHome();
@@ -273,6 +312,44 @@ async function post(
   return { status: response.status, reply: await response.json() };
 }
 
+it("distinguishes unknown operations, malformed requests and domain refusals", async () => {
+  useHome();
+  await ok("list");
+  const { token } = daemon();
+  expect((await post("unknown", { input: {} }, token)).status).toBe(404);
+  const malformed = await post(
+    "status",
+    {
+      input: { ticket: 42 },
+      environment: { TOKEN: "private-value" },
+    },
+    token
+  );
+  expect(malformed.status).toBe(400);
+  expect(malformed.reply.error.message).toMatch(/Expected string[\s\S]+ticket/);
+  const badEnv = await post("list", { input: {}, environment: { KEY: ["private-value"] } }, token);
+  expect(badEnv.status).toBe(400);
+  expect(badEnv.reply.error.message).toContain("environment");
+  for (const result of [malformed, badEnv])
+    expect(JSON.stringify(result)).not.toContain("private-value");
+
+  const flags = { ticket: "T", dryRun: false, offline: false };
+  const create = await post("create", { input: { ...flags, repos: [], tags: [] } }, token);
+  const remove = await post(
+    "remove",
+    {
+      input: { ...flags, force: false, discard: { svc: "abc" } },
+    },
+    token
+  );
+  for (const result of [create, remove]) {
+    expect(result.status).toBe(200);
+    expect(result.reply.error.reason).toBe("invalid-arguments");
+  }
+  expect(create.reply.error.message).toContain("Select at least one");
+  expect(remove.reply.error.message).toContain("full branch tip");
+});
+
 it("pins browser requests to this origin and pairs only one restricted session", async () => {
   useHome();
   const link = async () =>
@@ -310,9 +387,15 @@ it("pins browser requests to this origin and pairs only one restricted session",
   expect((await post("list", { input: {}, extra: true }, token)).status).toBe(400);
   expect((await post("list", { input: "x".repeat(1024 * 1024) }, token)).status).toBe(413);
   const remote = createRemote("svc");
+  const relative = await post("repo/branches", { input: { source: "." } }, token);
+  expect(relative.reply.error).toMatchObject({
+    reason: "invalid-arguments",
+    message: "A clone path must be absolute.",
+  });
   const branches = await post("repo/branches", { input: { source: remote.url } }, token);
   expect(branches.reply.data).toEqual({ branches: ["main"], head: "main", truncated: false });
   const next = await post("pair", { proof: await link() });
+  expect(existsSync(path.join(path.dirname(record()), "daemon.log"))).toBe(false);
   expect((await post("list", { input: {} }, token)).status).toBe(401);
   expect((await post("daemon/stop", {}, next.reply.data.bearer)).reply).toEqual({
     ok: true,

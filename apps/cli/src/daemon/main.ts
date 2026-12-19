@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { appendFileSync, linkSync, lstatSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-import { connect } from "../connection.js";
+import { connect } from "../shared/connection.js";
 import {
   buildId,
   type Daemon,
@@ -12,7 +12,7 @@ import {
   readDaemon,
   record,
   secret,
-} from "../runtime.js";
+} from "../shared/runtime.js";
 import { createServer } from "./server.js";
 
 function report(message: string, error?: unknown) {
@@ -54,7 +54,6 @@ async function publish(state: Daemon) {
 
 export async function run(port: number) {
   privateDirectory(true);
-  process.on("uncaughtExceptionMonitor", (error) => report("Uncaught exception.", error));
   const state = {
     instance: randomUUID(),
     port,
@@ -63,9 +62,16 @@ export async function run(port: number) {
     build: buildId(),
   };
   let stage = "load bundled UI";
+  const listen = `listen on ${host}`;
+  process.on("uncaughtExceptionMonitor", (error) => {
+    // Node's permission model can throw during bind instead of emitting a server error.
+    const denied =
+      stage === listen && (error as NodeJS.ErrnoException).code === "ERR_ACCESS_DENIED";
+    report(denied ? `Could not ${listen} (ERR_ACCESS_DENIED).` : "Uncaught exception.", error);
+  });
   try {
     const { server, stop } = createServer(state, report);
-    stage = "listen on 127.0.0.1";
+    stage = listen;
     server.listen(port, host);
     await once(server, "listening");
     state.port = (server.address() as AddressInfo).port;

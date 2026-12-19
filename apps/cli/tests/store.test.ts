@@ -4,10 +4,8 @@ import { Effect, Exit } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import { describe, expect, it, vi } from "vitest";
 
-import { writeJsonFileAtomic } from "../src/store.ts";
-import { createTempDir, path, readFileSync, setupAfterEach, writeFileSync } from "./helpers.ts";
-
-setupAfterEach();
+import { writeJsonFileAtomic } from "../src/domain/store.ts";
+import { createTempDir, path, readFileSync, writeFileSync } from "./helpers.ts";
 
 describe("atomic store writes", () => {
   it("writes formatted JSON through a temporary sibling", async () => {

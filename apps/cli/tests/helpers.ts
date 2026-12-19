@@ -33,21 +33,19 @@ export function createTempDir(prefix = "outpost-test-"): string {
   return dir;
 }
 
-export function setupAfterEach(): void {
-  afterEach(() => {
-    for (const home of homes) {
-      if (existsSync(path.join(home, ".daemon", "daemon.json")))
-        execFileSync(process.execPath, [entry, "daemon", "stop"], {
-          env: { ...ORIGINAL_ENV, OUTPOST_HOME: home },
-          timeout: 35000,
-        });
-    }
-    homes.clear();
-    process.env = { ...ORIGINAL_ENV };
-    for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
-    tempDirs.clear();
-  });
-}
+afterEach(() => {
+  for (const home of homes) {
+    if (existsSync(path.join(home, ".daemon", "daemon.json")))
+      execFileSync(process.execPath, [entry, "daemon", "stop"], {
+        env: { ...ORIGINAL_ENV, OUTPOST_HOME: home },
+        timeout: 35000,
+      });
+  }
+  homes.clear();
+  process.env = { ...ORIGINAL_ENV };
+  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  tempDirs.clear();
+});
 
 export function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", ["-C", cwd, ...args], {
@@ -111,7 +109,8 @@ export function createRemote(
 }
 
 export function start(args: string[], options: { cwd?: string; binary?: string } = {}) {
-  if (!process.env.OUTPOST_HOME) throw new Error("Call useHome() before invoking the CLI.");
+  const home = process.env.OUTPOST_HOME;
+  if (!home || !homes.has(home)) throw new Error("Call useHome() before invoking the CLI.");
   const child = spawn(process.execPath, [options.binary ?? entry, ...args], {
     cwd: options.cwd,
     stdio: ["ignore", "pipe", "pipe"],
@@ -198,8 +197,7 @@ export function readJson(file: string) {
   return JSON.parse(readFileSync(file, "utf8"));
 }
 
-/** Pause before Git creates one checkout, while earlier members are on disk. */
-export function pauseGit(id: string) {
+export function pauseGit(id: string, action: "add" | "remove" = "add") {
   const dir = createTempDir();
   const file = path.join(dir, "paused");
   process.env.TEST_STORE = storeOf(process.env.OUTPOST_HOME as string, id);
@@ -208,7 +206,7 @@ export function pauseGit(id: string) {
   writeFileSync(
     path.join(dir, "git"),
     `#!/bin/sh
-if test "$2" = "$TEST_STORE" && test "$3 $4" = "worktree add"; then
+if test "$2" = "$TEST_STORE" && test "$3 $4" = "worktree ${action}"; then
   touch "$TEST_GATE"
   while test -f "$TEST_GATE"; do sleep 0.02; done
 fi

@@ -1,0 +1,102 @@
+import * as Effect from "effect/Effect";
+import { type PlatformError, systemError } from "effect/PlatformError";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as Stream from "effect/Stream";
+import { ApplicationInvocation } from "./context.js";
+
+// Git hooks export repository paths that override -C. Never verify one store and mutate another.
+const repositoryVariables = new Set([
+  "GIT_DIR",
+  "GIT_COMMON_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_GRAFT_FILE",
+  "GIT_SHALLOW_FILE",
+  "GIT_NAMESPACE",
+  "GIT_REPLACE_REF_BASE",
+]);
+
+export type GitOptions = {
+  env?: Readonly<Record<string, string>>;
+  maxOutputBytes?: number;
+};
+
+function capture(stream: Stream.Stream<Uint8Array, PlatformError>, limit: number) {
+  const decoder = new TextDecoder();
+  let remaining = limit;
+  let text = "";
+  let truncated = false;
+  return Stream.runForEach(stream, (chunk) =>
+    Effect.sync(() => {
+      const retained = chunk.subarray(0, remaining);
+      text += decoder.decode(retained, { stream: true });
+      remaining -= retained.byteLength;
+      truncated ||= retained.byteLength < chunk.byteLength;
+    })
+  ).pipe(Effect.map(() => ({ text: text + decoder.decode(), truncated })));
+}
+
+function executionError(description: string): PlatformError {
+  return systemError({ _tag: "Unknown", module: "ChildProcess", method: "execute", description });
+}
+
+export function runGit(args: readonly string[], options: GitOptions = {}) {
+  return Effect.gen(function* () {
+    const { environment } = yield* ApplicationInvocation;
+    const timeoutMs = Number(environment.OUTPOST_GIT_TIMEOUT_MS ?? 120_000);
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0)
+      return yield* Effect.fail(
+        executionError("OUTPOST_GIT_TIMEOUT_MS must be positive and finite.")
+      );
+
+    const maxOutputBytes = options.maxOutputBytes ?? 256 * 1024;
+    const platformOptions = process.platform === "win32" ? ["-c", "core.longpaths=true"] : [];
+    const env: NodeJS.ProcessEnv = {
+      ...environment,
+      ...options.env,
+      GCM_INTERACTIVE: "never",
+      GIT_TERMINAL_PROMPT: "0",
+      // Trace2 can expose URLs before repository discovery.
+      GIT_TRACE2: "0",
+      GIT_TRACE2_EVENT: "0",
+      GIT_TRACE2_PERF: "0",
+    };
+    for (const key of Object.keys(env))
+      if (repositoryVariables.has(key.toUpperCase())) delete env[key];
+
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const child = yield* ChildProcess.make("git", [...platformOptions, ...args], {
+          env,
+          extendEnv: false,
+          // Cancellation must also reach Git's subprocesses on POSIX.
+          detached: process.platform !== "win32",
+          killSignal: "SIGTERM",
+          forceKillAfter: 1_000,
+        });
+        // Drain both pipes even after truncation so Git can exit.
+        const [stdout, stderr, exitCode] = yield* Effect.all(
+          [
+            capture(child.stdout, maxOutputBytes),
+            capture(child.stderr, maxOutputBytes),
+            child.exitCode,
+          ],
+          { concurrency: "unbounded" }
+        );
+        return { stdout, stderr, exitCode };
+      })
+    ).pipe(
+      Effect.timeoutOrElse({
+        duration: timeoutMs,
+        orElse: () =>
+          Effect.fail(
+            executionError(
+              `Command timed out after ${timeoutMs}ms. Set OUTPOST_GIT_TIMEOUT_MS to change the limit.`
+            )
+          ),
+      })
+    );
+  });
+}

@@ -1,25 +1,25 @@
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
-import { homePaths, loadState, resolveOutpostHome } from "../config.js";
-import { git } from "../git.js";
-import { inspectHomeLock } from "../mutation-lock.js";
-import type { Data, Input } from "../protocol.js";
-import { inspectStore, storePath } from "../repository-store.js";
-import { listManifests } from "../workspace-manifest.js";
-import { invocationCwd } from "./context.js";
+import type { Data } from "../protocol.js";
+import { homePaths, loadState } from "./config.js";
+import { ApplicationInvocation } from "./context.js";
+import { git } from "./git.js";
+import { inspectHomeLock } from "./mutation-lock.js";
+import { inspectStore, storePath } from "./repository-store.js";
+import { listManifests } from "./workspace-manifest.js";
 
-export function runDoctor(_input: Input<"doctor">) {
+export function runDoctor() {
   return Effect.gen(function* () {
-    const home = yield* resolveOutpostHome();
+    const { home } = yield* ApplicationInvocation;
     const base = {
-      ...(yield* homePaths(home)),
-      git: yield* git(yield* invocationCwd, ["--version"]).pipe(
+      ...homePaths(home),
+      git: yield* git(home, ["--version"]).pipe(
         Effect.map((version) => version.trim()),
         Effect.orElseSucceed(() => null)
       ),
       lock: yield* inspectHomeLock(home),
     };
-    const loaded = yield* loadState(home).pipe(Effect.result);
+    const loaded = yield* loadState().pipe(Effect.result);
     if (Result.isFailure(loaded)) {
       const { reason, message } = loaded.failure;
       const problem =
@@ -38,7 +38,7 @@ export function runDoctor(_input: Input<"doctor">) {
       state.registry.repositories,
       (repo) =>
         Effect.gen(function* () {
-          const store = yield* storePath(home, repo.id);
+          const store = storePath(home, repo.id);
           const result = yield* inspectStore(home, repo).pipe(Effect.result);
           return Result.isSuccess(result)
             ? { id: repo.id, store, state: result.success }

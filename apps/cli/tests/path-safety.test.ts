@@ -2,7 +2,10 @@ import { NodeServices } from "@effect/platform-node";
 import { Effect, Exit } from "effect";
 import { describe, expect, it } from "vitest";
 
-import { getCanonicalPortablePathKey, validateWorktreeGuidancePath } from "../src/path-safety.ts";
+import {
+  getCanonicalPortablePathKey,
+  validateWorktreeGuidancePath,
+} from "../src/domain/path-safety.ts";
 import { os, path } from "./helpers.ts";
 
 describe("path safety", () => {

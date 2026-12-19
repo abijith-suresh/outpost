@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { createServer as httpServer, type IncomingMessage } from "node:http";
 import { extname, join } from "node:path";
 import { type ErrorReason, failure } from "../protocol.js";
-import { type Daemon, host, proof } from "../runtime.js";
+import { type Daemon, host, proof } from "../shared/runtime.js";
 import { BrowserSession, equal } from "./auth.js";
 import { prepare } from "./operations.js";
 
@@ -48,6 +48,8 @@ class Refusal extends Error {
 }
 
 const maxBody = 1024 * 1024;
+// The idle test runs the foreground daemon with a short deadline.
+const idleMs = Number(process.env.OUTPOST_DAEMON_IDLE_MS) || 30 * 60_000;
 
 async function readBody(request: IncomingMessage) {
   if (!/^application\/json(?:;\s*charset=utf-8)?$/i.test(request.headers["content-type"] ?? ""))
@@ -83,7 +85,7 @@ export function createServer(state: Daemon, report: (message: string, error: unk
   };
   const rest = () => {
     if (stopping) stop();
-    else idle = setTimeout(stop, Number(process.env.OUTPOST_DAEMON_IDLE_MS) || 30 * 60_000).unref();
+    else idle = setTimeout(stop, idleMs).unref();
   };
   const server = httpServer(
     { requestTimeout: 10000, headersTimeout: 5000, connectionsCheckingInterval: 1000 },
@@ -150,12 +152,13 @@ export function createServer(state: Daemon, report: (message: string, error: unk
           return success(null);
         }
         const operation = prepare(path, body);
-        if (!operation) throw new Refusal(400, "Unknown operation or invalid input.");
-        operationName = path.replaceAll("/", " ");
+        if (!operation) throw new Refusal(404, "Unknown operation.");
+        if (operation._tag === "Failure") throw new Refusal(400, operation.failure.message);
+        operationName = operation.success.name;
         if (abort.signal.aborted) return;
         response.flushHeaders();
         heartbeat = setInterval(() => response.write("\n"), 10_000);
-        json(await operation(abort.signal));
+        json(await operation.success.run(abort.signal));
       } catch (error) {
         if (abort.signal.aborted) return;
         request.resume();

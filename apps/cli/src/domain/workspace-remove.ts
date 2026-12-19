@@ -1,15 +1,14 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { loadState } from "../config.js";
-import { deleteBranchAt, finishOnceStarted, gitResult, hasChanges, resolveCommit } from "../git.js";
-import { acquireHomeLock } from "../mutation-lock.js";
-import { COMMIT_HASH } from "../names.js";
-import { asOutpostError, outpostError } from "../outpost-error.js";
 import type { Data, Input, RemoveBlocker, RemovedMember } from "../protocol.js";
-import { fetchBranch } from "../repository-store.js";
-import { removeEmptyDirectory } from "../store.js";
-import { agentsPath, inspectAgents } from "../workspace-agents.js";
-import { deleteManifest, type Member, writeManifest } from "../workspace-manifest.js";
+import { loadForMutation } from "./config.js";
+import { deleteBranchAt, gitResult, hasChanges, resolveCommit } from "./git.js";
+import { COMMIT_HASH } from "./names.js";
+import { asOutpostError, outpostError } from "./outpost-error.js";
+import { fetchBranch } from "./repository-store.js";
+import { removeEmptyDirectory } from "./store.js";
+import { agentsPath, inspectAgents } from "./workspace-agents.js";
+import { deleteManifest, type Member, writeManifest } from "./workspace-manifest.js";
 import {
   inspectMember,
   inspectWorkspace,
@@ -125,11 +124,7 @@ export function removeWorkspace({ ticket, discard, dryRun, force, offline }: Inp
           )
         );
 
-    let state = yield* loadState();
-    if (!dryRun) {
-      yield* acquireHomeLock(state.home, "remove");
-      state = yield* loadState();
-    }
+    const state = yield* loadForMutation("remove", dryRun);
     let inspection = yield* inspectWorkspace(state, ticket);
     const { manifest, path } = inspection;
     for (const id of approvals.keys())
@@ -222,7 +217,8 @@ export function removeWorkspace({ ticket, discard, dryRun, force, offline }: Inp
         break;
       }
       if (member.state === "active" && member.registered) {
-        const removed = yield* finishOnceStarted(
+        // Let Git finish unregistering this checkout before releasing the home lock.
+        const removed = yield* Effect.uninterruptible(
           gitResult(member.store, [
             "worktree",
             "remove",
@@ -264,7 +260,7 @@ export function removeWorkspace({ ticket, discard, dryRun, force, offline }: Inp
       const fs = yield* FileSystem.FileSystem;
       const current = yield* inspectAgents(path);
       if (current === "generated" || (current === "modified" && force && agents === "modified"))
-        yield* fs.remove(yield* agentsPath(path), { force: true });
+        yield* fs.remove(agentsPath(path), { force: true });
       yield* removeEmptyDirectory(path);
       if (yield* fs.exists(path))
         result.leftovers = (yield* fs.readDirectory(path)).sort().slice(0, 20);

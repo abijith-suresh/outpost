@@ -1,9 +1,9 @@
 import * as Effect from "effect/Effect";
-import { loadState } from "../config.js";
-import type { Data, Input, ListedWorkspace } from "../protocol.js";
-import { listManifests, workspacePath } from "../workspace-manifest.js";
+import type { Data, ListedWorkspace } from "../protocol.js";
+import { loadState } from "./config.js";
+import { listManifests, workspacePath } from "./workspace-manifest.js";
 
-export function listWorkspaces(_input: Input<"list">) {
+export function listWorkspaces() {
   return Effect.gen(function* () {
     const { home } = yield* loadState();
     const workspaces: ListedWorkspace[] = [];
@@ -17,7 +17,7 @@ export function listWorkspaces(_input: Input<"list">) {
       workspaces.push({
         ticket,
         state: "recorded",
-        path: yield* workspacePath(entry.manifest),
+        path: workspacePath(entry.manifest),
         branch,
         createdAt,
         members: members.map(({ id, state, base }) => ({ id, state, base })),

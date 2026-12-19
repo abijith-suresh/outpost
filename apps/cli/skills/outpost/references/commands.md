@@ -126,7 +126,7 @@ Check Git, state files, stores and workspace records
 
 `outpost ui [--open]`
 
-Print a one-time private link to the local manager
+Print a single-use private link to the browser UI
 
 - `--open` Open the link in your browser instead of printing it
 

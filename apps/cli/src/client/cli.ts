@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-import { failure, type OutpostFailure } from "../protocol.js";
-import { version } from "../runtime.js";
+import type { OutpostFailure } from "../protocol.js";
+import { version } from "../shared/runtime.js";
 import { find, help, invalid, parse } from "./commands.js";
+import { daemonFailure } from "./connect.js";
 
 const argv = process.argv.slice(2);
 const json = argv.includes("--json");
@@ -34,10 +35,7 @@ try {
   const text = await main();
   if (text) process.stdout.write(text.endsWith("\n") ? text : `${text}\n`);
 } catch (cause) {
-  const error =
-    cause instanceof Error
-      ? failure("daemon-unavailable", cause.message)
-      : (cause as OutpostFailure);
+  const error = cause instanceof Error ? daemonFailure(cause) : (cause as OutpostFailure);
   process.stderr.write(
     (json ? JSON.stringify({ ok: false, command, error }) : `${error.message}\n${error.action}`) +
       "\n"

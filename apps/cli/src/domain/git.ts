@@ -1,32 +1,31 @@
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
-import { commandResult, gitCommand } from "./child-process.js";
+import type { Changes } from "../protocol.js";
+import { type GitOptions, runGit } from "./child-process.js";
 import { COMMIT_HASH } from "./names.js";
 import { outpostError } from "./outpost-error.js";
-import type { Changes } from "./protocol.js";
 
-type GitOptions = {
-  maxOutputBytes?: number;
-  /** Extra variables for this Git child only, layered over the defaults of gitCommand. */
-  env?: Readonly<Record<string, string>>;
-};
+// An insteadOf rewrite can add credentials to a URL that was safe at registration.
+function redact(text: string) {
+  return text.replace(/:\/\/[^\s/]+@/g, "://");
+}
 
-/** Runs system Git in `cwd`. Nonzero exits are returned, never thrown. */
 export function gitResult(cwd: string, args: ReadonlyArray<string>, options: GitOptions = {}) {
-  return commandResult(gitCommand("-C", cwd, ...args), options).pipe(
+  return runGit(["-C", cwd, ...args], options).pipe(
     Effect.map((result) => ({
       exitCode: Number(result.exitCode),
       stdout: result.stdout.text,
       stdoutTruncated: result.stdout.truncated,
-      stderr: result.stderr.text.trim().slice(0, 2000),
+      // A truncated URL may end before the @ that identifies its credentials.
+      stderr: result.stderr.truncated
+        ? "Git stderr exceeded the output limit."
+        : redact(result.stderr.text).trim().slice(0, 2000),
     })),
     Effect.mapError((error) =>
-      outpostError("operation-failed", `git ${args[0] ?? ""} could not run: ${error.message}`)
+      outpostError("operation-failed", `git ${args[0]} could not run: ${redact(error.message)}`)
     )
   );
 }
 
-/** Runs Git and returns stdout, failing with `reason` on a nonzero exit or truncated output. */
 export function git(
   cwd: string,
   args: ReadonlyArray<string>,
@@ -39,23 +38,15 @@ export function git(
       return yield* Effect.fail(
         outpostError(
           reason,
-          `git ${args.join(" ")} failed: ${result.stderr || `exit ${result.exitCode}`}`
+          `git ${args[0]} failed (exit status ${result.exitCode}): ${result.stderr}`
         )
       );
     if (result.stdoutTruncated)
       return yield* Effect.fail(
-        outpostError("operation-failed", `git ${args[0]} output was too large.`)
+        outpostError("operation-failed", `git ${args[0]} exceeded the output limit.`)
       );
     return result.stdout;
   });
-}
-
-/**
- * A cancelled request still waits for this step, because killing Git halfway through a checkout
- * leaves state nobody can prove is ours. The step's own Git timeout still applies.
- */
-export function finishOnceStarted<A, E, R>(step: Effect.Effect<A, E, R>) {
-  return step.pipe(Effect.forkDetach, Effect.flatMap(Fiber.join), Effect.uninterruptible);
 }
 
 export function resolveCommit(repo: string, ref: string) {
@@ -75,10 +66,7 @@ export function resolveCommit(repo: string, ref: string) {
   });
 }
 
-/**
- * Deletes refs/heads/<branch> only while it is a direct ref at exactly `tip`. A symbolic ref
- * is refused rather than dereferenced, so the delete can never reach another branch.
- */
+// Dereferencing a symbolic ref could delete a different branch, even at the same tip.
 export function deleteBranchAt(repo: string, branch: string, tip: string) {
   return Effect.gen(function* () {
     const ref = `refs/heads/${branch}`;
@@ -115,10 +103,7 @@ export function listWorktrees(store: string) {
   );
 }
 
-/**
- * One porcelain status call. Options are explicit so user configuration cannot hide
- * untracked, ignored or submodule changes. Avoid index refresh writes during inspection.
- */
+// User settings must not hide untracked, ignored or submodule changes or refresh the index.
 export function readWorktreeStatus(worktree: string) {
   return git(
     worktree,

@@ -1,7 +1,9 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import type { Data, Input } from "../protocol.js";
 import {
   findRepository,
+  loadForMutation,
   loadState,
   matchesTags,
   type Repository,
@@ -9,15 +11,14 @@ import {
   validateRepositoryId,
   validateTag,
   writeRegistry,
-} from "../config.js";
-import { acquireHomeLock } from "../mutation-lock.js";
-import { isBranchName } from "../names.js";
-import { asOutpostError, outpostError } from "../outpost-error.js";
-import type { Data, Input } from "../protocol.js";
-import { listRemoteBranches, verifyRemoteBranch } from "../remote-branches.js";
-import { canonicalRemote, discoverCloneRemote, parseRemoteUrl } from "../remote-url.js";
-import { inspectStore, storePath } from "../repository-store.js";
-import { listManifests } from "../workspace-manifest.js";
+} from "./config.js";
+import { acquireHomeLock } from "./mutation-lock.js";
+import { isBranchName } from "./names.js";
+import { asOutpostError, outpostError } from "./outpost-error.js";
+import { listRemoteBranches, verifyRemoteBranch } from "./remote-branches.js";
+import { canonicalRemote, discoverCloneRemote, parseRemoteUrl } from "./remote-url.js";
+import { inspectStore, storePath } from "./repository-store.js";
+import { listManifests } from "./workspace-manifest.js";
 
 export function validateBranchName(name: string, label = "Branch") {
   return isBranchName(name)
@@ -41,7 +42,7 @@ function validateTags(tags: readonly string[]) {
 function describeRepository(state: State, repo: Repository) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const path = yield* storePath(state.home, repo.id);
+    const path = storePath(state.home, repo.id);
     return {
       ...repo,
       store: { path, initialized: yield* fs.exists(path).pipe(Effect.mapError(asOutpostError())) },
@@ -49,7 +50,6 @@ function describeRepository(state: State, repo: Repository) {
   });
 }
 
-/** Resolves a URL or clone path to the credential-free remote Outpost would register. */
 function resolveRemote(source: string, remoteName: string | undefined) {
   return Effect.gen(function* () {
     const url = yield* parseRemoteUrl(source);
@@ -71,11 +71,6 @@ function resolveRemote(source: string, remoteName: string | undefined) {
 
 const remoteLabel = (id: string) => `the remote of ${id}`;
 
-/**
- * Registration records identity and settings. It never clones or fetches. An explicit base
- * that would be saved is first proven to be a live branch on the remote, outside the home lock;
- * dry runs skip that check and never contact the remote.
- */
 export function addRepository(request: Input<"repo add">) {
   return Effect.gen(function* () {
     const { remote, source } = yield* resolveRemote(request.source, request.remote);
@@ -224,11 +219,7 @@ export function repositoryBranches(input: Input<"repo branches">) {
 
 export function removeRepository({ id, dryRun }: Input<"repo remove">) {
   return Effect.gen(function* () {
-    let state = yield* loadState();
-    if (!dryRun) {
-      yield* acquireHomeLock(state.home, "repo remove");
-      state = yield* loadState();
-    }
+    const state = yield* loadForMutation("repo remove", dryRun);
     const repo = yield* findRepository(state, id);
     const entries = yield* listManifests(state.home);
     const unreadable = entries.filter((entry) => "error" in entry).map((entry) => entry.ticket);

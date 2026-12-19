@@ -108,7 +108,7 @@ jobs:
           npm install --global "npm@${npm_version}"
           npm ci --ignore-scripts
       - name: Run portable CLI and daemon tests on native Windows
-        run: npm run test --workspace @abijith-suresh/outpost -- --exclude tests/child-process.test.ts --testTimeout=30000
+        run: npm run test --workspace @abijith-suresh/outpost -- --testTimeout=30000
 
   cli-smoke:
     name: cli-smoke (${{ matrix.os }})
@@ -147,7 +147,7 @@ jobs:
         run: |
           npm install --global "npm@${npm_version}"
           npm ci --ignore-scripts
-      - name: Install Chromium for bundled manager acceptance
+      - name: Install Chromium for the browser smoke test
         run: npm exec -- playwright install chromium
       - name: Build and smoke-test the installed CLI
         run: npm run test:smoke
@@ -186,7 +186,7 @@ jobs:
           npm run build --workspace @abijith-suresh/outpost
           tarball="$(npm pack --ignore-scripts --workspace @abijith-suresh/outpost --pack-destination "$RUNNER_TEMP")"
           echo "OUTPOST_TARBALL=$RUNNER_TEMP/$tarball" >> "$GITHUB_ENV"
-      - name: Install Chromium for bundled manager acceptance
+      - name: Install Chromium for the browser smoke test
         run: npm exec -- playwright install chromium
       - name: Set up minimum Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

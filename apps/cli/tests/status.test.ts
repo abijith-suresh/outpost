@@ -8,13 +8,10 @@ import {
   partial,
   path,
   preserved,
-  setupAfterEach,
   snapshot,
   storeOf,
   useHome,
 } from "./helpers.ts";
-
-setupAfterEach();
 
 async function workspace(ticket = "TCK-1") {
   const home = useHome();
