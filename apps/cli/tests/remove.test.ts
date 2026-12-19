@@ -254,6 +254,29 @@ describe("remove", () => {
     expect(readFileSync(path.join(w.pathOf("b"), "mine.txt"), "utf8")).toBe("user\n");
   });
 
+  it("reports locks on missing pending and retained checkouts before considering removal", async () => {
+    const w = await workspace();
+    const manifest = readJson(w.manifestFile);
+    manifest.members[0].state = "pending";
+    manifest.members[1].state = "retained";
+    writeFileSync(w.manifestFile, JSON.stringify(manifest));
+    for (const id of ["a", "b"]) {
+      git(storeOf(w.home, id), "worktree", "lock", "--reason", "external disk", w.pathOf(id));
+      renameSync(w.pathOf(id), `${w.pathOf(id)}-away`);
+    }
+    const status = await partial("status", "TCK-1");
+    expect(status.members).toMatchObject([
+      { id: "a", state: "pending", locked: true },
+      { id: "b", state: "retained", locked: true },
+    ]);
+    const result = await partial("remove", "TCK-1", "--force");
+    expect(result.blockers).toMatchObject([
+      { member: "a", code: "unconfirmed" },
+      { member: "b", code: "locked" },
+    ]);
+    expect(readJson(w.manifestFile)).toEqual(manifest);
+  });
+
   it("needs --force for a modified AGENTS.md and never deletes unrecognized folder contents", async () => {
     const w = await workspace();
     const agents = path.join(w.created.path, "AGENTS.md");
