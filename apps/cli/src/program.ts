@@ -1,9 +1,11 @@
+import { resolve } from "node:path";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
+import { invocationCwd } from "./application/context.js";
 import { runDoctor } from "./application/doctor.js";
 import {
   addRepository,
@@ -193,7 +195,7 @@ const ROUTES: Record<string, Route> = {
       "guidance set",
       Effect.gen(function* () {
         const text = yield* (yield* FileSystem.FileSystem)
-          .readFileString(arg(input, "file"))
+          .readFileString(resolve(yield* invocationCwd, arg(input, "file")))
           .pipe(Effect.mapError(asOutpostError("invalid-arguments")));
         return { extraInstructions: text, ...(yield* setGuidance({ text })) };
       })
