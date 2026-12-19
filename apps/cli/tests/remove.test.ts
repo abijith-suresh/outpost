@@ -1,6 +1,6 @@
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createRemote,
   existsSync,
@@ -9,12 +9,14 @@ import {
   ok,
   partial,
   path,
+  pauseGit,
   preserved,
   type Remote,
   readFileSync,
   readJson,
   setupAfterEach,
   snapshot,
+  start,
   storeOf,
   useHome,
 } from "./helpers.ts";
@@ -360,6 +362,35 @@ fi
     expect(w.branchOf("a")).toBe(tip);
     expect(git(other, "rev-parse", "HEAD")).toBe(tip);
   });
+
+  it.skipIf(process.platform === "win32")(
+    "finishes an interrupted worktree removal but stops before deleting branches or later members",
+    async () => {
+      const w = await workspace();
+      const tip = w.commit("a");
+      const lock = path.join(w.home, ".mutation.lock");
+      const gate = pauseGit("a", "remove");
+      const { child, result } = start(["remove", "TCK-1", "--discard-branch", `a=${tip}`]);
+      try {
+        await gate.wait();
+        child.kill("SIGINT");
+        expect((await result).code).toBe(130);
+        expect(existsSync(lock)).toBe(true);
+      } finally {
+        gate.release();
+      }
+      await vi.waitFor(() => expect(existsSync(lock)).toBe(false), { timeout: 5000 });
+      expect(existsSync(w.pathOf("a"))).toBe(false);
+      expect(w.branchOf("a")).toBe(tip);
+      expect(git(w.pathOf("b"), "rev-parse", "HEAD")).toBe(w.created.members[1].baseCommit);
+      expect(readJson(w.manifestFile).members).toMatchObject([{ id: "a" }, { id: "b" }]);
+
+      const retry = await ok("remove", "TCK-1");
+      expect(retry.members[0].branch).toMatchObject({ outcome: "kept", reason: "not-merged", tip });
+      expect(retry.members[1].worktree).toBe("removed");
+      expect(w.branchOf("a")).toBe(tip);
+    }
+  );
 
   it("records progress so a failed member can be retried without redoing completed ones", async () => {
     const w = await workspace();

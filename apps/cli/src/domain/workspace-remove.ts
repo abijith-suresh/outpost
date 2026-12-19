@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import type { Data, Input, RemoveBlocker, RemovedMember } from "../protocol.js";
 import { loadState } from "./config.js";
-import { deleteBranchAt, finishOnceStarted, gitResult, hasChanges, resolveCommit } from "./git.js";
+import { deleteBranchAt, gitResult, hasChanges, resolveCommit } from "./git.js";
 import { acquireHomeLock } from "./mutation-lock.js";
 import { COMMIT_HASH } from "./names.js";
 import { asOutpostError, outpostError } from "./outpost-error.js";
@@ -222,7 +222,8 @@ export function removeWorkspace({ ticket, discard, dryRun, force, offline }: Inp
         break;
       }
       if (member.state === "active" && member.registered) {
-        const removed = yield* finishOnceStarted(
+        // Let Git finish unregistering this checkout before releasing the home lock.
+        const removed = yield* Effect.uninterruptible(
           gitResult(member.store, [
             "worktree",
             "remove",

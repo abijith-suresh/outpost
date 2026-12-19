@@ -346,11 +346,15 @@ fi
       const { home } = await registered("a", "b");
       const gate = pauseGit("b");
       const { child, result } = start(["create", "I-1", "--repo", "a", "--repo", "b"]);
-      await gate.wait();
-      expect(existsSync(path.join(home, "worktrees", "I-1", "a"))).toBe(true);
-      child.kill("SIGINT");
-      expect((await result).code).toBe(130);
-      gate.release();
+      try {
+        await gate.wait();
+        expect(existsSync(path.join(home, "worktrees", "I-1", "a"))).toBe(true);
+        child.kill("SIGINT");
+        expect((await result).code).toBe(130);
+        expect(existsSync(path.join(home, ".mutation.lock"))).toBe(true);
+      } finally {
+        gate.release();
+      }
       await vi.waitFor(() => expect(existsSync(path.join(home, ".mutation.lock"))).toBe(false), {
         timeout: 5000,
       });

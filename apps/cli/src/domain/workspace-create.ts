@@ -2,14 +2,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import type { Data, Input, Selection } from "../protocol.js";
 import { findRepository, loadState, matchesTags, type State } from "./config.js";
-import {
-  deleteBranchAt,
-  finishOnceStarted,
-  git,
-  gitResult,
-  hasChanges,
-  resolveCommit,
-} from "./git.js";
+import { deleteBranchAt, git, gitResult, hasChanges, resolveCommit } from "./git.js";
 import { acquireHomeLock } from "./mutation-lock.js";
 import { asOutpostError, outpostError } from "./outpost-error.js";
 import { validateWorktreeGuidancePath } from "./path-safety.js";
@@ -190,7 +183,8 @@ export function createWorkspace(input: Input<"create">) {
     yield* Effect.gen(function* () {
       for (const [i, { store, path }] of plans.entries()) {
         const member = recorded[i];
-        yield* finishOnceStarted(
+        // Rollback needs to know which checkouts Git actually finished.
+        yield* Effect.uninterruptible(
           Effect.gen(function* () {
             yield* git(store, [
               "worktree",

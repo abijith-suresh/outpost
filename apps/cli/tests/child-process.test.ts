@@ -60,9 +60,9 @@ describe("Git child processes", () => {
       run(git(createTempDir(), args, "operation-failed", { maxOutputBytes: 10 }))
     ).rejects.toThrow(/output limit/);
     process.env.OUTPOST_GIT_TIMEOUT_MS = "100";
-    await expect(run(runGit(alias("setInterval(() => {}, 1000)")))).rejects.toThrow(
-      /timed out after 100ms/
-    );
+    await expect(
+      run(Effect.uninterruptible(runGit(alias("setInterval(() => {}, 1000)"))))
+    ).rejects.toThrow(/timed out after 100ms/);
   });
   it("terminates a real running child on fiber interruption", async () => {
     const start = Date.now();

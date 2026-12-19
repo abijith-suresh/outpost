@@ -198,8 +198,7 @@ export function readJson(file: string) {
   return JSON.parse(readFileSync(file, "utf8"));
 }
 
-/** Pause before Git creates one checkout, while earlier members are on disk. */
-export function pauseGit(id: string) {
+export function pauseGit(id: string, action: "add" | "remove" = "add") {
   const dir = createTempDir();
   const file = path.join(dir, "paused");
   process.env.TEST_STORE = storeOf(process.env.OUTPOST_HOME as string, id);
@@ -208,7 +207,7 @@ export function pauseGit(id: string) {
   writeFileSync(
     path.join(dir, "git"),
     `#!/bin/sh
-if test "$2" = "$TEST_STORE" && test "$3 $4" = "worktree add"; then
+if test "$2" = "$TEST_STORE" && test "$3 $4" = "worktree ${action}"; then
   touch "$TEST_GATE"
   while test -f "$TEST_GATE"; do sleep 0.02; done
 fi
