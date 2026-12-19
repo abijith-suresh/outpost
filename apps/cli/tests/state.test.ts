@@ -1,4 +1,4 @@
-import { renameSync, symlinkSync } from "node:fs";
+import { readdirSync, renameSync, symlinkSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { Manifest } from "../src/workspace-manifest.ts";
 import {
@@ -27,7 +27,7 @@ describe("persisted state", () => {
     const home = useHome();
     expect(await ok("list")).toEqual({ workspaces: [] });
     expect((await ok("config", "show")).initialized).toBe(false);
-    expect(existsSync(home)).toBe(false);
+    expect(readdirSync(home)).toEqual([".daemon"]);
     await ok("repo", "add", createRemote("svc").url);
     expect(readJson(path.join(home, "repos.json")).version).toBe(5);
     expect(existsSync(path.join(home, "config.json"))).toBe(false);
@@ -57,7 +57,9 @@ describe("persisted state", () => {
       expect(await fail(...args), args.join(" ")).toMatchObject({ reason: "unsupported-state" });
     expect((await partial("doctor")).status).toBe("unsupported");
     preserved(before);
-    expect(Object.keys(snapshot(home))).toEqual(Object.keys(before));
+    expect(
+      Object.keys(snapshot(home)).filter((file) => !file.startsWith(path.join(home, ".daemon")))
+    ).toEqual(Object.keys(before));
   });
 
   it("reports and preserves unsupported workspace records", async () => {

@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
   existsSync,
   lstatSync,
@@ -15,14 +15,15 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, expect, vi } from "vitest";
-import { runCli } from "../src/index.ts";
 
 const require = createRequire(import.meta.url);
 export const { version } = require("../package.json") as { version: string };
 const ORIGINAL_ENV = { ...process.env };
 
-export { existsSync, mkdirSync, os, path, readFileSync, runCli, writeFileSync };
+export { existsSync, mkdirSync, os, path, readFileSync, writeFileSync };
 
+export const entry = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
+const homes = new Set<string>();
 const tempDirs = new Set<string>();
 
 export function createTempDir(prefix = "outpost-test-"): string {
@@ -34,7 +35,14 @@ export function createTempDir(prefix = "outpost-test-"): string {
 
 export function setupAfterEach(): void {
   afterEach(() => {
-    vi.restoreAllMocks();
+    for (const home of homes) {
+      if (existsSync(path.join(home, ".daemon", "daemon.json")))
+        execFileSync(process.execPath, [entry, "daemon", "stop"], {
+          env: { ...ORIGINAL_ENV, OUTPOST_HOME: home },
+          timeout: 35000,
+        });
+    }
+    homes.clear();
     process.env = { ...ORIGINAL_ENV };
     for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
     tempDirs.clear();
@@ -58,6 +66,7 @@ export function git(cwd: string, ...args: string[]): string {
 /** Selects a fresh disposable Outpost home for this test. */
 export function useHome(): string {
   const home = path.join(createTempDir("outpost-home-"), "home");
+  homes.add(home);
   process.env.OUTPOST_HOME = home;
   return home;
 }
@@ -101,22 +110,36 @@ export function createRemote(
   return { bare, work, url: pathToFileURL(bare).href, push };
 }
 
-/** Runs one CLI command with `--json` and parses its single envelope. */
+export function start(args: string[], options: { cwd?: string; binary?: string } = {}) {
+  if (!process.env.OUTPOST_HOME) throw new Error("Call useHome() before invoking the CLI.");
+  const child = spawn(process.execPath, [options.binary ?? entry, ...args], {
+    cwd: options.cwd,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stdout = "",
+    stderr = "";
+  child.stdout.setEncoding("utf8").on("data", (chunk) => {
+    stdout += chunk;
+  });
+  child.stderr.setEncoding("utf8").on("data", (chunk) => {
+    stderr += chunk;
+  });
+  const result = new Promise<{ code: number | null; stdout: string; stderr: string }>(
+    (resolve, reject) => {
+      child.on("error", reject);
+      child.on("close", (code) => resolve({ code, stdout, stderr }));
+    }
+  );
+  return { child, result };
+}
+
 export async function cli(...args: string[]) {
-  const out = vi.spyOn(console, "log").mockImplementation(() => undefined);
-  const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
-  out.mockClear();
-  err.mockClear();
-  const code = await runCli([...args, "--json"]);
-  const stdout = out.mock.calls.map((call) => String(call[0])).join("\n");
-  const stderr = err.mock.calls.map((call) => String(call[0])).join("\n");
-  const diagnostic = JSON.stringify({ args, code, stdout, stderr }, null, 2);
-  let envelope: ReturnType<typeof JSON.parse>;
-  try {
-    envelope = JSON.parse(stderr || stdout);
-  } catch {
-    throw new Error(diagnostic);
-  }
+  const { code, stdout, stderr } = await start([...args, "--json"]).result;
+  const diagnostic = JSON.stringify({ args, code, stdout, stderr });
+  expect([0, 1], diagnostic).toContain(code);
+  expect(Boolean(stdout) !== Boolean(stderr), diagnostic).toBe(true);
+  const envelope = JSON.parse(stderr || stdout);
+  expect(envelope.ok, diagnostic).toBe(code === 0);
   return { code, envelope, diagnostic };
 }
 
@@ -175,16 +198,28 @@ export function readJson(file: string) {
   return JSON.parse(readFileSync(file, "utf8"));
 }
 
-/** A detached manager entry that serves the compiled runtime with a stub page. */
-export function writeStubManagerChild(file: string): void {
-  const serve = pathToFileURL(
-    fileURLToPath(new URL("../dist/manager/serve.js", import.meta.url))
-  ).href;
+/** Pause before Git creates one checkout, while earlier members are on disk. */
+export function pauseGit(id: string) {
+  const dir = createTempDir();
+  const file = path.join(dir, "paused");
+  process.env.TEST_STORE = storeOf(process.env.OUTPOST_HOME as string, id);
+  process.env.TEST_GATE = file;
+  process.env.TEST_PATH = process.env.PATH;
   writeFileSync(
-    file,
-    `import { childMain } from ${JSON.stringify(serve)};
-const page = { bytes: Buffer.from("<!doctype html><title>Outpost</title>"), type: "text/html" };
-process.exit(await childMain(async () => new Map([["/", page]])).catch(() => 1));
-`
+    path.join(dir, "git"),
+    `#!/bin/sh
+if test "$2" = "$TEST_STORE" && test "$3 $4" = "worktree add"; then
+  touch "$TEST_GATE"
+  while test -f "$TEST_GATE"; do sleep 0.02; done
+fi
+PATH="$TEST_PATH" exec git "$@"
+`,
+    { mode: 0o755 }
   );
+  process.env.PATH = `${dir}:${process.env.PATH}`;
+  return {
+    wait: () =>
+      vi.waitFor(() => expect(existsSync(file)).toBe(true), { timeout: 5000, interval: 20 }),
+    release: () => rmSync(file, { force: true }),
+  };
 }

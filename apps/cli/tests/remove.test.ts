@@ -1,8 +1,6 @@
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import * as Effect from "effect/Effect";
-import { describe, expect, it, vi } from "vitest";
-import * as Git from "../src/git.ts";
+import { describe, expect, it } from "vitest";
 import {
   createRemote,
   existsSync,
@@ -297,17 +295,9 @@ describe("remove", () => {
 
   it("records progress so a failed member can be retried without redoing completed ones", async () => {
     const w = await workspace();
-    const real = Git.gitResult;
-    const spy = vi.spyOn(Git, "gitResult").mockImplementation((cwd, args, options) =>
-      args[0] === "worktree" && args[1] === "remove" && args.at(-1) === w.pathOf("b")
-        ? Effect.succeed({
-            exitCode: 1,
-            stdout: "",
-            stdoutTruncated: false,
-            stderr: "injected failure",
-          })
-        : real(cwd, args, options)
-    );
+    // Git refuses to remove a linked checkout with submodule storage.
+    const modules = path.join(git(w.pathOf("b"), "rev-parse", "--absolute-git-dir"), "modules");
+    mkdirSync(modules);
     const failed = await partial("remove", "TCK-1");
     expect(failed).toMatchObject({ status: "partial", manifest: "kept" });
     expect(failed.members.map((m: { worktree: string }) => m.worktree)).toEqual([
@@ -318,7 +308,7 @@ describe("remove", () => {
       expect.objectContaining({ id: "b", state: "active" }),
     ]);
     expect(w.branchOf("a")).toBeNull();
-    spy.mockRestore();
+    rmSync(modules, { recursive: true });
     expect(await ok("remove", "TCK-1")).toMatchObject({ status: "removed", manifest: "deleted" });
     expect(existsSync(w.created.path)).toBe(false);
   });
@@ -344,18 +334,17 @@ describe("remove", () => {
     const w = await workspace();
     writeFileSync(path.join(storeOf(w.home, "b"), "info", "exclude"), ".env\n");
     const env = path.join(w.pathOf("b"), ".env");
-    const real = Git.gitResult;
-    const spy = vi
-      .spyOn(Git, "gitResult")
-      .mockImplementation((cwd, args, options) =>
-        args[0] === "fetch"
-          ? real(cwd, args, options).pipe(
-              Effect.tap(() => Effect.sync(() => writeFileSync(env, "SECRET=1\n")))
-            )
-          : real(cwd, args, options)
-      );
+    const store = storeOf(w.home, "a");
+    w.remotes.a.push("advance", "new base");
+    git(store, "config", "core.hooksPath", path.join(store, "hooks"));
+    writeFileSync(
+      path.join(store, "hooks", "reference-transaction"),
+      `#!/bin/sh
+if test "$1" = committed; then echo SECRET=1 > ../../worktrees/TCK-1/b/.env; fi
+`,
+      { mode: 0o755 }
+    );
     const blocked = await partial("remove", "TCK-1");
-    spy.mockRestore();
     expect(blocked.blockers).toEqual([expect.objectContaining({ member: "b", code: "dirty" })]);
     expect(blocked.members[1].changes).toMatchObject({ ignored: 1 });
     expect(readFileSync(env, "utf8")).toBe("SECRET=1\n");
@@ -385,19 +374,22 @@ describe("remove", () => {
     const w = await workspace();
     const tip = w.commit("a");
     const store = storeOf(w.home, "a");
-    const real = Git.gitResult;
-    let fetched = false;
-    // After the fetch returns, something else moves the tracking ref to the unmerged tip.
-    const spy = vi.spyOn(Git, "gitResult").mockImplementation((cwd, args, options) => {
-      if (cwd === store && fetched) {
-        fetched = false;
-        git(store, "update-ref", "refs/remotes/origin/main", tip);
-      }
-      if (cwd === store && args[0] === "fetch") fetched = true;
-      return real(cwd, args, options);
-    });
+    const fetched = w.remotes.a.push("advance", "new base");
+    // Git asks its filesystem monitor about changes during the post-fetch status check.
+    const monitor = path.join(store, "hooks", "monitor");
+    writeFileSync(
+      monitor,
+      `#!/bin/sh
+if test "$(git rev-parse refs/remotes/origin/main)" = "${fetched}"; then
+  git -c core.fsmonitor=false update-ref refs/remotes/origin/main ${tip}
+fi
+printf 'token\\0/\\0'
+`,
+      { mode: 0o755 }
+    );
+    git(store, "config", "core.fsmonitor", monitor);
     const removed = await ok("remove", "TCK-1");
-    spy.mockRestore();
+    expect(git(store, "rev-parse", "refs/remotes/origin/main")).toBe(tip);
     expect(removed.members[0].branch).toMatchObject({ outcome: "kept", reason: "not-merged" });
     expect(w.branchOf("a")).toBe(tip);
   });

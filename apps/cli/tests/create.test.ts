@@ -1,12 +1,5 @@
-import { rmSync } from "node:fs";
-import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
+import { rmSync, writeFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { createWorkspace } from "../src/application/workspace-create.ts";
-import { outpostError } from "../src/outpost-error.ts";
-import * as Agents from "../src/workspace-agents.ts";
-import * as Manifest from "../src/workspace-manifest.ts";
 import {
   createRemote,
   existsSync,
@@ -15,12 +8,14 @@ import {
   mkdirSync,
   ok,
   path,
+  pauseGit,
   preserved,
   type Remote,
   readFileSync,
   readJson,
   setupAfterEach,
   snapshot,
+  start,
   storeOf,
   useHome,
 } from "./helpers.ts";
@@ -251,13 +246,23 @@ describe("create", () => {
   });
 
   it("rolls back every member when a late step fails", async () => {
-    const { home } = await registered("a", "b");
-    vi.spyOn(Agents, "writeAgents").mockImplementation(() =>
-      Effect.fail(outpostError("operation-failed", "injected AGENTS.md failure"))
+    const { home } = await registered("a", "b", "c");
+    await ok("create", "seed", "--repo", "c");
+    const store = storeOf(home, "c");
+    git(store, "config", "core.hooksPath", path.join(store, "hooks"));
+    writeFileSync(
+      path.join(store, "hooks", "reference-transaction"),
+      `#!/bin/sh
+if test "$1" = prepared; then
+  echo "refused by test hook" >&2
+  exit 1
+fi
+`,
+      { mode: 0o755 }
     );
-    expect(await fail("create", "H-1", "--repo", "a", "--repo", "b")).toMatchObject({
+    expect(await fail("create", "H-1", "--repo", "a", "--repo", "b", "--repo", "c")).toMatchObject({
       reason: "operation-failed",
-      message: "injected AGENTS.md failure",
+      message: expect.stringContaining("refused by test hook"),
     });
     for (const id of ["a", "b"]) {
       expect(branches(storeOf(home, id))).toEqual([]);
@@ -267,38 +272,23 @@ describe("create", () => {
     expect(existsSync(path.join(home, "workspaces", "H-1.json"))).toBe(false);
   });
 
-  it("rolls back confirmed members when interrupted and keeps nothing it did not create", async () => {
-    const { home } = await registered("a", "b");
-    const original = Manifest.writeManifest;
-    let reached = () => {};
-    const gate = new Promise<void>((resolve) => {
-      reached = resolve;
-    });
-    vi.spyOn(Manifest, "writeManifest").mockImplementation((target, manifest) =>
-      manifest.members.some((member) => member.state === "active")
-        ? original(target, manifest).pipe(
-            Effect.andThen(Effect.sync(reached)),
-            Effect.andThen(Effect.never)
-          )
-        : original(target, manifest)
-    );
-    vi.spyOn(console, "log").mockImplementation(() => undefined);
-    const fiber = Effect.runFork(
-      createWorkspace({
-        ticket: "I-1",
-        repos: ["a", "b"],
-        tags: [],
-        offline: false,
-        dryRun: false,
-      }).pipe(Effect.provide(NodeServices.layer))
-    );
-    await gate;
-    expect(existsSync(path.join(home, "worktrees", "I-1", "a"))).toBe(true);
-    await Effect.runPromise(Fiber.interrupt(fiber));
-    vi.restoreAllMocks();
-    for (const id of ["a", "b"]) expect(branches(storeOf(home, id))).toEqual([]);
-    expect(existsSync(path.join(home, "worktrees", "I-1"))).toBe(false);
-    expect(existsSync(path.join(home, "workspaces", "I-1.json"))).toBe(false);
-    expect(existsSync(path.join(home, ".mutation.lock"))).toBe(false);
-  });
+  it.skipIf(process.platform === "win32")(
+    "rolls back confirmed members when interrupted and keeps nothing it did not create",
+    async () => {
+      const { home } = await registered("a", "b");
+      const gate = pauseGit("b");
+      const { child, result } = start(["create", "I-1", "--repo", "a", "--repo", "b"]);
+      await gate.wait();
+      expect(existsSync(path.join(home, "worktrees", "I-1", "a"))).toBe(true);
+      child.kill("SIGINT");
+      expect((await result).code).toBe(130);
+      await vi.waitFor(() => expect(existsSync(path.join(home, ".mutation.lock"))).toBe(false), {
+        timeout: 5000,
+      });
+      for (const id of ["a", "b"]) expect(branches(storeOf(home, id))).toEqual([]);
+      expect(existsSync(path.join(home, "worktrees", "I-1"))).toBe(false);
+      expect(existsSync(path.join(home, "workspaces", "I-1.json"))).toBe(false);
+      expect(existsSync(path.join(home, ".mutation.lock"))).toBe(false);
+    }
+  );
 });

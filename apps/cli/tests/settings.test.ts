@@ -22,9 +22,9 @@ describe("settings and guidance", () => {
     const file = path.join(createTempDir(), "extra.md");
     writeFileSync(file, "Always run the tests.\n");
     expect(await ok("guidance", "set", file)).toEqual({
-      extraInstructions: "Always run the tests.\n",
       bytes: 22,
     });
+    expect((await ok("config", "show")).extraInstructions).toBe("Always run the tests.\n");
     const preview = await ok("guidance", "preview", "T-2", "--repo", "svc", "--type", "fix");
     expect(preview).toMatchObject({ ticket: "T-2", branch: "fix/T-2" });
     expect(preview.content).toContain("Always run the tests.");
