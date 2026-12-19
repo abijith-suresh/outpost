@@ -38,27 +38,25 @@
   "author": "abijith-suresh",
   "license": "MIT",
   "scripts": {
-    "benchmark": "node ../../scripts/check-lock.mjs --shell \"npm run build && node scripts/benchmark.mjs\"",
-    "build": "node ../../scripts/check-lock.mjs --shell \"npm run clean && npm run build --workspace @outpost/manager && node scripts/package-manager.mjs && node ../../scripts/tsc.mjs -p tsconfig.json && node scripts/generate-docs.mjs --check --write-prose\"",
+    "build": "node ../../scripts/check-lock.mjs --shell \"npm run build --workspace @outpost/manager && node scripts/build.mjs\"",
     "clean": "node --eval \"fs.rmSync('dist', { force: true, recursive: true })\"",
     "prepublishOnly": "npm run build",
+    "benchmark": "node ../../scripts/check-lock.mjs --shell \"npm run build && node scripts/benchmark.mjs\"",
     "test": "node ../../scripts/check-lock.mjs node scripts/vitest.mjs run",
-    "test:smoke": "node ../../scripts/check-lock.mjs node scripts/smoke.mjs",
     "test:watch": "node ../../scripts/check-lock.mjs node scripts/vitest.mjs",
-    "typecheck": "node ../../scripts/check-lock.mjs node ../../scripts/tsc.mjs -p tsconfig.typecheck.json",
-    "verify": "node ../../scripts/check-lock.mjs --shell \"npm run typecheck && npm run docs:check && npm run test && npm run test:runtime-dependencies\"",
-    "docs:generate": "node ../../scripts/check-lock.mjs --shell \"node ../../scripts/tsc.mjs -p tsconfig.json && node scripts/generate-docs.mjs && node ../../scripts/tsc.mjs -p tsconfig.json\"",
-    "docs:check": "node ../../scripts/check-lock.mjs --shell \"node ../../scripts/tsc.mjs -p tsconfig.json && node scripts/generate-docs.mjs --check\"",
-    "test:runtime-dependencies": "node ../../scripts/check-lock.mjs node --test scripts/runtime-dependencies.test.mjs"
-  },
-  "dependencies": {
-    "@effect/platform-node": "4.2.1",
-    "@effect/platform-node-shared": "4.2.1",
-    "effect": "4.2.1"
+    "test:smoke": "node ../../scripts/check-lock.mjs node scripts/smoke.mjs",
+    "typecheck": "node ../../scripts/check-lock.mjs node ../../scripts/tsc.mjs -p tsconfig.json",
+    "verify": "node ../../scripts/check-lock.mjs --shell \"npm run typecheck && npm test && node scripts/generate-docs.mjs --check\"",
+    "docs:generate": "node ../../scripts/check-lock.mjs --shell \"node scripts/build.mjs --client && node scripts/generate-docs.mjs\"",
+    "docs:check": "node ../../scripts/check-lock.mjs --shell \"node scripts/build.mjs --client && node scripts/generate-docs.mjs --check\""
   },
   "devDependencies": {
+    "@effect/platform-node": "4.2.1",
+    "@effect/platform-node-shared": "4.2.1",
     "@outpost/manager": "*",
     "@types/node": "24.19.4",
+    "effect": "4.2.1",
+    "rolldown": "1.4.0",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   }
