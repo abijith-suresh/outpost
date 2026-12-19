@@ -1,4 +1,4 @@
-import { rmSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -248,6 +248,32 @@ describe("create", () => {
     });
     expect(existsSync(path.join(home, "worktrees", "I-1"))).toBe(false);
     expect(existsSync(path.join(home, "workspaces", "I-1.json"))).toBe(false);
+  });
+
+  it("preserves ignored work and someone else's guidance when creation must roll back", async () => {
+    const { home } = await registered("a", "b");
+    await ok("create", "seed", "--repo", "a", "--repo", "b");
+    const store = storeOf(home, "b");
+    writeFileSync(path.join(storeOf(home, "a"), "info", "exclude"), ".env\n");
+    git(store, "config", "core.hooksPath", path.join(store, "hooks"));
+    writeFileSync(
+      path.join(store, "hooks", "post-checkout"),
+      `#!/bin/sh
+echo draft > ../a/.env
+cp ../../seed/AGENTS.md ../AGENTS.md
+`,
+      { mode: 0o755 }
+    );
+    const ticket = path.join(home, "worktrees", "late");
+    await fail("create", "late", "--repo", "a", "--repo", "b");
+    expect(readFileSync(path.join(ticket, "a", ".env"), "utf8")).toBe("draft\n");
+    expect(readFileSync(path.join(ticket, "AGENTS.md"), "utf8")).toContain("feat/seed");
+    expect(existsSync(path.join(ticket, "b"))).toBe(false);
+    expect(readJson(path.join(home, "workspaces", "late.json")).members).toEqual([
+      expect.objectContaining({ id: "a", state: "active" }),
+    ]);
+    expect(branches(storeOf(home, "a"))).toContain("refs/heads/feat/late");
+    expect(branches(store)).not.toContain("refs/heads/feat/late");
   });
 
   it("rolls back every member when a late step fails", async () => {

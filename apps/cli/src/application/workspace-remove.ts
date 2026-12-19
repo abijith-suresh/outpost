@@ -13,6 +13,7 @@ import { deleteManifest, type Member, writeManifest } from "../workspace-manifes
 import {
   inspectMember,
   inspectWorkspace,
+  isEmptyPending,
   type MemberInspection,
   type WorkspaceInspection,
 } from "./workspace-status.js";
@@ -21,14 +22,7 @@ function memberBlocker(member: MemberInspection, force: boolean): RemoveBlocker 
   const { id, path, changes, locked, blockers } = member;
   for (const { code, message } of blockers) {
     if (code === "missing" || code === "worktree-removed") continue;
-    // A pending record can be dropped only when creation left nothing behind.
-    if (
-      code === "unconfirmed" &&
-      member.worktree === "missing" &&
-      !member.registered &&
-      member.branchTip === null
-    )
-      continue;
+    if (code === "unconfirmed" && isEmptyPending(member)) continue;
     return { member: id, code, message };
   }
   if (locked)

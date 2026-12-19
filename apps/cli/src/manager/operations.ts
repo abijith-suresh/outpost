@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import { ApplicationInvocation, type Invocation, InvocationError } from "../application/context.js";
 import type { RecordedInventory } from "../application/inventory.js";
 import { addRepository, removeRepository, setRepository } from "../application/repositories.js";
-import { setConfig, setExtraInstructions } from "../application/settings.js";
+import { setConfig, setGuidance } from "../application/settings.js";
 import { createWorkspace } from "../application/workspace-create.js";
 import { workspaceStatus } from "../application/workspace-status.js";
 import { type ErrorReason, errorMessage, errorReason } from "../error-reasons.js";
@@ -376,13 +376,13 @@ export class ManagerOperations {
           } satisfies Outcome;
         }
         case "set-future-root":
-          yield* setConfig("worktreesRoot", action.absolutePath);
+          yield* setConfig({ worktreesRoot: action.absolutePath });
           return { message: "Saved the root for future workspaces." } satisfies Outcome;
         case "set-instructions":
-          yield* setExtraInstructions(action.text);
+          yield* setGuidance({ text: action.text });
           return { message: "Saved guidance for future workspaces." } satisfies Outcome;
         case "clear-instructions":
-          yield* setExtraInstructions("");
+          yield* setGuidance({ text: "" });
           return { message: "Cleared guidance for future workspaces." } satisfies Outcome;
       }
     });

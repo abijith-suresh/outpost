@@ -1,6 +1,6 @@
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
-import type * as FileSystem from "effect/FileSystem";
+import * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { runDoctor } from "./application/doctor.js";
@@ -151,8 +151,25 @@ const ROUTES: Record<string, Route> = {
       "repo remove",
       removeRepository({ id: arg(input, "id"), dryRun: flag(input, "--dry-run") })
     ),
-  "config show": () => command("config show", showConfig()),
-  "config set": (input) => command("config set", setConfig(arg(input, "key"), arg(input, "value"))),
+  "config show": () => command("config show", showConfig({})),
+  "config set": (input) =>
+    command(
+      "config set",
+      arg(input, "key") === "worktreesRoot"
+        ? setConfig({ worktreesRoot: arg(input, "value") }).pipe(
+            Effect.map(({ worktreesRoot, trustedWorktreesRoots }) => ({
+              key: "worktreesRoot",
+              value: worktreesRoot,
+              trustedWorktreesRoots,
+            }))
+          )
+        : Effect.fail(
+            outpostError(
+              "invalid-arguments",
+              `Unknown setting ${arg(input, "key")}. Supported: worktreesRoot.`
+            )
+          )
+    ),
   "guidance preview": (input) =>
     command(
       "guidance preview",
@@ -165,8 +182,21 @@ const ROUTES: Record<string, Route> = {
         base: value(input, "--base"),
       })
     ),
-  "guidance set": (input) => command("guidance set", setGuidance(arg(input, "file"))),
-  "guidance clear": () => command("guidance clear", setGuidance(undefined)),
+  "guidance set": (input) =>
+    command(
+      "guidance set",
+      Effect.gen(function* () {
+        const text = yield* (yield* FileSystem.FileSystem)
+          .readFileString(arg(input, "file"))
+          .pipe(Effect.mapError(asOutpostError("invalid-arguments")));
+        return { extraInstructions: text, ...(yield* setGuidance({ text })) };
+      })
+    ),
+  "guidance clear": () =>
+    command(
+      "guidance clear",
+      setGuidance({ text: "" }).pipe(Effect.map((data) => ({ ...data, extraInstructions: "" })))
+    ),
   doctor: () => command("doctor", runDoctor(), (data) => (data.status === "ok" ? 0 : 1)),
   docs: (input) => runDocs(input.arguments.topic?.[0]),
   "skill show": () => runSkillShow(),

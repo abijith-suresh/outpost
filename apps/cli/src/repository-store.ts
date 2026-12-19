@@ -141,7 +141,7 @@ export type BaseSelection = { branch: string; commit: string; fetched: boolean }
  * Read-only offline selection, shared by offline create and its dry run: the requested,
  * configured or last-seen default branch, from refs cached by an earlier online create.
  */
-export function cachedBase(home: string, repo: Repository, base: string | undefined) {
+function cachedBase(home: string, repo: Repository, base: string | undefined) {
   return Effect.gen(function* () {
     const missing = (detail: string) =>
       outpostError(
@@ -167,7 +167,7 @@ export function cachedBase(home: string, repo: Repository, base: string | undefi
 export function selectBase(
   home: string,
   repo: Repository,
-  options: { base: string | undefined; offline: boolean }
+  options: { base?: string; offline: boolean }
 ) {
   return Effect.gen(function* () {
     if (options.offline) return yield* cachedBase(home, repo, options.base);

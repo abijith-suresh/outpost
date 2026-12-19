@@ -21,6 +21,16 @@ import {
 
 export type MemberInspection = StatusMember & { registered: boolean };
 
+/** Even an absent path and branch can leave a registered (possibly locked) worktree. */
+export function isEmptyPending(member: MemberInspection) {
+  return (
+    member.blockers[0]?.code === "unconfirmed" &&
+    member.worktree === "missing" &&
+    !member.registered &&
+    member.branchTip === null
+  );
+}
+
 function samePath(left: string, right: string) {
   return Effect.gen(function* () {
     return (
