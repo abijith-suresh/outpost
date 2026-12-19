@@ -1,7 +1,7 @@
 # Workspace operations
 
 See the [generated command reference](skills/outpost/references/commands.md) or use
-`outpost describe <command> --json` for the installed input and output schemas.
+`outpost describe <command> --json` for arguments, options and usage.
 
 ## How it works
 
@@ -30,14 +30,15 @@ See the [generated command reference](skills/outpost/references/commands.md) or 
   tip; otherwise it is kept in the store and recorded until handled. The folder
   is removed with `rmdir`, never recursively.
 - **Interruption.** Create records intent first and rolls back only the
-  worktrees and branches it created and can still verify are untouched. One
-  home lock serializes mutations; a hard kill can leave the lock and
-  unconfirmed members for manual inspection, never automatic adoption.
+  worktrees and branches it created and can still verify are untouched. The daemon
+  queues mutations and a lock protects each home across processes. A hard kill
+  can leave a lock or unconfirmed members for manual inspection.
 
 ## State
 
 ```
 $OUTPOST_HOME (default ~/.outpost)
+  .daemon/            # private daemon.json and diagnostic daemon.log
   config.json         # version 4: worktreesRoot, extra instructions
   repos.json          # version 5: registered repositories
   repos/<id>.git      # bare stores
@@ -51,15 +52,16 @@ over, point `OUTPOST_HOME` at a new directory and register repositories again.
 
 ## JSON output
 
-`--json` prints one envelope:
+With `--json`, each command writes one object. Check both the exit status and the output stream.
 
-- Success: `{ "ok": true, "command", "data", "exitCode": 0 }` on stdout.
-- Not-ready `status`, blocked or partial `remove`, unhealthy `doctor`:
-  `{ "ok": false, "command", "data", "exitCode": 1 }` on stdout.
-- Error: `{ "ok": false, "command", "error": { "code", "reason", "retryable", "action", "message" }, "exitCode": 1 }` on stderr.
+| Result | Stream | Exit | Fields |
+| --- | --- | --- | --- |
+| Success | stdout | 0 | `ok: true`, `command`, `data` |
+| Unready workspace, blocked or partial removal, unhealthy doctor | stdout | 1 | `ok: false`, `command`, `data` |
+| Error | stderr | 1 | `ok: false`, `command`, `error` |
 
-`reason` is the stable contract; see
-[recovery](skills/outpost/references/recovery.md). Outpost never prompts.
+The error includes `reason`, `message`, `retryable` and `action`. Use `reason`
+to decide [how to recover](skills/outpost/references/recovery.md). Outpost never prompts.
 
 ## Windows
 
@@ -70,16 +72,18 @@ working directories 258 UTF-16 units and worktree administrative directories
 `OUTPOST_HOME` or `worktreesRoot`. See
 [the path-budget derivation](../../CONTRIBUTING.md#windows-git-path-budgets).
 
-## Agent skill and manager
+## Daemon and manager
 
-`outpost skill show` prints the bundled agent skill, and `outpost skill export <dir>`
-copies it. `outpost ui` starts a loopback-only browser UI for
-adding and editing repositories, creating and checking workspaces and changing
-settings, or reconnects to the running one, then returns. It prints a private
-link that pairs once within 5 minutes; `outpost ui --open` opens it in your
-browser instead of printing it. Each home runs at most one shared background
-process for both the UI and CLI commands, recorded in `<home>/.ui`. Once a home
-exists, ordinary CLI commands auto-spawn or reuse that process (with cold
-in-process fallback and `OUTPOST_NO_DAEMON=1` to force cold). It stops on
-`outpost ui stop`, on the UI's Stop button, or after 30 minutes without an action.
-Stopping lets an active action finish. Removal stays in the CLI.
+Each home uses one loopback daemon for both CLI operations and the manager.
+Commands start it on demand. Help, version and `describe` work locally.
+Use `outpost daemon status` to check it without starting one, or
+`outpost daemon run [--port <port>]` to run it in the foreground.
+
+`outpost ui` prints a private link that works once within five minutes.
+`outpost ui --open` opens the link in your browser instead. The manager can
+register repositories, create and inspect workspaces, and change settings.
+Removal stays in the CLI.
+
+`outpost daemon stop` and the manager's Stop button let active operations
+finish. The daemon also stops after 30 idle minutes. A CLI from another build
+waits for the old daemon to drain before starting its replacement.

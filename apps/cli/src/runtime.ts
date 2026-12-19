@@ -1,59 +1,70 @@
-import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
-import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as Console from "effect/Console";
-import * as Effect from "effect/Effect";
-import { installSkill } from "./commands/skill.js";
-import { readSkillPreference, writeSkillPreference } from "./config.js";
-import { run } from "./program.js";
-import {
-  parseSkillPromptAnswer,
-  readPromptLine,
-  SKILL_PROMPT,
-  shouldOfferSkill,
-} from "./skill-prompt.js";
+import { createHmac, randomBytes } from "node:crypto";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { selectedHome } from "./home.js";
 
-export function runWithServices(argv: readonly string[], version: string): Promise<number> {
-  return Effect.runPromise(run(argv, version).pipe(Effect.provide(NodeServices.layer)));
+declare const OUTPOST_VERSION: string;
+export const version = OUTPOST_VERSION;
+export const host = "127.0.0.1";
+export const home = selectedHome();
+export const directory = join(home, ".daemon");
+export const record = join(directory, "daemon.json");
+export const log = join(directory, "daemon.log");
+export const secret = () => randomBytes(32).toString("hex");
+export const proof = (token: string, nonce: string) =>
+  createHmac("sha256", token).update(nonce).digest("hex");
+
+export function buildId() {
+  const { size, mtimeMs } = statSync(new URL("./daemon.js", import.meta.url));
+  return `${version}-${size}-${mtimeMs}`;
 }
 
-/**
- * Asks once, after a successful command, whether to install the agent skill. No answer stores
- * nothing; a failed install prints a hint. It never changes the command's exit code.
- */
-function offerSkill(version: string) {
-  return Effect.gen(function* () {
-    if ((yield* readSkillPreference()) !== null) return;
-    process.stdout.write(`${SKILL_PROMPT} `);
-    const answer = yield* Effect.promise(() => readPromptLine());
-    if (answer === null) return;
-    if (!parseSkillPromptAnswer(answer))
-      return yield* writeSkillPreference("declined", version).pipe(Effect.ignore);
-    yield* installSkill(version).pipe(
-      Effect.catch(() =>
-        Console.error("Could not install the outpost agent skill. Run outpost skill install later.")
-      )
-    );
-  }).pipe(Effect.ignore);
+export type Daemon = { instance: string; port: number; pid: number; token: string; build: string };
+
+export function privateDirectory(create: boolean) {
+  if (create) mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const info = lstatSync(directory, { throwIfNoEntry: false });
+  if (!info) return;
+  if (!info.isDirectory() || (process.getuid && info.uid !== process.getuid()))
+    throw new Error("Expected a private .daemon directory owned by you.");
+  if (process.getuid && info.mode & 0o077) chmodSync(directory, 0o700);
 }
 
-/** The warm path's equivalent of the prompt the binary entry point offers after a cold run. */
-export function promptForSkill(version: string): Promise<void> {
-  return Effect.runPromise(offerSkill(version).pipe(Effect.provide(NodeServices.layer)));
+export function readPrivate(path: string) {
+  const info = lstatSync(path, { throwIfNoEntry: false });
+  if (!info) return;
+  if (!info.isFile() || (process.getuid && (info.uid !== process.getuid() || info.mode & 0o077)))
+    throw new Error(`Unsafe runtime file: ${path}`);
+  try {
+    return readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
 }
 
-/** The binary entry point is the only path that may offer the first-run prompt. */
-export function runMain(argv: readonly string[], version: string): void {
-  NodeRuntime.runMain(
-    run(argv, version).pipe(
-      Effect.tap((exitCode) =>
-        Effect.sync(() => {
-          process.exitCode = exitCode;
-        })
-      ),
-      Effect.tap((exitCode) =>
-        exitCode === 0 && shouldOfferSkill(argv) ? offerSkill(version) : Effect.void
-      ),
-      Effect.provide(NodeServices.layer)
-    )
-  );
+export function readDaemon(): Daemon | undefined {
+  const text = readPrivate(record);
+  if (text === undefined) return;
+  let state: Daemon;
+  const invalid = new Error(`Invalid daemon record. Inspect ${record} before starting Outpost.`);
+  try {
+    state = JSON.parse(text);
+  } catch {
+    // A JSON parse error can quote the token.
+    throw invalid;
+  }
+  if (
+    !state ||
+    typeof state.instance !== "string" ||
+    typeof state.build !== "string" ||
+    !Number.isSafeInteger(state.pid) ||
+    state.pid < 1 ||
+    !Number.isSafeInteger(state.port) ||
+    state.port < 1 ||
+    state.port > 65535 ||
+    typeof state.token !== "string" ||
+    !/^[a-f0-9]{64}$/.test(state.token)
+  )
+    throw invalid;
+  return state;
 }

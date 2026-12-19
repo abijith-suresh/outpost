@@ -1,6 +1,6 @@
 import { renameSync, symlinkSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   createRemote,
   createTempDir,
@@ -15,6 +15,7 @@ import {
   readJson,
   setupAfterEach,
   snapshot,
+  start,
   storeOf,
   useHome,
   writeFileSync,
@@ -319,8 +320,10 @@ describe("default base verification", () => {
     const caller = createTempDir();
     git(caller, "init", "--quiet");
     git(caller, "config", `url.${remote.url}-missing.insteadOf`, remote.url);
-    vi.spyOn(process, "cwd").mockReturnValue(caller);
-    const added = await ok("repo", "add", remote.url, "--base", "develop");
+    const { stdout } = await start(["repo", "add", remote.url, "--base", "develop", "--json"], {
+      cwd: caller,
+    }).result;
+    const added = JSON.parse(stdout).data;
     expect(added.repository.baseBranch).toBe("develop");
   });
 

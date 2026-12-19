@@ -116,8 +116,8 @@ describe("status", () => {
           branch: "feat/TCK-1",
           createdAt: expect.any(String),
           members: [
-            { id: "a", state: "active" },
-            { id: "b", state: "active" },
+            { id: "a", state: "active", base: "main" },
+            { id: "b", state: "active", base: "main" },
           ],
         },
       ],
