@@ -46,6 +46,7 @@ function Details(props: { workspace: Recorded; onBack: () => void }) {
       if (!controller.signal.aborted) setPageProblem({ text: errorMessage(error) });
     } finally {
       setChecking(false);
+      if (!controller.signal.aborted) void workspaces.load();
     }
   }
 
@@ -65,6 +66,9 @@ function Details(props: { workspace: Recorded; onBack: () => void }) {
         Checking runs Git in each worktree and changes nothing. Remove workspaces with the CLI after
         their work is merged or saved.
       </p>
+      <Show when={workspaces.list.error}>
+        <ListNotice list={workspaces.list} retry={workspaces.load} />
+      </Show>
       <button
         type="button"
         disabled={!!pending() || checking() || !!workspaces.list.error}

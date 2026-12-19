@@ -8,7 +8,7 @@ import {
 } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import type { Data, Input } from "../../cli/src/protocol.js";
-import { call, errorMessage } from "./api.js";
+import { ApiError, call, errorMessage } from "./api.js";
 
 export type Section = "repositories" | "workspaces" | "settings";
 
@@ -16,6 +16,7 @@ function createList<T>(read: (signal: AbortSignal) => Promise<readonly T[]>, key
   const [list, setList] = createStore<{
     items?: readonly T[];
     error?: string;
+    disconnected?: boolean;
     observedAt?: string;
   }>({});
   let request: AbortController | undefined;
@@ -30,9 +31,13 @@ function createList<T>(read: (signal: AbortSignal) => Promise<readonly T[]>, key
       if (controller.signal.aborted) return;
       // Keep focused rows mounted across background refreshes.
       setList("items", reconcile(items, { key }));
-      setList({ error: undefined, observedAt: new Date().toISOString() });
+      setList({ error: undefined, disconnected: false, observedAt: new Date().toISOString() });
     } catch (error) {
-      if (!controller.signal.aborted) setList("error", errorMessage(error));
+      if (controller.signal.aborted) return;
+      setList({
+        error: errorMessage(error),
+        disconnected: !(error instanceof ApiError) || error.failure.reason === "daemon-unavailable",
+      });
     } finally {
       if (request === controller) request = undefined;
     }
@@ -65,7 +70,10 @@ export function createManager(section: () => Section) {
   const [initialized, setInitialized] = createSignal(true);
 
   createEffect(() => {
-    if (repos.list.items?.length !== 0) return;
+    if (repos.list.items?.length !== 0) {
+      setInitialized(true);
+      return;
+    }
     const request = new AbortController();
     onCleanup(() => request.abort());
     void call("config show", {}, request.signal).then(
@@ -74,21 +82,25 @@ export function createManager(section: () => Section) {
     );
   });
 
+  const [visible, setVisible] = createSignal(!document.hidden);
+  const visibilityChanged = () => setVisible(!document.hidden);
+  document.addEventListener("visibilitychange", visibilityChanged);
+  onCleanup(() => document.removeEventListener("visibilitychange", visibilityChanged));
+
   createEffect(() => {
     const active = section();
-    if (active === "settings") return;
+    if (active === "settings" || !visible()) return;
     const current = active === "repositories" ? repos : workspaces;
+    if (current.list.disconnected) return;
     function refresh() {
-      if (!document.hidden && !pending()) current.refresh();
+      if (!pending()) current.refresh();
     }
     untrack(refresh);
     const timer = window.setInterval(refresh, 15000);
     window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", refresh);
     onCleanup(() => {
       clearInterval(timer);
       window.removeEventListener("focus", refresh);
-      document.removeEventListener("visibilitychange", refresh);
     });
   });
 
