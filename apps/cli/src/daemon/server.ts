@@ -80,7 +80,7 @@ export function createServer(state: Daemon, report: (message: string) => void) {
   };
   const rest = () => {
     if (stopping) stop();
-    else idle = setTimeout(stop, Number(process.env.OUTPOST_DAEMON_IDLE_MS) || 30 * 60_000);
+    else idle = setTimeout(stop, Number(process.env.OUTPOST_DAEMON_IDLE_MS) || 30 * 60_000).unref();
   };
   const server = httpServer(
     { requestTimeout: 10000, headersTimeout: 5000, connectionsCheckingInterval: 1000 },
