@@ -1,4 +1,4 @@
-import { rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, rmSync, writeFileSync } from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -248,6 +248,24 @@ describe("create", () => {
     });
     expect(existsSync(path.join(home, "worktrees", "I-1"))).toBe(false);
     expect(existsSync(path.join(home, "workspaces", "I-1.json"))).toBe(false);
+  });
+
+  it("never borrows store identity from parent config or accepts a valueless duplicate", async () => {
+    const { home, remotes } = await registered("svc");
+    const store = storeOf(home, "svc");
+    git(home, "init", "--quiet");
+    git(home, "config", "core.bare", "true");
+    git(home, "config", "outpost.repository", "svc");
+    git(home, "config", "remote.origin.url", remotes.svc.url);
+    mkdirSync(store, { recursive: true });
+    expect(await fail("create", "PARENT", "--repo", "svc", "--dry-run")).toMatchObject({
+      reason: "invalid-state",
+    });
+    rmSync(store, { recursive: true });
+    await ok("create", "SEED", "--repo", "svc");
+    appendFileSync(path.join(store, "config"), "[outpost]\n  repository\n");
+    expect(await fail("create", "DUP", "--repo", "svc")).toMatchObject({ reason: "invalid-state" });
+    expect(existsSync(path.join(home, "worktrees", "DUP"))).toBe(false);
   });
 
   it("preserves ignored work and someone else's guidance when creation must roll back", async () => {
