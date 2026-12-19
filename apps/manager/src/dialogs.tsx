@@ -1,6 +1,6 @@
 import { createSignal, For, type JSX, Show } from "solid-js";
 import type { OperationInput, Repository } from "./api";
-import { BranchPicker, type BranchTarget } from "./branches";
+import { BranchPicker } from "./branches";
 import { type Problem, ProblemNotice } from "./feedback";
 import { createTagField, TagInput } from "./tags";
 
@@ -103,17 +103,6 @@ export function AddRepositoryDialog(props: DialogProps) {
   const [fieldError, setFieldError] = createSignal("");
   const tags = createTagField();
 
-  // The picker lists branches of the remote typed so far, once a source is entered.
-  const branchTarget = (): BranchTarget => {
-    const typed = source().trim();
-    const remote = remoteName().trim();
-    if (!typed) return { key: "", reason: "Enter the remote URL or clone path first." };
-    return {
-      key: `source:${typed}\n${remote}`,
-      query: { source: typed, ...(remote ? { remote } : {}) },
-    };
-  };
-
   const confirm = () => {
     if (!tags.commit()) return document.getElementById("add-tags")?.focus();
     const control = [...source()].some(
@@ -184,7 +173,9 @@ export function AddRepositoryDialog(props: DialogProps) {
         label="Default base branch (optional)"
         value={baseBranch()}
         onChange={setBaseBranch}
-        target={branchTarget()}
+        query={
+          source().trim() ? { source: source().trim(), remote: optional(remoteName()) } : undefined
+        }
         hint="New workspaces start from this branch. Leave it on the remote default to follow the remote HEAD. A single workspace can still use another base."
       />
       <TagInput id="add-tags" label="Tags (optional)" field={tags} />
@@ -373,8 +364,8 @@ export function EditRepositoryDialog(props: DialogProps & { repo: Repository }) 
         label="Default base branch"
         value={baseBranch()}
         onChange={setBaseBranch}
-        target={{ key: `repo:${props.repo.handle}`, query: { handle: props.repo.handle } }}
-        saved={props.repo.baseBranch ?? null}
+        query={{ handle: props.repo.handle }}
+        saved={props.repo.baseBranch ?? undefined}
         hint="Choose “Use remote default” to follow the remote HEAD. A new base is checked on the remote when you save; tag changes never contact it."
       />
       <TagInput id="edit-tags" label="Tags" field={tags} />

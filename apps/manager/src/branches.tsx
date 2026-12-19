@@ -1,99 +1,70 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
-import { ApiError, api, type BranchListing, type BranchQuery } from "./api";
-import { Icon } from "./icons";
+import { ApiError, api, type BranchListing, type BranchQuery } from "./api.js";
+import { Icon } from "./icons.js";
 
-/** What the picker lists: a remote it can ask about, or why it cannot ask yet. */
-export type BranchTarget = { key: string; query: BranchQuery } | { key: ""; reason: string };
-
-/** At most this many matches render at once; typing narrows the rest. */
 const SHOWN = 50;
 
-type Listing = { key: string; data: BranchListing };
 type Option = { value: string; label: string; note?: string };
 
-/**
- * A searchable choice of the remote's real branches, plus "use remote default".
- *
- * Branches load only when the list is opened or refreshed, never per keystroke; typing filters
- * the loaded list locally. A result is shown only for the remote it was asked about, so a
- * changed source or a superseded request can never show stale branches. Any typed name is
- * still allowed: Outpost checks it against the remote when the change is saved.
- */
 export function BranchPicker(props: {
   id: string;
   label: string;
   value: string;
   onChange: (value: string) => void;
-  target: BranchTarget;
+  query?: BranchQuery;
   hint: string;
-  /** The saved default, marked in the list while editing. */
-  saved?: string | null;
+  saved?: string;
 }) {
-  const [listing, setListing] = createSignal<Listing>();
-  const [loading, setLoading] = createSignal(false);
+  const [listing, setListing] = createSignal<BranchListing>();
+  const [loading, setLoading] = createSignal<AbortController>();
   const [error, setError] = createSignal<{ text: string; retry: boolean }>();
   const [open, setOpen] = createSignal(false);
   const [active, setActive] = createSignal(0);
   /** True while the text is a search; false after a choice, so reopening shows every branch. */
   const [filtering, setFiltering] = createSignal(false);
   let input: HTMLInputElement | undefined;
-  let controller: AbortController | undefined;
-  let sequence = 0;
-
-  const current = () => {
-    const loaded = listing();
-    return loaded && loaded.key === props.target.key ? loaded.data : undefined;
-  };
-  // A different remote invalidates whatever was loaded or loading for the previous one.
+  // A listing belongs to the source and remote name that were visible when it was requested.
   createEffect(
     on(
-      () => props.target.key,
+      () => props.query,
       () => {
-        controller?.abort();
-        sequence++;
-        setLoading(false);
+        setListing(undefined);
         setError(undefined);
-      },
-      { defer: true }
+        onCleanup(() => {
+          loading()?.abort();
+          setLoading(undefined);
+        });
+      }
     )
   );
-  onCleanup(() => controller?.abort());
 
-  async function load(force = false) {
-    const target = props.target;
-    if (!("query" in target)) {
-      setError({ text: target.reason, retry: false });
+  async function load() {
+    if (!props.query) {
+      setError({ text: "Enter the remote URL or clone path first.", retry: false });
       return;
     }
-    if (!force && (current() || loading())) return;
-    controller?.abort();
     const request = new AbortController();
-    controller = request;
-    const mine = ++sequence;
-    setLoading(true);
+    setLoading(request);
     setError(undefined);
     try {
-      const data = await api.remoteBranches(target.query, request.signal);
-      if (mine !== sequence || target.key !== props.target.key) return;
-      setListing({ key: target.key, data });
+      const data = await api.remoteBranches(props.query, request.signal);
+      if (!request.signal.aborted) setListing(data);
     } catch (e) {
-      if (mine !== sequence || request.signal.aborted) return;
-      const code = e instanceof ApiError ? e.code : "";
-      setError({
-        text:
-          e instanceof ApiError
-            ? e.message
-            : "The manager did not answer. Check that it is still running, then retry.",
-        retry: code !== "invalid-input",
-      });
+      if (!request.signal.aborted)
+        setError({
+          text:
+            e instanceof ApiError
+              ? e.message
+              : "The manager did not answer. Check that it is still running, then retry.",
+          retry: !(e instanceof ApiError) || e.code !== "invalid-input",
+        });
     } finally {
-      if (mine === sequence) setLoading(false);
+      if (!request.signal.aborted) setLoading(undefined);
     }
   }
 
-  /** Loaded branches matching the typed text; every branch after a choice. */
   const matches = createMemo(() => {
-    const data = current();
+    const data = listing();
     if (!data) return [];
     const term = filtering() ? props.value.trim().toLocaleLowerCase() : "";
     return term
@@ -101,14 +72,12 @@ export function BranchPicker(props: {
       : data.branches;
   });
   const options = createMemo<Option[]>(() => {
-    const data = current();
-    const head = data?.head;
+    const head = listing()?.head;
     const fallback: Option = {
       value: "",
       label: "Use remote default",
       note: head ? `follows the remote HEAD, now ${head}` : "follows the remote HEAD",
     };
-    if (!data) return [fallback];
     const shown = matches()
       .slice(0, SHOWN)
       .map((branch) => {
@@ -119,13 +88,11 @@ export function BranchPicker(props: {
         return {
           value: branch,
           label: branch,
-          ...(notes.length ? { note: notes.join(", ") } : {}),
+          note: notes.join(", "),
         };
       });
     return [fallback, ...shown];
   });
-  const matchCount = () => matches().length;
-  /** The highlighted option, kept within the list as it narrows. */
   const highlighted = () => Math.min(active(), options().length - 1);
   const optionId = (index: number) => `${props.id}-option-${index}`;
 
@@ -135,7 +102,7 @@ export function BranchPicker(props: {
       setActive(Math.max(0, selected));
       setOpen(true);
     }
-    void load();
+    if (!listing() && !loading() && !error()) void load();
   }
   function choose(option: Option) {
     props.onChange(option.value);
@@ -154,7 +121,7 @@ export function BranchPicker(props: {
   }
 
   const typedUnknown = () => {
-    const data = current();
+    const data = listing();
     const value = props.value.trim();
     return !!data && !!value && !data.branches.includes(value);
   };
@@ -193,12 +160,10 @@ export function BranchPicker(props: {
               event.preventDefault();
               move(-1);
             } else if (event.key === "Enter") {
-              // Enter picks the highlighted branch; it never submits the dialog.
               event.preventDefault();
               const option = open() ? options()[highlighted()] : undefined;
               if (option) choose(option);
             } else if (event.key === "Escape" && open()) {
-              // Closes the list only, not the dialog around it.
               event.preventDefault();
               event.stopPropagation();
               setOpen(false);
@@ -226,8 +191,6 @@ export function BranchPicker(props: {
           <Icon name="chevron" size={14} />
         </button>
         <Show when={open()}>
-          {/* An overlay, so opening or closing it never moves the controls below. Pointer
-            presses keep focus in the text box, which owns the keyboard. */}
           <div class="branch-list" onPointerDown={(event) => event.preventDefault()}>
             <div id={`${props.id}-list`} role="listbox" aria-label="Remote branches">
               <For each={options()}>
@@ -262,15 +225,15 @@ export function BranchPicker(props: {
                   <span class="spinner" /> Loading branches…
                 </p>
               </Show>
-              <Show when={current() && matchCount() === 0}>
+              <Show when={listing() && matches().length === 0}>
                 <p class="branch-status">
                   No loaded branch matches. You can still save this name; it is checked on the
                   remote.
                 </p>
               </Show>
-              <Show when={matchCount() > SHOWN}>
+              <Show when={matches().length > SHOWN}>
                 <p class="branch-status">
-                  Showing {SHOWN} of {matchCount()}. Type to narrow the list.
+                  Showing {SHOWN} of {matches().length}. Type to narrow the list.
                 </p>
               </Show>
             </div>
@@ -285,7 +248,7 @@ export function BranchPicker(props: {
           when={error()}
           fallback={
             <Show
-              when={current()}
+              when={listing()}
               fallback={
                 <Show when={loading()}>
                   <span class="spinner" aria-hidden="true" /> Loading branches from the remote…
@@ -309,14 +272,9 @@ export function BranchPicker(props: {
         >
           {(problem) => <span class="field-error">{problem().text}</span>}
         </Show>
-        <Show when={"query" in props.target && (!error() || error()?.retry)}>
-          <button
-            type="button"
-            class="link-button"
-            disabled={loading()}
-            onClick={() => void load(true)}
-          >
-            {error() ? "Retry" : current() ? "Refresh branches" : "Load branches"}
+        <Show when={props.query && (!error() || error()?.retry)}>
+          <button type="button" class="link-button" disabled={!!loading()} onClick={load}>
+            {error() ? "Retry" : listing() ? "Refresh branches" : "Load branches"}
           </button>
         </Show>
       </div>
