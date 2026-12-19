@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { appendFileSync, cpSync, rmSync, statSync } from "node:fs";
 import { createServer, request } from "node:http";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, createServer as listen, type Socket } from "node:net";
 import { expect, it, vi } from "vitest";
 import {
   createRemote,
@@ -13,6 +13,7 @@ import {
   ok,
   path,
   pauseGit,
+  readFileSync,
   readJson,
   setupAfterEach,
   start,
@@ -59,28 +60,44 @@ it("answers discovery and rejects bad argv without starting a daemon", async () 
   expect(existsSync(home)).toBe(false);
 });
 
-it("serves simultaneous first commands from one surviving daemon", async () => {
+it("reports a failed start without logging the request or environment", async () => {
   useHome();
   const binary = otherBuild();
-  const results = await Promise.all(
-    Array.from({ length: 12 }, () => start(["list", "--json"], { binary }).result)
-  );
-  for (const result of results) {
-    expect(result.code, result.stderr).toBe(0);
-    expect(JSON.parse(result.stdout)).toEqual({
-      ok: true,
-      command: "list",
-      data: { workspaces: [] },
-    });
-  }
-  expect((await ok("daemon", "status")).port).toBe(daemon().port);
-  if (process.platform !== "win32") {
-    expect(statSync(record()).mode & 0o777).toBe(0o600);
-    expect(statSync(path.dirname(record())).mode & 0o777).toBe(0o700);
-    await wait(() => {
-      const processes = execFileSync("ps", ["-eo", "args="], { encoding: "utf8" }).split("\n");
-      expect(processes.filter((line) => line.endsWith(`${binary} daemon run`))).toHaveLength(1);
-    });
+  rmSync(path.join(path.dirname(binary), "ui"), { recursive: true });
+  process.env.TEST_PRIVATE = "private-value";
+  const result = await start(["status", "private-ticket", "--json"], { binary }).result;
+  const log = readFileSync(path.join(path.dirname(record()), "daemon.log"), "utf8");
+  expect(log).toContain("Could not load bundled UI");
+  expect(log).not.toContain("private-");
+  expect(JSON.parse(result.stderr).error).toMatchObject({
+    reason: "daemon-unavailable",
+    message: log.trim(),
+  });
+});
+
+it("serves simultaneous first commands and upgrades from one surviving daemon", async () => {
+  useHome();
+  for (const binary of [otherBuild(), otherBuild()]) {
+    const results = await Promise.all(
+      Array.from({ length: 12 }, () => start(["list", "--json"], { binary }).result)
+    );
+    for (const result of results) {
+      expect(result.code, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout)).toEqual({
+        ok: true,
+        command: "list",
+        data: { workspaces: [] },
+      });
+    }
+    expect((await ok("daemon", "status")).port).toBe(daemon().port);
+    if (process.platform !== "win32") {
+      expect(statSync(record()).mode & 0o777).toBe(0o600);
+      expect(statSync(path.dirname(record())).mode & 0o777).toBe(0o700);
+      await wait(() => {
+        const processes = execFileSync("ps", ["-eo", "args="], { encoding: "utf8" }).split("\n");
+        expect(processes.filter((line) => line.endsWith(`${binary} daemon run`))).toHaveLength(1);
+      });
+    }
   }
 }, 30000);
 
@@ -116,6 +133,41 @@ it("replaces a stale record without trusting its pid or disclosing credentials t
     server.close();
   }
 });
+
+it("recovers from a reused port unless a live process could still be serving it", async () => {
+  useHome();
+  const first = start(["daemon", "run"]);
+  await wait(() => expect(existsSync(record())).toBe(true));
+  const stale = daemon();
+  first.child.kill("SIGKILL");
+  await first.result;
+  const sockets = new Set<Socket>();
+  const foreign = listen((socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    socket.resume();
+  });
+  foreign.listen(stale.port, "127.0.0.1");
+  await once(foreign, "listening");
+  try {
+    await ok("list");
+    expect(daemon().instance).not.toBe(stale.instance);
+    await ok("daemon", "stop");
+    writeFileSync(record(), JSON.stringify({ ...stale, pid: process.pid }), { mode: 0o600 });
+    const contender = await start(["daemon", "run"]).result;
+    expect(contender.code).toBe(1);
+    expect(daemon().instance).toBe(stale.instance);
+    const retry = start(["list", "--json"]);
+    await wait(() => expect(sockets.size).toBe(1));
+    for (const socket of sockets) socket.destroy();
+    foreign.on("connection", (socket) => socket.end("Welcome!\r\n"));
+    expect((await retry.result).code).toBe(0);
+    expect(daemon().instance).not.toBe(stale.instance);
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    foreign.close();
+  }
+}, 15000);
 
 it("recovers after a crash and exits when its record disappears", async () => {
   useHome();
@@ -256,6 +308,7 @@ it("pins browser requests to this origin and pairs only one restricted session",
   expect((await post("list", { input: { extra: true } }, token)).status).toBe(400);
   expect((await post("status", { input: { ticket: "A", extra: true } }, token)).status).toBe(400);
   expect((await post("list", { input: {}, extra: true }, token)).status).toBe(400);
+  expect((await post("list", { input: "x".repeat(1024 * 1024) }, token)).status).toBe(413);
   const remote = createRemote("svc");
   const branches = await post("repo/branches", { input: { source: remote.url } }, token);
   expect(branches.reply.data).toEqual({ branches: ["main"], head: "main", truncated: false });

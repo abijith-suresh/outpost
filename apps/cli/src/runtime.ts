@@ -45,18 +45,26 @@ export function readPrivate(path: string) {
 export function readDaemon(): Daemon | undefined {
   const text = readPrivate(record);
   if (text === undefined) return;
-  const state = JSON.parse(text) as Daemon;
+  let state: Daemon;
+  const invalid = new Error(`Invalid daemon record. Inspect ${record} before starting Outpost.`);
+  try {
+    state = JSON.parse(text);
+  } catch {
+    // A JSON parse error can quote the token.
+    throw invalid;
+  }
   if (
     !state ||
     typeof state.instance !== "string" ||
     typeof state.build !== "string" ||
     !Number.isSafeInteger(state.pid) ||
+    state.pid < 1 ||
     !Number.isSafeInteger(state.port) ||
     state.port < 1 ||
     state.port > 65535 ||
     typeof state.token !== "string" ||
     !/^[a-f0-9]{64}$/.test(state.token)
   )
-    throw new Error("Invalid daemon.json. Inspect the file before starting Outpost.");
+    throw invalid;
   return state;
 }

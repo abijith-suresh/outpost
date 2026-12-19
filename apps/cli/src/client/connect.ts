@@ -2,7 +2,15 @@ import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { connect } from "../connection.js";
 import { failure } from "../protocol.js";
-import { buildId, home, log, privateDirectory, readDaemon, readPrivate } from "../runtime.js";
+import {
+  buildId,
+  home,
+  log,
+  privateDirectory,
+  readDaemon,
+  readPrivate,
+  record,
+} from "../runtime.js";
 
 /** One Windows command-line argument, quoted by the rules the C runtime parses. */
 function quoteWindowsArgument(value: string) {
@@ -72,26 +80,17 @@ function launch() {
 
 type Connection = NonNullable<Awaited<ReturnType<typeof connect>>>;
 
-async function post<T>(connection: Connection, path: string, body: unknown) {
-  const reply = await connection.post<T>(path, body).catch(() => {
-    throw failure("interrupted", "The daemon connection closed before the result arrived.");
-  });
-  if (!reply.ok) throw reply.error;
-  return reply.data;
-}
-
-async function current() {
-  const state = readDaemon();
-  if (!state) return;
-  const connection = await connect(state);
-  if (connection) return { state, connection };
+async function requestStop(connection: Connection) {
+  // Other clients can close the old listener between hello and stop. Observe the
+  // record to confirm shutdown even when the stop reply never reaches us.
+  if (!connection.stopping) await connection.post("daemon/stop", {}).catch(() => {});
 }
 
 export async function control(stop: boolean) {
   privateDirectory(false);
-  const running = await current();
-  if (!running) return { status: "stopped" };
-  const { state, connection } = running;
+  const state = readDaemon();
+  const connection = state && (await connect(state));
+  if (!connection) return { status: "stopped" };
   try {
     if (!stop)
       return {
@@ -99,7 +98,7 @@ export async function control(stop: boolean) {
         port: state.port,
         build: connection.build,
       };
-    if (!connection.stopping) await post(connection, "daemon/stop", {});
+    await requestStop(connection);
   } finally {
     connection.close();
   }
@@ -118,18 +117,33 @@ export async function call<T>(path: string, body: unknown): Promise<T> {
   let launched = false;
   let failed = false;
   let previousLog: string | undefined;
+  let detail = "Could not start a matching Outpost daemon in time.";
   do {
-    const running = await current();
-    if (running) {
-      const { connection } = running;
+    const state = readDaemon();
+    let connection: Connection | undefined;
+    try {
+      connection = state && (await connect(state));
+    } catch (error) {
+      detail = `Could not verify the recorded daemon: ${(error as Error).message}.`;
+      await delay(100);
+      continue;
+    }
+    if (connection) {
       try {
-        if (!connection.stopping) {
-          if (connection.build === build) return await post<T>(connection, path, body);
-          await post(connection, "daemon/stop", {});
+        if (connection.build !== build) await requestStop(connection);
+        else if (!connection.stopping) {
+          const reply = await connection.post<T>(path, body).catch(() => {
+            throw failure("interrupted", "The daemon connection closed before the result arrived.");
+          });
+          if (reply !== undefined) {
+            if (!reply.ok) throw reply.error;
+            return reply.data;
+          }
         }
       } finally {
         connection.close();
       }
+      detail = "The previous daemon is still stopping.";
       launched = false;
       await delay(50);
     } else {
@@ -145,18 +159,23 @@ export async function call<T>(path: string, body: unknown): Promise<T> {
         child.unref();
         launched = true;
       }
-      if (failed || readPrivate(log) !== previousLog) break;
+      const latest = readPrivate(log);
+      if (failed || latest !== previousLog)
+        throw failure(
+          "daemon-unavailable",
+          latest
+            ?.slice(previousLog?.length ?? 0)
+            .trim()
+            .split("\n")
+            .at(-1) || "Daemon start failed."
+        );
       await delay(10);
     }
   } while (Date.now() < deadline);
-  const detail = readPrivate(log)
-    ?.slice(previousLog?.length ?? 0)
-    .trim()
-    .split("\n")
-    .at(-1);
   throw failure(
     "daemon-unavailable",
-    detail || "Could not start a matching Outpost daemon in time."
+    detail,
+    `Retry after active work finishes. If no Outpost daemon is running, move ${record} aside and retry.`
   );
 }
 

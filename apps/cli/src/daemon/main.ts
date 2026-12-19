@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { appendFileSync, linkSync, lstatSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, linkSync, lstatSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { connect } from "../connection.js";
 import {
@@ -15,11 +15,17 @@ import {
 } from "../runtime.js";
 import { createServer } from "./server.js";
 
-function report(message: string) {
+function report(message: string, error?: unknown) {
   try {
     const info = lstatSync(log, { throwIfNoEntry: false });
     if (info && (!info.isFile() || info.nlink !== 1)) return;
-    appendFileSync(log, `${new Date().toISOString()} ${message}\n`, { mode: 0o600 });
+    // Error messages can contain arguments or secrets. Keep just the stack frames.
+    const frames = error instanceof Error && error.stack?.match(/^ +at .+$/gm);
+    appendFileSync(
+      log,
+      `${new Date().toISOString()} ${message}\n${frames ? frames.join("\n") + "\n" : ""}`,
+      { mode: 0o600 }
+    );
   } catch {
     // Diagnostics must not turn an operation failure into a daemon crash.
   }
@@ -33,7 +39,7 @@ async function publish(state: Daemon) {
       live.close();
       return false;
     }
-    if (readDaemon()?.instance === previous.instance) unlinkSync(record);
+    if (readDaemon()?.instance === previous.instance) rmSync(record, { force: true });
   }
   // A hard link exposes only complete records, and only to one winner.
   const staged = `${record}.${state.instance}`;
@@ -51,6 +57,7 @@ async function publish(state: Daemon) {
 
 export async function run(port: number) {
   privateDirectory(true);
+  process.on("uncaughtExceptionMonitor", (error) => report("Uncaught exception.", error));
   const state = {
     instance: randomUUID(),
     port,
@@ -69,6 +76,7 @@ export async function run(port: number) {
     const closed = once(server, "close");
     try {
       if (!(await publish(state))) return;
+      stage = "shut down the daemon";
       const ownsRecord = () => readDaemon()?.instance === state.instance;
       const monitor = setInterval(() => {
         try {

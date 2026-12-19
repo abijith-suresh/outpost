@@ -11,7 +11,8 @@ function exchange(
   post?: { token: string; body: unknown }
 ) {
   const { request } = process.getBuiltinModule("node:http");
-  return new Promise<string>((resolve, reject) => {
+  return new Promise<{ status?: number; text: string }>((resolve, reject) => {
+    if (path === "daemon/stop") socket.setTimeout(2000, () => socket.destroy());
     const outgoing = request(
       {
         host,
@@ -36,7 +37,7 @@ function exchange(
           if (!post && text.length > 4096) response.destroy(new Error("Oversized hello"));
         });
         response.once("error", reject);
-        response.once("end", () => resolve(text));
+        response.once("end", () => resolve({ status: response.statusCode, text }));
       }
     );
     outgoing.once("error", reject);
@@ -45,12 +46,18 @@ function exchange(
 }
 
 export async function connect(state: Daemon) {
+  // A missing process proves absence. An existing PID could belong to anyone.
+  try {
+    process.kill(state.pid, 0);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") return;
+  }
   const nonce = secret();
   const socket = process.getBuiltinModule("node:net").connect(state.port, host);
   const close = () => socket.destroy();
   const timeout = setTimeout(() => socket.destroy(new Error("Daemon did not answer")), 2000);
   try {
-    const text = await exchange(socket, state.port, `hello?nonce=${nonce}`);
+    const { text } = await exchange(socket, state.port, `hello?nonce=${nonce}`);
     let hello: Hello | undefined;
     try {
       hello = JSON.parse(text);
@@ -64,15 +71,20 @@ export async function connect(state: Daemon) {
     return {
       ...hello,
       close,
-      async post<T>(path: string, body: unknown): Promise<Reply<T>> {
-        const reply = await exchange(socket, state.port, path, { token: state.token, body });
-        return JSON.parse(reply);
+      async post<T>(path: string, body: unknown): Promise<Reply<T> | undefined> {
+        const { status, text } = await exchange(socket, state.port, path, {
+          token: state.token,
+          body,
+        });
+        // A stop between hello and POST returns 409 before admitting the operation.
+        if (status !== 409) return JSON.parse(text);
       },
     };
   } catch (error) {
     close();
     // Timeouts and resets can be transient. Never evict a busy daemon on that evidence.
-    if ((error as NodeJS.ErrnoException).code !== "ECONNREFUSED") throw error;
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "ECONNREFUSED" && !code?.startsWith("HPE_")) throw error;
   } finally {
     clearTimeout(timeout);
   }

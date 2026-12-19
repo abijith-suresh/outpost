@@ -47,14 +47,17 @@ class Refusal extends Error {
   }
 }
 
+const maxBody = 1024 * 1024;
+
 async function readBody(request: IncomingMessage) {
   if (!/^application\/json(?:;\s*charset=utf-8)?$/i.test(request.headers["content-type"] ?? ""))
     throw new Refusal(415, "Expected JSON.");
   const chunks: Buffer[] = [];
   let length = 0;
-  for await (const chunk of request) {
+  // Leave the transport open long enough to send a 413, including for chunked uploads.
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     length += chunk.length;
-    if (length > 1024 * 1024) throw new Refusal(413, "Request too large.");
+    if (length > maxBody) throw new Refusal(413, "Request too large.");
     chunks.push(chunk);
   }
   try {
@@ -67,7 +70,7 @@ async function readBody(request: IncomingMessage) {
   throw new Refusal(400, "Expected a JSON object.");
 }
 
-export function createServer(state: Daemon, report: (message: string) => void) {
+export function createServer(state: Daemon, report: (message: string, error: unknown) => void) {
   const assets = loadUi();
   const browser = new BrowserSession();
   let stopping = false;
@@ -96,6 +99,7 @@ export function createServer(state: Daemon, report: (message: string) => void) {
         if (!response.writableFinished) abort.abort();
       });
       let heartbeat: NodeJS.Timeout | undefined;
+      let operationName = "request";
       try {
         for (const [name, value] of Object.entries(SECURITY_HEADERS))
           response.setHeader(name, value);
@@ -147,17 +151,19 @@ export function createServer(state: Daemon, report: (message: string) => void) {
         }
         const operation = prepare(path, body);
         if (!operation) throw new Refusal(400, "Unknown operation or invalid input.");
+        operationName = path.replaceAll("/", " ");
         if (abort.signal.aborted) return;
         response.flushHeaders();
         heartbeat = setInterval(() => response.write("\n"), 10_000);
         json(await operation(abort.signal));
       } catch (error) {
         if (abort.signal.aborted) return;
+        request.resume();
         const refusal =
           error instanceof Refusal
             ? error
             : new Refusal(500, "Operation failed.", "operation-failed");
-        if (refusal.status === 500) report("Unexpected operation failure.");
+        if (refusal.status === 500) report(`Unexpected failure in ${operationName}.`, error);
         if (!response.headersSent) response.statusCode = refusal.status;
         json({ ok: false, error: failure(refusal.reason, refusal.message) });
       } finally {
@@ -166,6 +172,6 @@ export function createServer(state: Daemon, report: (message: string) => void) {
       }
     }
   );
-  rest();
+  server.once("listening", rest);
   return { server, stop };
 }
