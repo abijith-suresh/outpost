@@ -13,7 +13,12 @@ Decide from the JSON `reason`, never from message text. Messages and
 | `repo-exists` | The id or URL is already registered, or a kept store for that id points at a different URL. Reuse the registered id or pass a different `--id`. |
 | `ambiguous-remote` | The clone has several remotes. Ask which one and pass `--remote <name>`. |
 | `repo-in-use` | Remove the tickets that use the repository, then unregister it. |
-| `dirty-worktree` | Show the user the reported files. Discard only with their approval, using `remove --force`. |
+| `repo-missing` | Run `outpost repo list --json` and check the repository id. |
+| `workspace-missing` | Run `outpost list --json` to find the recorded ticket. |
+| `invalid-arguments` | Check `outpost help <command>` and correct the arguments. |
+| `daemon-unavailable` | Let active work finish, check `outpost daemon status` and follow the reported action. Never kill a process based on its recorded PID. |
+| `interrupted` | The connection closed before the result arrived. Check `outpost status <ticket> --json` or `outpost list --json` before retrying. |
+| `unauthorized` | Run `outpost ui` for a new private pairing link. |
 | `unsupported-state` | Data from an earlier Outpost release. See below. |
 | `invalid-state` | A record is malformed, or the ticket folder is a link or lies outside its root. Outpost touches nothing. Run `outpost doctor --json` and inspect the reported paths. Do not edit Outpost files by hand to clear it. |
 | `operation-failed` | Read the message and run `outpost status`. Outpost does not repair state automatically. |
@@ -81,42 +86,6 @@ path or branch there is its own, so it never adopts or deletes them. Inspect wit
 Remove what is unwanted with Git, or move it aside. Then
 `outpost remove <ticket> --json` drops the member once neither exists. A crash can
 also leave the home lock behind; see `lock-held`.
-
-## Updates refused or failed
-
-`update` returns its outcome as data: a refused or failed update has
-`ok: false`, exit 1 and a `code` in `data` (`--check` exits 0 unless the
-lookup failed, and a failed skill refresh after a successful update is a
-warning with exit 0). It changes nothing beyond what the code says, and
-`data.managerStopped` says whether the manager UI was stopped.
-
-- `no-stable-release`: the channel target is a placeholder (`0.0.0` or
-  `0.0.0-...`); no usable release exists on that channel yet.
-- `downgrade`: the target is older than the installed version and no
-  explicit `--channel` asked for it. Run `outpost update --check --json` to
-  see the versions, or pass `--channel dev|stable` to switch deliberately.
-- `unsupported-install`: this binary is not a global npm install (npx, a local
-  checkout, pnpm, bun or yarn). Install the exact version instead:
-  `npm install -g @abijith-suresh/outpost@<data.to>`. Never use sudo.
-- `update-check-failed`: the registry lookup failed. Check the network and
-  npm configuration, then retry.
-- `manager-stop-failed`: the manager UI could not be stopped cleanly (it is
-  still finishing an active action, or did not answer). Nothing was
-  installed. Run `outpost ui stop`, then run update again.
-- `install-failed`: npm did not install the target. The message says whether
-  the UI was stopped (and restarted when the previous binary still answers).
-  Recovery: `npm install -g @abijith-suresh/outpost@<data.reportedVersion>`
-  (the version the entry actually reports; fall back to `<data.from>`).
-- `verify-failed`: the new files landed (`updated: true`) but the installed
-  binary did not report the target version. Recovery:
-  `npm install -g @abijith-suresh/outpost@<data.to>`.
-- `skill-refresh-failed`: the CLI updated but the agent skill did not; the
-  update itself succeeded. Run `outpost skill install --json`.
-
-The first-run skill prompt is skipped for agents and scripts. In a human
-terminal it appears once after a successful command; declining stores the
-choice, but a timed-out or unanswered prompt stores nothing and may be
-offered again on a later run. `OUTPOST_NO_SKILL_PROMPT=1` suppresses it.
 
 ## Data from earlier releases
 
