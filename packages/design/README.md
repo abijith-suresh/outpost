@@ -7,4 +7,4 @@ Private workspace package with the design tokens and fonts shared by `apps/websi
 @import "@outpost/design/tokens.css";
 ```
 
-Fonts are woff2 only, because the manager's packaged asset allow-list accepts no other font format. IBM Plex and Instrument Serif are under the SIL Open Font License; see `fonts/`.
+The daemon serves WOFF2 fonts. See [fonts/](fonts) for the SIL Open Font Licenses for IBM Plex and Instrument Serif.
