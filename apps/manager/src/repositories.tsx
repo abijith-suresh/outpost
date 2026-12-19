@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import type { Repository } from "../../cli/src/protocol.js";
 import { AddRepositoryDialog, Dialog, EditRepositoryDialog } from "./dialogs.js";
 import { copy, ListNotice } from "./feedback.js";
@@ -49,6 +49,10 @@ export function RepositoriesView(props: { active: boolean }) {
   function Row(row: { repo: Repository }) {
     const r = row.repo;
     let toggle!: HTMLButtonElement;
+    onCleanup(() => {
+      if (toggle.closest(".row")?.contains(document.activeElement))
+        document.querySelector("main")?.focus();
+    });
     function open(kind: "edit" | "unregister") {
       if (toggle.getClientRects().length) toggle.focus();
       setActions("");
