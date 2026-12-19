@@ -140,7 +140,8 @@ export function createServer(state: Daemon, report: (message: string) => void) {
         }
         if (path === "daemon/link" || path === "daemon/stop") {
           if (Object.keys(body).length) throw new Refusal(400, "Expected an empty object.");
-          if (path === "daemon/link") return success(browser.issue());
+          if (path === "daemon/link")
+            return success(`http://${authority}/#pair=${browser.issue()}`);
           stop();
           return success(null);
         }
