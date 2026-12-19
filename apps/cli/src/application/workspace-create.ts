@@ -12,7 +12,7 @@ import { validateWindowsWorktreePlan } from "../windows-git-path.js";
 import { renderAgentsMarkdown, writeAgents } from "../workspace-agents.js";
 import {
   deleteManifest,
-  listManifests,
+  listTickets,
   MANIFEST_VERSION,
   type Manifest,
   type Member,
@@ -81,14 +81,14 @@ export function createWorkspace(input: Input<"create">) {
     }
     const { home, config } = state;
     const repos = yield* selectRepositories(state, input);
-    const existing = (yield* listManifests(home)).find(
-      (entry) => entry.ticket.toLowerCase() === ticket.toLowerCase()
+    const existing = (yield* listTickets(home)).find(
+      (name) => name.toLowerCase() === ticket.toLowerCase()
     );
     if (existing)
       return yield* Effect.fail(
         outpostError(
           "workspace-exists",
-          `Ticket ${existing.ticket} already has a workspace. Run outpost status ${existing.ticket}.`
+          `Ticket ${existing} already has a workspace. Run outpost status ${existing}.`
         )
       );
     const location = { root: config.worktreesRoot, ticket };
@@ -179,9 +179,7 @@ export function createWorkspace(input: Input<"create">) {
           )
         )
       );
-    yield* writeManifest(home, manifest).pipe(
-      Effect.onError(() => removeEmptyDirectory(folder).pipe(Effect.ignore))
-    );
+    yield* writeManifest(home, manifest).pipe(Effect.onError(() => removeEmptyDirectory(folder)));
     yield* Effect.gen(function* () {
       for (const [i, { store, path }] of plans.entries()) {
         const member = recorded[i];
@@ -235,7 +233,7 @@ function rollback(state: State, manifest: Manifest, folder: string) {
     if (remaining.length) yield* writeManifest(state.home, { ...manifest, members: remaining });
     else {
       yield* deleteManifest(state.home, manifest.ticket);
-      yield* removeEmptyDirectory(folder).pipe(Effect.ignore);
+      yield* removeEmptyDirectory(folder);
     }
   });
 }

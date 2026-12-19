@@ -263,7 +263,7 @@ export function removeWorkspace({ ticket, discard, dryRun, force, offline }: Inp
       const current = yield* inspectAgents(path);
       if (current === "generated" || (current === "modified" && force && agents === "modified"))
         yield* fs.remove(yield* agentsPath(path), { force: true });
-      yield* removeEmptyDirectory(path).pipe(Effect.ignore);
+      yield* removeEmptyDirectory(path);
       if (yield* fs.exists(path))
         result.leftovers = (yield* fs.readDirectory(path)).sort().slice(0, 20);
     }

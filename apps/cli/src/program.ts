@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Schema from "effect/Schema";
 import { runDoctor } from "./application/doctor.js";
 import {
   addRepository,
@@ -29,6 +30,7 @@ import { domainDetails, type ErrorDetails, formatFailure, reasonDetails } from "
 import { WARM_RUNTIME_ENV } from "./manager/runtime.js";
 import { asOutpostError, outpostError } from "./outpost-error.js";
 import { printCommandOutput } from "./renderer.js";
+import { ResultSchemas } from "./result-schemas.js";
 import type { CliErrorCode, CommandOutput } from "./types.js";
 
 type Services = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner;
@@ -104,7 +106,11 @@ const ROUTES: Record<string, Route> = {
     command("status", workspaceStatus({ ticket: arg(input, "ticket") }), (data) =>
       data.ready ? 0 : 1
     ),
-  list: () => command("list", listWorkspaces()),
+  list: () =>
+    command(
+      "list",
+      listWorkspaces({}).pipe(Effect.map(Schema.decodeUnknownSync(ResultSchemas.list)))
+    ),
   remove: (input) =>
     command(
       "remove",
@@ -197,7 +203,7 @@ const ROUTES: Record<string, Route> = {
       "guidance clear",
       setGuidance({ text: "" }).pipe(Effect.map((data) => ({ ...data, extraInstructions: "" })))
     ),
-  doctor: () => command("doctor", runDoctor(), (data) => (data.status === "ok" ? 0 : 1)),
+  doctor: () => command("doctor", runDoctor({}), (data) => (data.status === "ok" ? 0 : 1)),
   docs: (input) => runDocs(input.arguments.topic?.[0]),
   "skill show": () => runSkillShow(),
   "skill path": () => runSkillPath(),
