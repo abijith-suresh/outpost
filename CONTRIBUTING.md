@@ -29,8 +29,7 @@ under [apps/cli/src](apps/cli/src).
    out of the client. [client/cli.ts](apps/cli/src/client/cli.ts) handles JSON and exits.
 3. Register the input schema, mutation flag and handler in
    [daemon/operations.ts](apps/cli/src/daemon/operations.ts). Put domain logic in
-   [application/](apps/cli/src/application) and the Git, store, config and manifest
-   modules beside it. Only the daemon runs this logic.
+   [domain/](apps/cli/src/domain). Only the daemon runs it.
 
 Test through the CLI or HTTP with a real daemon and Git. Update the
 [skill](apps/cli/skills/outpost/SKILL.md) if the workflow changes. Run
@@ -55,7 +54,7 @@ A lock prevents concurrent local checks from interfering. Set
 
 On native Windows, test accepted and refused paths, including spaces,
 Unicode and junctions. Check both literal and canonical paths against
-[Git path limits](apps/cli/src/windows-git-path.ts). Run smoke tests in
+[Git path limits](apps/cli/src/domain/windows-git-path.ts). Run smoke tests in
 PowerShell with `npm.cmd` if script shims are blocked.
 
 ## Pull requests and releases
