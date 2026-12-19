@@ -1,7 +1,6 @@
 import * as Effect from "effect/Effect";
-import * as ChildProcess from "effect/process/ChildProcess";
 import { commandResult, gitCommand } from "./child-process.js";
-import type { ErrorReason } from "./error-reasons.js";
+import { COMMIT_HASH } from "./names.js";
 import { outpostError } from "./outpost-error.js";
 import type { Changes } from "./protocol.js";
 
@@ -13,18 +12,7 @@ type GitOptions = {
 
 /** Runs system Git in `cwd`. Nonzero exits are returned, never thrown. */
 export function gitResult(cwd: string, args: ReadonlyArray<string>, options: GitOptions = {}) {
-  const base = gitCommand("-C", cwd, ...args);
-  const command =
-    options.env && base._tag === "StandardCommand"
-      ? ChildProcess.make(base.command, base.args, {
-          ...base.options,
-          env: { ...base.options.env, ...options.env },
-        })
-      : base;
-  return commandResult(
-    command,
-    options.maxOutputBytes === undefined ? {} : { maxOutputBytes: options.maxOutputBytes }
-  ).pipe(
+  return commandResult(gitCommand("-C", cwd, ...args), options).pipe(
     Effect.map((result) => ({
       exitCode: Number(result.exitCode),
       stdout: result.stdout.text,
@@ -41,33 +29,41 @@ export function gitResult(cwd: string, args: ReadonlyArray<string>, options: Git
 export function git(
   cwd: string,
   args: ReadonlyArray<string>,
-  reason: ErrorReason = "operation-failed",
+  reason: Parameters<typeof outpostError>[0] = "operation-failed",
   options: GitOptions = {}
 ) {
-  return gitResult(cwd, args, options).pipe(
-    Effect.flatMap((result) =>
-      result.exitCode !== 0
-        ? Effect.fail(
-            outpostError(
-              reason,
-              `git ${args.join(" ")} failed: ${result.stderr || `exit ${result.exitCode}`}`
-            )
-          )
-        : result.stdoutTruncated
-          ? Effect.fail(outpostError("operation-failed", `git ${args[0]} output was too large.`))
-          : Effect.succeed(result.stdout)
-    )
-  );
+  return Effect.gen(function* () {
+    const result = yield* gitResult(cwd, args, options);
+    if (result.exitCode !== 0)
+      return yield* Effect.fail(
+        outpostError(
+          reason,
+          `git ${args.join(" ")} failed: ${result.stderr || `exit ${result.exitCode}`}`
+        )
+      );
+    if (result.stdoutTruncated)
+      return yield* Effect.fail(
+        outpostError("operation-failed", `git ${args[0]} output was too large.`)
+      );
+    return result.stdout;
+  });
 }
 
 export function resolveCommit(repo: string, ref: string) {
-  return gitResult(repo, [
-    "rev-parse",
-    "--verify",
-    "--quiet",
-    "--end-of-options",
-    `${ref}^{commit}`,
-  ]).pipe(Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : null)));
+  return Effect.gen(function* () {
+    const result = yield* gitResult(repo, [
+      "rev-parse",
+      "--verify",
+      "--quiet",
+      "--end-of-options",
+      `${ref}^{commit}`,
+    ]);
+    if (result.exitCode === 1) return null;
+    const commit = result.stdout.trim();
+    if (result.exitCode !== 0 || result.stdoutTruncated || !COMMIT_HASH.test(commit))
+      return yield* Effect.fail(outpostError("invalid-state", `Cannot resolve ${ref} in ${repo}.`));
+    return commit;
+  });
 }
 
 /**
@@ -87,7 +83,8 @@ export function deleteBranchAt(repo: string, branch: string, tip: string) {
 }
 
 export function listWorktrees(store: string) {
-  return git(store, ["worktree", "list", "--porcelain", "-z"], "invalid-state", {
+  // Registration and locks must come from the same bare directory as the ownership proof.
+  return git(store, ["--git-dir=.", "worktree", "list", "--porcelain", "-z"], "invalid-state", {
     maxOutputBytes: 8 * 1024 * 1024,
   }).pipe(
     Effect.map((output) =>
@@ -111,7 +108,7 @@ export function listWorktrees(store: string) {
 
 /**
  * One porcelain status call. Options are explicit so user configuration cannot hide
- * untracked, ignored or submodule changes. Normal Git index refreshes may occur.
+ * untracked, ignored or submodule changes. Avoid index refresh writes during inspection.
  */
 export function readWorktreeStatus(worktree: string) {
   return git(
@@ -126,7 +123,7 @@ export function readWorktreeStatus(worktree: string) {
       "--ignore-submodules=none",
     ],
     "invalid-state",
-    { maxOutputBytes: 16 * 1024 * 1024 }
+    { maxOutputBytes: 16 * 1024 * 1024, env: { GIT_OPTIONAL_LOCKS: "0" } }
   ).pipe(
     Effect.map((output) => {
       const changes: Changes = { staged: 0, unstaged: 0, untracked: 0, conflicted: 0, ignored: 0 };
