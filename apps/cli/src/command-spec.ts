@@ -252,68 +252,6 @@ export const ALL_COMMANDS: readonly CommandSpec[] = [
   },
   {
     ...cold,
-    path: ["docs"],
-    description: "Read bundled offline guidance",
-    arguments: [argument("topic", "overview, commands, recovery or schemas", false)],
-  },
-  {
-    ...cold,
-    path: ["skill", "show"],
-    description: "Read the bundled Outpost agent skill",
-  },
-  {
-    ...cold,
-    path: ["skill", "path"],
-    description: "Locate installed skill, reference, man and schema assets",
-  },
-  {
-    ...cold,
-    path: ["skill", "export"],
-    description: "Copy the skill to a new outpost folder in a directory, without overwriting",
-    arguments: [argument("directory", "Parent directory for a new outpost skill folder")],
-    mutation: true,
-    sideEffects: ["exported-guidance"],
-  },
-  {
-    ...cold,
-    path: ["skill", "install"],
-    description: "Install the bundled agent skill for the agents you pick",
-    mutation: true,
-    network: "fetch",
-    sideEffects: ["configuration", "user-agent-skill"],
-  },
-  {
-    ...cold,
-    path: ["skill", "remove"],
-    description: "Remove the installed agent skill for the agents you picked",
-    mutation: true,
-    network: "fetch",
-    sideEffects: ["configuration", "user-agent-skill"],
-  },
-  {
-    ...cold,
-    path: ["skill", "status"],
-    description: "Report whether the agent skill is installed and the stored choice",
-  },
-  {
-    ...cold,
-    path: ["update"],
-    failure: "INVALID_ARGUMENT",
-    description: "Update the global npm installation, stopping the manager UI first",
-    options: [
-      valued(
-        "--channel",
-        "channel",
-        "Update channel (default: inferred from the installed version)"
-      ),
-      option("--check", "Only report the available update; change nothing"),
-    ],
-    mutation: true,
-    network: "fetch",
-    sideEffects: ["stops-loopback-manager", "global-package"],
-  },
-  {
-    ...cold,
     path: ["describe"],
     failure: "INVALID_ARGUMENT",
     description: "Show machine-readable command specifications",

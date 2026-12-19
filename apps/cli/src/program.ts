@@ -22,9 +22,6 @@ import {
   type ParsedCommandInput,
   parseCommandInput,
 } from "./command-spec.js";
-import { runDocs, runSkillExport, runSkillPath, runSkillShow } from "./commands/guidance.js";
-import { installSkill, removeSkill, skillStatus } from "./commands/skill.js";
-import { runUpdate, updateExitCode } from "./commands/update.js";
 import { domainDetails, type ErrorDetails, formatFailure, reasonDetails } from "./error-reasons.js";
 import { WARM_RUNTIME_ENV } from "./manager/runtime.js";
 import { asOutpostError } from "./outpost-error.js";
@@ -145,30 +142,6 @@ const ROUTES: Record<string, Route> = {
   "guidance set": (input) => command("guidance set", setGuidance(arg(input, "file"))),
   "guidance clear": () => command("guidance clear", setGuidance(undefined)),
   doctor: () => command("doctor", runDoctor(), (data) => (data.status === "ok" ? 0 : 1)),
-  docs: (input) => runDocs(input.arguments.topic?.[0]),
-  "skill show": () => runSkillShow(),
-  "skill path": () => runSkillPath(),
-  "skill export": (input) => runSkillExport(arg(input, "directory")),
-  "skill install": (_input, context) =>
-    command("skill install", installSkill(context.version, { asJson: context.asJson })),
-  "skill remove": (_input, context) => command("skill remove", removeSkill(context.version)),
-  "skill status": (_input, context) => command("skill status", skillStatus(context.version)),
-  update: (input, context) =>
-    runUpdate({
-      version: context.version,
-      channel: value(input, "--channel"),
-      check: flag(input, "--check"),
-      asJson: context.asJson,
-    }).pipe(
-      Effect.map(
-        (data) =>
-          ({
-            command: "update",
-            data,
-            exitCode: updateExitCode(data),
-          }) as CommandOutput<"update">
-      )
-    ),
 };
 
 function printError(

@@ -1,7 +1,6 @@
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import type { CommandOutput } from "./types.js";
-import { compareVersions } from "./version.js";
 
 function jsonEnvelope(output: CommandOutput): string {
   const exitCode = output.exitCode ?? 0;
@@ -114,91 +113,7 @@ function renderText(output: CommandOutput): string[] {
     case "guidance clear":
       return [`Extra instructions for future workspaces: ${output.data.bytes} bytes`];
     case "guidance preview":
-    case "docs":
-    case "skill show":
       return [output.data.content];
-    case "skill path":
-      return Object.entries(output.data).map(([key, value]) => `${key}: ${value}`);
-    case "skill export":
-      return [`Exported ${output.data.files.length} skill files to ${output.data.skillPath}`];
-    case "skill install":
-      return [
-        output.data.installed
-          ? `Installed the outpost agent skill (${output.data.installedVersion ?? output.data.cliVersion}).`
-          : "Installed the outpost agent skill for the picked agents; no canonical copy landed in ~/.agents/skills.",
-      ];
-    case "skill remove":
-      return ["Removed the outpost agent skill."];
-    case "skill status":
-      return [
-        `agent skill: ${output.data.installed ? "installed" : "not installed"}`,
-        `installedVersion: ${output.data.installedVersion ?? "none"}`,
-        `cliVersion: ${output.data.cliVersion}`,
-        `choice: ${output.data.choice ?? "none"}`,
-        `agents: ${output.data.agents.length > 0 ? output.data.agents.join(", ") : "none"}`,
-        `matchesBundled: ${output.data.matchesBundled ? "yes" : "no"}`,
-      ];
-    case "update": {
-      const { data } = output;
-      const method =
-        data.installMethod === "global-npm"
-          ? "global npm install"
-          : data.installMethod === "unsupported"
-            ? "unsupported install method"
-            : "unknown install method";
-      const stoppedNote = data.managerStopped ? " The Outpost UI was stopped." : "";
-      if (data.check && data.code !== "update-check-failed") {
-        const headline =
-          data.updateAvailable && data.to !== null && compareVersions(data.to, data.from) < 0
-            ? `Channel switch available: outpost ${data.from} → ${data.to} (${data.channel} channel, ${method}).`
-            : data.updateAvailable
-              ? `Update available: outpost ${data.from} → ${data.to} (${data.channel} channel, ${method}).`
-              : `No update available: outpost ${data.from} (${data.channel} channel, ${method}).`;
-        const note = data.code
-          ? [`An actual update would currently be refused (${data.code}).`]
-          : [];
-        return [headline, ...note];
-      }
-      if (data.code === "unsupported-install")
-        return [
-          `This outpost is not a global npm installation, so it cannot update itself. Run: npm install -g @abijith-suresh/outpost@${data.to ?? "latest"}`,
-        ];
-      if (data.code === "no-stable-release")
-        return [
-          `Update refused: ${data.to ?? `the ${data.channel} channel`} is a placeholder with no usable release (installed ${data.from}). Nothing was changed.`,
-        ];
-      if (data.code === "downgrade")
-        return [
-          `Update refused: ${data.to} is older than the installed ${data.from} on the ${data.channel} channel. Pass --channel ${data.channel} to downgrade explicitly, or leave the channel inferred. Nothing was changed.`,
-        ];
-      if (data.code === "update-check-failed")
-        return [`Could not check the ${data.channel} channel for updates. Nothing was changed.`];
-      if (data.code === "manager-stop-failed")
-        return [
-          "Could not stop the Outpost UI cleanly, so nothing was updated. Run outpost ui stop, then run update again.",
-        ];
-      if (data.code === "install-failed")
-        return [
-          `npm install of outpost ${data.to ?? ""} failed.${stoppedNote} Recovery command: npm install -g @abijith-suresh/outpost@${data.reportedVersion ?? data.from}`,
-        ];
-      if (data.code === "verify-failed")
-        return [
-          `Installed outpost ${data.to ?? ""} but verification failed; the files were updated.${stoppedNote} Recovery command: npm install -g @abijith-suresh/outpost@${data.to ?? data.from}`,
-        ];
-      if (data.code === "skill-refresh-failed")
-        return [
-          `Updated outpost ${data.from} → ${data.to} (${data.channel} channel), but the agent skill could not be refreshed. Run outpost skill install.`,
-        ];
-      if (data.updated)
-        return [
-          `Updated outpost ${data.from} → ${data.to} (${data.channel} channel)${data.skillRefreshed ? "; agent skill refreshed" : ""}.`,
-        ];
-      if (data.to !== null && data.to === data.from)
-        return [`outpost ${data.from} is up to date on the ${data.channel} channel.`];
-      return [
-        `Update available: outpost ${data.from} → ${data.to} (${data.channel} channel). Run outpost update to install it.`,
-      ];
-    }
     case "doctor":
       return [
         `outpost doctor: ${output.data.status}`,

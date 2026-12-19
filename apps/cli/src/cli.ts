@@ -2,7 +2,6 @@
 import process from "node:process";
 import { runEarly } from "./entry.js";
 import { WARM_RUNTIME_ENV } from "./manager/runtime.js";
-import { shouldOfferSkill } from "./skill-prompt.js";
 import { CLI_VERSION } from "./version.js";
 
 delete process.env[WARM_RUNTIME_ENV];
@@ -17,11 +16,5 @@ else {
     runMain(argv, CLI_VERSION);
   } else {
     process.exitCode = warmExit;
-    // The prompt reads this terminal, so the client offers it; the gate keeps agents' warm
-    // calls from loading the runtime just to decide not to.
-    if (warmExit === 0 && shouldOfferSkill(argv)) {
-      const { promptForSkill } = await import("./runtime.js");
-      await promptForSkill(CLI_VERSION);
-    }
   }
 }

@@ -5,7 +5,6 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { invocation } from "./application/context.js";
 import { selectedHome } from "./home.js";
-import { acquireHomeLock } from "./mutation-lock.js";
 import {
   AbsolutePathSchema,
   BranchNameSchema,
@@ -21,20 +20,6 @@ export const REGISTRY_VERSION = 5;
 
 const TAG_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const absolutePath = AbsolutePathSchema;
-
-/**
- * Agent skill preference, kept in a separate `preferences.json` (never in the
- * versioned config) so older CLIs sharing this home are unaffected by it.
- */
-const SkillPreferenceSchema = Schema.Struct({
-  choice: Schema.Literals(["installed", "declined"]),
-  /** CLI version the choice was made with. */
-  version: Schema.String,
-  at: Schema.String,
-  /** Agent ids the user picked in the Skills CLI picker, when known. */
-  agents: Schema.optional(Schema.Array(Schema.String)),
-});
-export type SkillPreference = typeof SkillPreferenceSchema.Type;
 
 export const ConfigSchema = Schema.Struct({
   version: Schema.Literal(CONFIG_VERSION),
@@ -249,55 +234,6 @@ export function writeRegistry(state: State, registry: Registry) {
     const fs = yield* FileSystem.FileSystem;
     yield* fs.makeDirectory(state.home, { recursive: true });
     yield* writeJsonFileAtomic(state.paths.registryFile, registry);
-  }).pipe(Effect.mapError(asOutpostError("operation-failed")));
-}
-
-export const PREFERENCES_FILE = "preferences.json";
-
-const decodePreferences = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ skill: SkillPreferenceSchema }))
-);
-
-/**
- * The stored agent skill preference from `preferences.json`, or null when the
- * user has never been asked. Read tolerantly: a missing or malformed file is
- * simply "no preference", and never touches the versioned config/registry.
- */
-export function readSkillPreference(home?: string) {
-  return Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const selected = home ?? (yield* resolveOutpostHome());
-    const text = yield* fs.readFileString(path.join(selected, PREFERENCES_FILE));
-    return Option.match(decodePreferences(text), {
-      onNone: () => null,
-      onSome: (file) => file.skill,
-    });
-  }).pipe(Effect.orElseSucceed(() => null));
-}
-
-export function writeSkillPreference(
-  choice: SkillPreference["choice"],
-  version: string,
-  agents: readonly string[] = [],
-  home?: string
-) {
-  return Effect.gen(function* () {
-    const path = yield* Path.Path;
-    const selected = home ?? (yield* resolveOutpostHome());
-    return yield* Effect.scoped(
-      Effect.gen(function* () {
-        yield* acquireHomeLock(selected, "skill preference");
-        const preference: SkillPreference = {
-          choice,
-          version,
-          at: new Date().toISOString(),
-          agents: [...agents],
-        };
-        yield* writeJsonFileAtomic(path.join(selected, PREFERENCES_FILE), { skill: preference });
-        return preference;
-      })
-    );
   }).pipe(Effect.mapError(asOutpostError("operation-failed")));
 }
 
