@@ -3,12 +3,9 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { ApplicationInvocation, type Invocation } from "../application/context.js";
 import type { RecordedInventory } from "../application/inventory.js";
-import {
-  remoteBranchesForRepository,
-  remoteBranchesForSource,
-} from "../application/repositories.js";
+import { repositoryBranches } from "../application/repositories.js";
 import { errorMessage, errorReason } from "../error-reasons.js";
-import type { RemoteBranches } from "../remote-branches.js";
+import type { Data } from "../protocol.js";
 import { RequestFailure } from "./security.js";
 
 /** The picker never needs more; a longer list stays searchable by typing an exact name. */
@@ -34,21 +31,24 @@ export class RemoteBranchListings {
     private readonly inventory: RecordedInventory,
     private readonly context: Invocation
   ) {}
-  async list(body: unknown, signal: AbortSignal): Promise<RemoteBranches> {
+  async list(body: unknown, signal: AbortSignal): Promise<Data<"repo branches">> {
     let query: typeof Query.Type;
     try {
       query = Schema.decodeUnknownSync(Query)(body, { onExcessProperty: "error" });
     } catch {
       throw new RequestFailure(400, "invalid-input", "Invalid branch listing input.");
     }
-    let effect: ReturnType<typeof remoteBranchesForSource>;
+    let effect: ReturnType<typeof repositoryBranches>;
     if ("handle" in query) {
       const id = this.inventory.resolve(query.handle, "repo");
       if (!id)
         throw new RequestFailure(400, "invalid-input", "Unknown repository. Reload and try again.");
-      effect = remoteBranchesForRepository(id);
+      effect = repositoryBranches({ id });
     } else {
-      effect = remoteBranchesForSource(query.source.trim(), query.remote?.trim() || undefined);
+      effect = repositoryBranches({
+        source: query.source.trim(),
+        remote: query.remote?.trim() || undefined,
+      });
     }
     if (this.running >= CONCURRENT_LISTINGS)
       throw new RequestFailure(409, "busy", "Branch listings are already running. Retry shortly.");

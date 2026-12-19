@@ -295,10 +295,10 @@ export class ManagerOperations {
         case "set-repository": {
           const id = repository(action.handle);
           if (!id) return yield* invalidSelection();
+          if (action.clearBase && action.base) return yield* invalidSelection();
           yield* setRepository({
             id,
-            ...(action.base ? { base: action.base } : {}),
-            clearBase: action.clearBase,
+            base: action.clearBase ? null : action.base || undefined,
             addTags: action.add,
             removeTags: action.remove,
           });
@@ -307,7 +307,7 @@ export class ManagerOperations {
         case "unregister": {
           const id = repository(action.handle);
           if (!id) return yield* invalidSelection();
-          yield* removeRepository(id, false);
+          yield* removeRepository({ id, dryRun: false });
           return { message: `Unregistered ${id}. Its storage was kept.` } satisfies Outcome;
         }
         case "create-workspace": {

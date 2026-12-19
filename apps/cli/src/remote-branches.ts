@@ -4,6 +4,7 @@ import * as Path from "effect/Path";
 import { gitResult } from "./git.js";
 import { isBranchName } from "./names.js";
 import { outpostError } from "./outpost-error.js";
+import type { Data } from "./protocol.js";
 import { validateTransport } from "./repository-store.js";
 
 /**
@@ -49,15 +50,6 @@ const unreachable = (remote: string, stderr: string, doing: string) =>
     "Check the network and access to the remote, then retry. Nothing was changed."
   );
 
-export type RemoteBranches = {
-  /** Branch names under refs/heads, sorted. */
-  branches: string[];
-  /** The branch the remote HEAD names, or null when it advertises none. */
-  head: string | null;
-  /** True when the listing exceeded the output limit and holds only the first branches. */
-  truncated: boolean;
-};
-
 /** Lists the remote's branches and its HEAD in one read-only request. */
 export function listRemoteBranches(remoteUrl: string, label = "the remote") {
   return Effect.gen(function* () {
@@ -83,10 +75,10 @@ export function listRemoteBranches(remoteUrl: string, label = "the remote") {
       if (ref && isBranchName(ref)) branches.add(ref);
     }
     return {
-      branches: [...branches].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+      branches: [...branches].sort(),
       head,
       truncated: result.stdoutTruncated,
-    } satisfies RemoteBranches;
+    } satisfies Data<"repo branches">;
   });
 }
 

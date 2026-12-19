@@ -27,7 +27,7 @@ import { installSkill, removeSkill, skillStatus } from "./commands/skill.js";
 import { runUpdate, updateExitCode } from "./commands/update.js";
 import { domainDetails, type ErrorDetails, formatFailure, reasonDetails } from "./error-reasons.js";
 import { WARM_RUNTIME_ENV } from "./manager/runtime.js";
-import { asOutpostError } from "./outpost-error.js";
+import { asOutpostError, outpostError } from "./outpost-error.js";
 import { printCommandOutput } from "./renderer.js";
 import type { CliErrorCode, CommandOutput } from "./types.js";
 
@@ -114,20 +114,24 @@ const ROUTES: Record<string, Route> = {
         dryRun: flag(input, "--dry-run"),
       })
     ),
-  "repo list": (input) => command("repo list", listRepositories(values(input, "--tag"))),
+  "repo list": (input) => command("repo list", listRepositories({ tags: values(input, "--tag") })),
   "repo set": (input) =>
     command(
       "repo set",
-      setRepository({
-        id: arg(input, "id"),
-        base: value(input, "--base"),
-        clearBase: flag(input, "--clear-base"),
-        addTags: values(input, "--add-tag"),
-        removeTags: values(input, "--remove-tag"),
-      })
+      flag(input, "--clear-base") && value(input, "--base") !== undefined
+        ? Effect.fail(outpostError("invalid-arguments", "Pass either --base or --clear-base."))
+        : setRepository({
+            id: arg(input, "id"),
+            base: flag(input, "--clear-base") ? null : value(input, "--base"),
+            addTags: values(input, "--add-tag"),
+            removeTags: values(input, "--remove-tag"),
+          })
     ),
   "repo remove": (input) =>
-    command("repo remove", removeRepository(arg(input, "id"), flag(input, "--dry-run"))),
+    command(
+      "repo remove",
+      removeRepository({ id: arg(input, "id"), dryRun: flag(input, "--dry-run") })
+    ),
   "config show": () => command("config show", showConfig()),
   "config set": (input) => command("config set", setConfig(arg(input, "key"), arg(input, "value"))),
   "guidance preview": (input) =>
