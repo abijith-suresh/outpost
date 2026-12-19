@@ -1,7 +1,14 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { findRepository, loadState, matchesTags, type State } from "../config.js";
-import { deleteBranchAt, git, gitResult, hasChanges, resolveCommit } from "../git.js";
+import {
+  deleteBranchAt,
+  finishOnceStarted,
+  git,
+  gitResult,
+  hasChanges,
+  resolveCommit,
+} from "../git.js";
 import { acquireHomeLock } from "../mutation-lock.js";
 import { asOutpostError, outpostError } from "../outpost-error.js";
 import { validateWorktreeGuidancePath } from "../path-safety.js";
@@ -183,18 +190,22 @@ export function createWorkspace(input: Input<"create">) {
     yield* Effect.gen(function* () {
       for (const [i, { store, path }] of plans.entries()) {
         const member = recorded[i];
-        yield* git(store, [
-          "worktree",
-          "add",
-          "--quiet",
-          "--no-track",
-          "-b",
-          branch,
-          path,
-          member.baseCommit,
-        ]);
-        recorded[i] = { ...member, state: "active" };
-        yield* writeManifest(home, manifest);
+        yield* finishOnceStarted(
+          Effect.gen(function* () {
+            yield* git(store, [
+              "worktree",
+              "add",
+              "--quiet",
+              "--no-track",
+              "-b",
+              branch,
+              path,
+              member.baseCommit,
+            ]);
+            recorded[i] = { ...member, state: "active" };
+            yield* writeManifest(home, manifest);
+          })
+        );
       }
       // The exclusive write is last. If it fails, the file is not ours to remove.
       yield* writeAgents(folder, renderAgentsMarkdown(manifest, config.extraInstructions));

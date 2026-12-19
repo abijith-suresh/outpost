@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { loadState } from "../config.js";
-import { deleteBranchAt, gitResult, hasChanges, resolveCommit } from "../git.js";
+import { deleteBranchAt, finishOnceStarted, gitResult, hasChanges, resolveCommit } from "../git.js";
 import { acquireHomeLock } from "../mutation-lock.js";
 import { COMMIT_HASH } from "../names.js";
 import { asOutpostError, outpostError } from "../outpost-error.js";
@@ -222,12 +222,14 @@ export function removeWorkspace({ ticket, discard, dryRun, force, offline }: Inp
         break;
       }
       if (member.state === "active" && member.registered) {
-        const removed = yield* gitResult(member.store, [
-          "worktree",
-          "remove",
-          ...(force ? ["--force"] : []),
-          member.path,
-        ]);
+        const removed = yield* finishOnceStarted(
+          gitResult(member.store, [
+            "worktree",
+            "remove",
+            ...(force ? ["--force"] : []),
+            member.path,
+          ])
+        );
         if (removed.exitCode !== 0) {
           blockers.push({
             member: member.id,

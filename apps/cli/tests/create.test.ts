@@ -341,7 +341,7 @@ fi
   });
 
   it.skipIf(process.platform === "win32")(
-    "rolls back confirmed members when interrupted and keeps nothing it did not create",
+    "finishes the checkout in progress when interrupted, then rolls everything back",
     async () => {
       const { home } = await registered("a", "b");
       const gate = pauseGit("b");
@@ -350,6 +350,7 @@ fi
       expect(existsSync(path.join(home, "worktrees", "I-1", "a"))).toBe(true);
       child.kill("SIGINT");
       expect((await result).code).toBe(130);
+      gate.release();
       await vi.waitFor(() => expect(existsSync(path.join(home, ".mutation.lock"))).toBe(false), {
         timeout: 5000,
       });

@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import { commandResult, gitCommand } from "./child-process.js";
 import { COMMIT_HASH } from "./names.js";
 import { outpostError } from "./outpost-error.js";
@@ -47,6 +48,14 @@ export function git(
       );
     return result.stdout;
   });
+}
+
+/**
+ * A cancelled request still waits for this step, because killing Git halfway through a checkout
+ * leaves state nobody can prove is ours. The step's own Git timeout still applies.
+ */
+export function finishOnceStarted<A, E, R>(step: Effect.Effect<A, E, R>) {
+  return step.pipe(Effect.forkDetach, Effect.flatMap(Fiber.join), Effect.uninterruptible);
 }
 
 export function resolveCommit(repo: string, ref: string) {
