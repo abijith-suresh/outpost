@@ -7,7 +7,7 @@ import { git, gitResult } from "./git.js";
 import { outpostError } from "./outpost-error.js";
 import { containsAsciiControlCharacter, resolveCanonicalPath } from "./path-safety.js";
 
-export type RemoteUrl = {
+type RemoteUrl = {
   /** The URL Outpost stores and fetches from. Never contains credentials. */
   url: string;
   /** Comparison key: host and path for network remotes, the canonical path for file remotes. */
@@ -68,7 +68,12 @@ export function parseRemoteUrl(
         );
       if (scheme === "file") {
         if (url.host) return Effect.fail(invalid("file URLs must name a local path."));
-        const filePath = fileURLToPath(url);
+        let filePath: string;
+        try {
+          filePath = fileURLToPath(url);
+        } catch {
+          return Effect.fail(invalid("it does not name a local path."));
+        }
         const result = finish(pathToFileURL(filePath).href, "file", stripGit(url.pathname));
         return result
           ? Effect.succeed({ ...result, key: `file:${stripGit(filePath)}` })
@@ -82,7 +87,6 @@ export function parseRemoteUrl(
     }
     // SCP-like syntax: [user@]host:path, where the colon precedes any slash.
     if (scp && urlLike) {
-      if (scp[1]?.includes(":")) return Effect.fail(invalid("it contains credentials."));
       const result = finish(value, scp[2] as string, (scp[3] as string).replace(/^\/+/, ""));
       return result
         ? Effect.succeed(result)
@@ -109,8 +113,12 @@ export function discoverCloneRemote(clonePath: string, remoteName: string | unde
           `${absolute} is neither a supported remote URL nor an existing clone. Pass an https, ssh or file:// URL, or the path of a local clone.`
         )
       );
-    const gitDir = yield* gitResult(absolute, ["rev-parse", "--absolute-git-dir"]);
-    if (gitDir.exitCode !== 0)
+    const gitDir = yield* gitResult(absolute, [
+      "rev-parse",
+      "--is-bare-repository",
+      "--absolute-git-dir",
+    ]);
+    if (gitDir.exitCode !== 0 || gitDir.stdoutTruncated)
       return yield* Effect.fail(
         outpostError("invalid-arguments", `${absolute} is not a Git repository.`)
       );
@@ -141,9 +149,8 @@ export function discoverCloneRemote(clonePath: string, remoteName: string | unde
     const parsed = yield* parseRemoteUrl(raw);
     if (parsed) return { remote: selected, ...parsed };
     // A local path remote is relative to the clone's working tree, or its Git directory if bare.
-    const bare = (yield* git(absolute, ["rev-parse", "--is-bare-repository"])).trim() === "true";
-    const anchor = bare
-      ? gitDir.stdout.trim()
+    const anchor = gitDir.stdout.startsWith("true\n")
+      ? gitDir.stdout.slice("true\n".length).trim()
       : (yield* git(absolute, ["rev-parse", "--show-toplevel"])).trim();
     const target = yield* fs
       .realPath(path.resolve(anchor, raw))

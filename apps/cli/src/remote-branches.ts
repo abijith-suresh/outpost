@@ -2,15 +2,10 @@ import { tmpdir } from "node:os";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import { gitResult } from "./git.js";
-import { isBranchName } from "./names.js";
+import { COMMIT_HASH, isBranchName } from "./names.js";
 import { outpostError } from "./outpost-error.js";
 import type { Data } from "./protocol.js";
 import { validateTransport } from "./repository-store.js";
-
-/**
- * Read-only questions to a registered remote, asked before any store exists. They read the
- * advertised refs only: nothing is cloned or fetched and no ref is written anywhere.
- */
 
 /** Removes credentials Git may print from a rewritten URL (for example via insteadOf). */
 function redact(text: string) {
@@ -66,12 +61,14 @@ export function listRemoteBranches(remoteUrl: string, label = "the remote") {
     let head: string | null = null;
     const branches = new Set<string>();
     for (const line of lines) {
-      const symref = /^ref: refs\/heads\/(.+)\tHEAD$/.exec(line);
+      const symref = /^ref: refs\/heads\/(.+)\tHEAD$/.exec(line)?.[1];
       if (symref) {
-        head = isBranchName(symref[1] as string) ? (symref[1] as string) : null;
+        head = isBranchName(symref) ? symref : null;
         continue;
       }
-      const ref = /^[0-9a-f]{40,64}\trefs\/heads\/(.+)$/.exec(line)?.[1];
+      const [oid, name] = line.split("\t");
+      if (!COMMIT_HASH.test(oid) || !name?.startsWith("refs/heads/")) continue;
+      const ref = name.slice("refs/heads/".length);
       if (ref && isBranchName(ref)) branches.add(ref);
     }
     return {
@@ -100,7 +97,7 @@ export function verifyRemoteBranch(remoteUrl: string, branch: string, label = "t
       !result.stdoutTruncated &&
       result.stdout.split("\n").some((line) => {
         const [oid, name] = line.split("\t");
-        return name === ref && /^[0-9a-f]{40,64}$/.test(oid ?? "");
+        return name === ref && COMMIT_HASH.test(oid);
       });
     if (exact) return;
     if (result.exitCode === 0 || result.exitCode === 2)
