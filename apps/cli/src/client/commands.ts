@@ -8,7 +8,7 @@ import {
   type OperationName,
   type Selection,
 } from "../protocol.js";
-import { version } from "../runtime.js";
+import { version } from "../shared/runtime.js";
 import { call, control, ui } from "./connect.js";
 
 type Option = { description: string; value?: string; repeatable?: boolean };

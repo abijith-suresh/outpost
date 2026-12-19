@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
-import { connect } from "../connection.js";
 import { failure } from "../protocol.js";
+import { connect } from "../shared/connection.js";
 import {
   buildId,
   home,
@@ -10,7 +10,7 @@ import {
   readDaemon,
   readPrivate,
   record,
-} from "../runtime.js";
+} from "../shared/runtime.js";
 
 /** One Windows command-line argument, quoted by the rules the C runtime parses. */
 function quoteWindowsArgument(value: string) {

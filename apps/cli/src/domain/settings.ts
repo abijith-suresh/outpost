@@ -1,15 +1,15 @@
 import { isAbsolute } from "node:path";
 import * as Effect from "effect/Effect";
-import { loadState, validateExtraInstructions, writeConfig } from "../config.js";
-import { acquireHomeLock } from "../mutation-lock.js";
-import { asOutpostError, outpostError } from "../outpost-error.js";
-import { resolveCanonicalPath } from "../path-safety.js";
 import type { Data, Input } from "../protocol.js";
-import { validateWindowsGitPath } from "../windows-git-path.js";
-import { renderAgentsMarkdown } from "../workspace-agents.js";
+import { loadState, validateExtraInstructions, writeConfig } from "./config.js";
+import { acquireHomeLock } from "./mutation-lock.js";
+import { asOutpostError, outpostError } from "./outpost-error.js";
+import { resolveCanonicalPath } from "./path-safety.js";
+import { validateWindowsGitPath } from "./windows-git-path.js";
+import { renderAgentsMarkdown } from "./workspace-agents.js";
 import { selectRepositories, workspaceBranch } from "./workspace-create.js";
 
-export function showConfig(_input: Input<"config show">) {
+export function showConfig() {
   return Effect.gen(function* () {
     const { config, paths, initialized } = yield* loadState();
     return { ...config, ...paths, initialized } satisfies Data<"config show">;

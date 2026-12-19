@@ -1,9 +1,8 @@
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import { type PlatformError, systemError } from "effect/PlatformError";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as Stream from "effect/Stream";
-import { invocation } from "./application/context.js";
+import { ApplicationInvocation } from "./context.js";
 
 // Git hooks export repository paths that override -C. Never verify one store and mutate another.
 const repositoryVariables = new Set([
@@ -75,7 +74,6 @@ function prepare(
       command.options
     );
   const env = { ...environment, ...command.options.env };
-  delete env.OUTPOST_WARM_RUNTIME;
   if (command.command === "git")
     for (const key of Object.keys(env)) {
       if (repositoryVariables.has(key.toUpperCase())) delete env[key];
@@ -93,8 +91,7 @@ function prepare(
 /** Drain both pipes concurrently, including after truncation. Scope exit terminates the group. */
 export function commandResult(command: ChildProcess.Command, options: CommandOptions = {}) {
   return Effect.gen(function* () {
-    const selected = yield* invocation;
-    const environment = Option.isSome(selected) ? selected.value.environment : process.env;
+    const { environment } = yield* ApplicationInvocation;
     const timeoutMs = options.timeoutMs ?? Number(environment.OUTPOST_GIT_TIMEOUT_MS ?? 120_000);
     const maxOutputBytes = options.maxOutputBytes ?? 256 * 1024;
     if (

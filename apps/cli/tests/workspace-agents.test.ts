@@ -1,11 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
-import {
-  AGENTS_MARKER_PREFIX,
-  inspectAgents,
-  renderAgentsMarkdown,
-} from "../src/workspace-agents.ts";
+import { inspectAgents, renderAgentsMarkdown } from "../src/domain/workspace-agents.ts";
 import { createTempDir, path, setupAfterEach, writeFileSync } from "./helpers.ts";
 
 setupAfterEach();
@@ -21,7 +17,7 @@ const inspect = (dir: string) =>
 describe("workspace AGENTS.md", () => {
   it("renders factual member layout with a marker over the exact body", () => {
     const content = renderAgentsMarkdown(manifest, "Run the linters.\n");
-    expect(content.startsWith(AGENTS_MARKER_PREFIX)).toBe(true);
+    expect(content).toMatch(/^<!-- outpost:workspace-agents sha256=[a-f0-9]{64} -->\n/);
     expect(content).toContain('worktree: "./api"');
     expect(content).toContain('base: "origin/main"');
     expect(content).toContain(`baseCommit: "${"a".repeat(40)}"`);

@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import type { AgentsState } from "../protocol.js";
 import { asOutpostError } from "./outpost-error.js";
-import type { AgentsState } from "./protocol.js";
 import type { Manifest } from "./workspace-manifest.js";
 
-export const AGENTS_MARKER_PREFIX = "<!-- outpost:workspace-agents sha256=";
+const AGENTS_MARKER_PREFIX = "<!-- outpost:workspace-agents sha256=";
 const MARKER = /^<!-- outpost:workspace-agents sha256=([a-f0-9]{64}) -->\r?\n/;
 
 type AgentsManifest = Pick<Manifest, "ticket" | "branch"> & {

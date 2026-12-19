@@ -1,13 +1,13 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
-import { selectedHome } from "./home.js";
+import { join, resolve } from "node:path";
 
 declare const OUTPOST_VERSION: string;
 export const version = OUTPOST_VERSION;
 export const host = "127.0.0.1";
-export const home = selectedHome();
-export const directory = join(home, ".daemon");
+const { OUTPOST_HOME, HOME, USERPROFILE } = process.env;
+export const home = resolve(OUTPOST_HOME || join(HOME ?? USERPROFILE ?? process.cwd(), ".outpost"));
+const directory = join(home, ".daemon");
 export const record = join(directory, "daemon.json");
 export const log = join(directory, "daemon.log");
 export const secret = () => randomBytes(32).toString("hex");

@@ -2,7 +2,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { invocationCwd } from "./application/context.js";
 import { git, gitResult } from "./git.js";
 import { outpostError } from "./outpost-error.js";
 import { containsAsciiControlCharacter, resolveCanonicalPath } from "./path-safety.js";
@@ -104,61 +103,63 @@ export function discoverCloneRemote(clonePath: string, remoteName: string | unde
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const cwd = yield* invocationCwd;
-    const absolute = path.resolve(cwd, clonePath);
-    if (!(yield* fs.exists(absolute).pipe(Effect.orElseSucceed(() => false))))
+    if (!path.isAbsolute(clonePath))
+      return yield* Effect.fail(
+        outpostError("invalid-arguments", "A clone path must be absolute.")
+      );
+    if (!(yield* fs.exists(clonePath).pipe(Effect.orElseSucceed(() => false))))
       return yield* Effect.fail(
         outpostError(
           "invalid-arguments",
-          `${absolute} is neither a supported remote URL nor an existing clone. Pass an https, ssh or file:// URL, or the path of a local clone.`
+          `${clonePath} is neither a supported remote URL nor an existing clone. Pass an https, ssh or file:// URL, or the path of a local clone.`
         )
       );
-    const gitDir = yield* gitResult(absolute, [
+    const gitDir = yield* gitResult(clonePath, [
       "rev-parse",
       "--is-bare-repository",
       "--absolute-git-dir",
     ]);
     if (gitDir.exitCode !== 0 || gitDir.stdoutTruncated)
       return yield* Effect.fail(
-        outpostError("invalid-arguments", `${absolute} is not a Git repository.`)
+        outpostError("invalid-arguments", `${clonePath} is not a Git repository.`)
       );
-    const remotes = (yield* git(absolute, ["remote"])).split("\n").filter(Boolean);
+    const remotes = (yield* git(clonePath, ["remote"])).split("\n").filter(Boolean);
     let selected = remoteName;
     if (selected === undefined) {
       if (remotes.length === 0)
         return yield* Effect.fail(
           outpostError(
             "invalid-arguments",
-            `${absolute} has no remotes. Pass the repository URL instead; use file:// for a local repository.`
+            `${clonePath} has no remotes. Pass the repository URL instead; use file:// for a local repository.`
           )
         );
       if (remotes.length > 1)
         return yield* Effect.fail(
           outpostError(
             "ambiguous-remote",
-            `${absolute} has several remotes (${remotes.join(", ")}). Pass --remote <name> to choose one.`
+            `${clonePath} has several remotes (${remotes.join(", ")}). Pass --remote <name> to choose one.`
           )
         );
       selected = remotes[0] as string;
     } else if (!remotes.includes(selected)) {
       return yield* Effect.fail(
-        outpostError("invalid-arguments", `${absolute} has no remote named ${selected}.`)
+        outpostError("invalid-arguments", `${clonePath} has no remote named ${selected}.`)
       );
     }
-    const raw = (yield* git(absolute, ["remote", "get-url", "--", selected])).trim();
+    const raw = (yield* git(clonePath, ["remote", "get-url", "--", selected])).trim();
     const parsed = yield* parseRemoteUrl(raw);
     if (parsed) return { remote: selected, ...parsed };
     // A local path remote is relative to the clone's working tree, or its Git directory if bare.
     const anchor = gitDir.stdout.startsWith("true\n")
       ? gitDir.stdout.slice("true\n".length).trim()
-      : (yield* git(absolute, ["rev-parse", "--show-toplevel"])).trim();
+      : (yield* git(clonePath, ["rev-parse", "--show-toplevel"])).trim();
     const target = yield* fs
       .realPath(path.resolve(anchor, raw))
       .pipe(
         Effect.mapError(() =>
           outpostError(
             "invalid-arguments",
-            `Remote ${selected} of ${absolute} points to a missing local path.`
+            `Remote ${selected} of ${clonePath} points to a missing local path.`
           )
         )
       );

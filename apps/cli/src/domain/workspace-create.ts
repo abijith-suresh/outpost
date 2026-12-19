@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { findRepository, loadState, matchesTags, type State } from "../config.js";
+import type { Data, Input, Selection } from "../protocol.js";
+import { findRepository, loadState, matchesTags, type State } from "./config.js";
 import {
   deleteBranchAt,
   finishOnceStarted,
@@ -8,15 +9,15 @@ import {
   gitResult,
   hasChanges,
   resolveCommit,
-} from "../git.js";
-import { acquireHomeLock } from "../mutation-lock.js";
-import { asOutpostError, outpostError } from "../outpost-error.js";
-import { validateWorktreeGuidancePath } from "../path-safety.js";
-import type { Data, Input, Selection } from "../protocol.js";
-import { inspectStore, selectBase, storePath } from "../repository-store.js";
-import { removeEmptyDirectory } from "../store.js";
-import { validateWindowsWorktreePlan } from "../windows-git-path.js";
-import { renderAgentsMarkdown, writeAgents } from "../workspace-agents.js";
+} from "./git.js";
+import { acquireHomeLock } from "./mutation-lock.js";
+import { asOutpostError, outpostError } from "./outpost-error.js";
+import { validateWorktreeGuidancePath } from "./path-safety.js";
+import { validateBranchName } from "./repositories.js";
+import { inspectStore, selectBase, storePath } from "./repository-store.js";
+import { removeEmptyDirectory } from "./store.js";
+import { validateWindowsWorktreePlan } from "./windows-git-path.js";
+import { renderAgentsMarkdown, writeAgents } from "./workspace-agents.js";
 import {
   deleteManifest,
   listTickets,
@@ -27,8 +28,7 @@ import {
   validateTicket,
   workspacePath,
   writeManifest,
-} from "../workspace-manifest.js";
-import { validateBranchName } from "./repositories.js";
+} from "./workspace-manifest.js";
 import { inspectMember, isEmptyPending } from "./workspace-status.js";
 
 export function workspaceBranch({ ticket, branch, type, base }: Selection) {

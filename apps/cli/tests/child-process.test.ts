@@ -4,7 +4,8 @@ import { NodeServices } from "@effect/platform-node";
 import { Effect, Fiber } from "effect";
 import * as ChildProcess from "effect/process/ChildProcess";
 import { describe, expect, it } from "vitest";
-import { commandExitCode, commandResult, commandString } from "../src/child-process.ts";
+import { commandExitCode, commandResult, commandString } from "../src/domain/child-process.ts";
+import { ApplicationInvocation } from "../src/domain/context.ts";
 import {
   createRemote,
   createTempDir,
@@ -21,8 +22,12 @@ setupAfterEach();
 function node(script: string) {
   return ChildProcess.make(process.execPath, ["-e", script]);
 }
-function run<A, E>(effect: Effect.Effect<A, E, never>) {
-  return Effect.runPromise(effect);
+function run<A, E>(effect: Effect.Effect<A, E, ApplicationInvocation>) {
+  return Effect.runPromise(
+    effect.pipe(
+      Effect.provideService(ApplicationInvocation, { home: useHome(), environment: process.env })
+    )
+  );
 }
 
 describe("checked process execution", () => {

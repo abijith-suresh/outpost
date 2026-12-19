@@ -2,14 +2,14 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-import { loadState, type State } from "../config.js";
-import { gitResult, listWorktrees, readWorktreeStatus, resolveCommit } from "../git.js";
-import { COMMIT_HASH } from "../names.js";
-import { asOutpostError, outpostError } from "../outpost-error.js";
-import { getCanonicalPortablePathKey } from "../path-safety.js";
 import type { BlockerCode, Data, Input, StatusMember } from "../protocol.js";
-import { inspectStore, storePath } from "../repository-store.js";
-import { inspectAgents } from "../workspace-agents.js";
+import { loadState, type State } from "./config.js";
+import { gitResult, listWorktrees, readWorktreeStatus, resolveCommit } from "./git.js";
+import { COMMIT_HASH } from "./names.js";
+import { asOutpostError, outpostError } from "./outpost-error.js";
+import { getCanonicalPortablePathKey } from "./path-safety.js";
+import { inspectStore, storePath } from "./repository-store.js";
+import { inspectAgents } from "./workspace-agents.js";
 import {
   type Manifest,
   type Member,
@@ -17,7 +17,7 @@ import {
   readManifest,
   trustRoot,
   workspacePath,
-} from "../workspace-manifest.js";
+} from "./workspace-manifest.js";
 
 export type MemberInspection = StatusMember & { registered: boolean };
 

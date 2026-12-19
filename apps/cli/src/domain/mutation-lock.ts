@@ -4,7 +4,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { asOutpostError, outpostError } from "./outpost-error.js";
 
-export const LOCK_FILE = ".mutation.lock";
+const LOCK_FILE = ".mutation.lock";
 
 /**
  * Every Outpost mutation in one home is serialized by this lock. It is released when the

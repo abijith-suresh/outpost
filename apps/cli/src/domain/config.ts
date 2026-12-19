@@ -3,8 +3,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { invocation } from "./application/context.js";
-import { selectedHome } from "./home.js";
+import { ApplicationInvocation } from "./context.js";
 import {
   AbsolutePathSchema,
   BranchNameSchema,
@@ -15,23 +14,22 @@ import {
 import { asOutpostError, type OutpostError, outpostError } from "./outpost-error.js";
 import { writeJsonFileAtomic } from "./store.js";
 
-export const CONFIG_VERSION = 4;
-export const REGISTRY_VERSION = 5;
+const CONFIG_VERSION = 4;
+const REGISTRY_VERSION = 5;
 
 const TAG_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-const absolutePath = AbsolutePathSchema;
 
-export const ConfigSchema = Schema.Struct({
+const ConfigSchema = Schema.Struct({
   version: Schema.Literal(CONFIG_VERSION),
   /** Root for future workspaces. */
-  worktreesRoot: absolutePath,
+  worktreesRoot: AbsolutePathSchema,
   /** Every root a recorded workspace may use; always includes worktreesRoot. */
-  trustedWorktreesRoots: Schema.Array(absolutePath),
+  trustedWorktreesRoots: Schema.Array(AbsolutePathSchema),
   extraInstructions: Schema.String,
 });
 export type OutpostConfig = typeof ConfigSchema.Type;
 
-export const RepositorySchema = Schema.Struct({
+const RepositorySchema = Schema.Struct({
   id: RepositoryIdSchema,
   /** Credential-free fetch URL. */
   remoteUrl: RemoteUrlSchema,
@@ -42,11 +40,11 @@ export const RepositorySchema = Schema.Struct({
 });
 export type Repository = typeof RepositorySchema.Type;
 
-export const RegistrySchema = Schema.Struct({
+const RegistrySchema = Schema.Struct({
   version: Schema.Literal(REGISTRY_VERSION),
   repositories: Schema.Array(RepositorySchema),
 });
-export type Registry = typeof RegistrySchema.Type;
+type Registry = typeof RegistrySchema.Type;
 
 export function validateTag(tag: string): Effect.Effect<void, OutpostError> {
   return TAG_PATTERN.test(tag)
@@ -81,13 +79,7 @@ export function validateExtraInstructions(value: string): Effect.Effect<void, Ou
       );
 }
 
-export function resolveOutpostHome() {
-  return Effect.map(invocation, (selected) =>
-    Option.isSome(selected) ? selected.value.home : selectedHome()
-  );
-}
-
-export type HomePaths = { home: string; configFile: string; registryFile: string };
+type HomePaths = { home: string; configFile: string; registryFile: string };
 
 export function homePaths(home: string) {
   return Effect.map(Path.Path, (path) => ({
@@ -97,7 +89,7 @@ export function homePaths(home: string) {
   }));
 }
 
-export function defaultConfig(home: string) {
+function defaultConfig(home: string) {
   return Effect.map(Path.Path, (path): OutpostConfig => {
     const worktreesRoot = path.join(home, "worktrees");
     return {
@@ -154,10 +146,10 @@ export type State = {
   initialized: boolean;
 };
 
-export function loadState(home?: string) {
+export function loadState() {
   return Effect.gen(function* () {
-    const selectedHome = home ?? (yield* resolveOutpostHome());
-    const paths = yield* homePaths(selectedHome);
+    const { home } = yield* ApplicationInvocation;
+    const paths = yield* homePaths(home);
     const config = yield* readVersioned(paths.configFile, "config", CONFIG_VERSION, ConfigSchema);
     const registry = yield* readVersioned(
       paths.registryFile,
@@ -165,16 +157,14 @@ export function loadState(home?: string) {
       REGISTRY_VERSION,
       RegistrySchema
     );
-    const resolvedConfig = Option.isSome(config)
-      ? config.value
-      : yield* defaultConfig(selectedHome);
+    const resolvedConfig = Option.isSome(config) ? config.value : yield* defaultConfig(home);
     yield* validateConfig(resolvedConfig);
     const resolvedRegistry: Registry = Option.isSome(registry)
       ? registry.value
       : { version: REGISTRY_VERSION, repositories: [] };
     yield* validateRegistry(resolvedRegistry);
     return {
-      home: selectedHome,
+      home,
       paths,
       config: resolvedConfig,
       registry: resolvedRegistry,

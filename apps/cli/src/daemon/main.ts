@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { appendFileSync, linkSync, lstatSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-import { connect } from "../connection.js";
+import { connect } from "../shared/connection.js";
 import {
   buildId,
   type Daemon,
@@ -12,7 +12,7 @@ import {
   readDaemon,
   record,
   secret,
-} from "../runtime.js";
+} from "../shared/runtime.js";
 import { createServer } from "./server.js";
 
 function report(message: string, error?: unknown) {

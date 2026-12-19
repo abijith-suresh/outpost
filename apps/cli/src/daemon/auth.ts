@@ -1,5 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
-import { secret } from "../runtime.js";
+import { secret } from "../shared/runtime.js";
 
 export function equal(value: string, expected: string) {
   return (

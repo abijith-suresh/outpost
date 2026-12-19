@@ -11,7 +11,7 @@ import {
   validateWindowsGitPath,
   validateWindowsGitPathLength,
   validateWindowsWorktreePlan,
-} from "../src/windows-git-path.ts";
+} from "../src/domain/windows-git-path.ts";
 import { createTempDir, mkdirSync, path, setupAfterEach, writeFileSync } from "./helpers.ts";
 
 setupAfterEach();

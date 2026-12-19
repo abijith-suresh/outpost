@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import type { ErrorReason } from "../protocol.js";
 import type { OutpostConfig } from "./config.js";
 import {
   AbsolutePathSchema,
@@ -13,7 +14,6 @@ import {
   TicketSchema,
 } from "./names.js";
 import { asOutpostError, outpostError } from "./outpost-error.js";
-import type { ErrorReason } from "./protocol.js";
 import { writeJsonFileAtomic } from "./store.js";
 
 export const MANIFEST_VERSION = 9;

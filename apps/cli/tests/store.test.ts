@@ -4,7 +4,7 @@ import { Effect, Exit } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import { describe, expect, it, vi } from "vitest";
 
-import { writeJsonFileAtomic } from "../src/store.ts";
+import { writeJsonFileAtomic } from "../src/domain/store.ts";
 import { createTempDir, path, readFileSync, setupAfterEach, writeFileSync } from "./helpers.ts";
 
 setupAfterEach();

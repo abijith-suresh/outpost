@@ -1,9 +1,9 @@
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import type { Changes } from "../protocol.js";
 import { commandResult, gitCommand } from "./child-process.js";
 import { COMMIT_HASH } from "./names.js";
 import { outpostError } from "./outpost-error.js";
-import type { Changes } from "./protocol.js";
 
 type GitOptions = {
   maxOutputBytes?: number;

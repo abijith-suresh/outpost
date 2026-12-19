@@ -1,15 +1,15 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { loadState } from "../config.js";
-import { deleteBranchAt, finishOnceStarted, gitResult, hasChanges, resolveCommit } from "../git.js";
-import { acquireHomeLock } from "../mutation-lock.js";
-import { COMMIT_HASH } from "../names.js";
-import { asOutpostError, outpostError } from "../outpost-error.js";
 import type { Data, Input, RemoveBlocker, RemovedMember } from "../protocol.js";
-import { fetchBranch } from "../repository-store.js";
-import { removeEmptyDirectory } from "../store.js";
-import { agentsPath, inspectAgents } from "../workspace-agents.js";
-import { deleteManifest, type Member, writeManifest } from "../workspace-manifest.js";
+import { loadState } from "./config.js";
+import { deleteBranchAt, finishOnceStarted, gitResult, hasChanges, resolveCommit } from "./git.js";
+import { acquireHomeLock } from "./mutation-lock.js";
+import { COMMIT_HASH } from "./names.js";
+import { asOutpostError, outpostError } from "./outpost-error.js";
+import { fetchBranch } from "./repository-store.js";
+import { removeEmptyDirectory } from "./store.js";
+import { agentsPath, inspectAgents } from "./workspace-agents.js";
+import { deleteManifest, type Member, writeManifest } from "./workspace-manifest.js";
 import {
   inspectMember,
   inspectWorkspace,

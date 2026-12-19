@@ -1,5 +1,5 @@
 import type { Socket } from "node:net";
-import type { Reply } from "./protocol.js";
+import type { Reply } from "../protocol.js";
 import { type Daemon, host, proof, secret } from "./runtime.js";
 
 type Hello = { proof: string; build: string; stopping: boolean };

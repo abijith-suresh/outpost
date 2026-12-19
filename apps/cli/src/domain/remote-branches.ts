@@ -1,10 +1,10 @@
 import { tmpdir } from "node:os";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
+import type { Data } from "../protocol.js";
 import { gitResult } from "./git.js";
 import { COMMIT_HASH, isBranchName } from "./names.js";
 import { outpostError } from "./outpost-error.js";
-import type { Data } from "./protocol.js";
 import { validateTransport } from "./repository-store.js";
 
 /** Removes credentials Git may print from a rewritten URL (for example via insteadOf). */

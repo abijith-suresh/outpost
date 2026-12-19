@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { createServer as httpServer, type IncomingMessage } from "node:http";
 import { extname, join } from "node:path";
 import { type ErrorReason, failure } from "../protocol.js";
-import { type Daemon, host, proof } from "../runtime.js";
+import { type Daemon, host, proof } from "../shared/runtime.js";
 import { BrowserSession, equal } from "./auth.js";
 import { prepare } from "./operations.js";
 

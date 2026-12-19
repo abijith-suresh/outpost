@@ -310,6 +310,11 @@ it("pins browser requests to this origin and pairs only one restricted session",
   expect((await post("list", { input: {}, extra: true }, token)).status).toBe(400);
   expect((await post("list", { input: "x".repeat(1024 * 1024) }, token)).status).toBe(413);
   const remote = createRemote("svc");
+  const relative = await post("repo/branches", { input: { source: "." } }, token);
+  expect(relative.reply.error).toMatchObject({
+    reason: "invalid-arguments",
+    message: "A clone path must be absolute.",
+  });
   const branches = await post("repo/branches", { input: { source: remote.url } }, token);
   expect(branches.reply.data).toEqual({ branches: ["main"], head: "main", truncated: false });
   const next = await post("pair", { proof: await link() });

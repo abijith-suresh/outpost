@@ -2,24 +2,24 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { ApplicationInvocation } from "../application/context.js";
-import { runDoctor } from "../application/doctor.js";
+import { ApplicationInvocation } from "../domain/context.js";
+import { runDoctor } from "../domain/doctor.js";
+import { COMMIT_HASH } from "../domain/names.js";
+import { asOutpostError } from "../domain/outpost-error.js";
 import {
   addRepository,
   listRepositories,
   removeRepository,
   repositoryBranches,
   setRepository,
-} from "../application/repositories.js";
-import { previewGuidance, setConfig, setGuidance, showConfig } from "../application/settings.js";
-import { createWorkspace } from "../application/workspace-create.js";
-import { listWorkspaces } from "../application/workspace-list.js";
-import { removeWorkspace } from "../application/workspace-remove.js";
-import { workspaceStatus } from "../application/workspace-status.js";
-import { COMMIT_HASH } from "../names.js";
-import { asOutpostError } from "../outpost-error.js";
+} from "../domain/repositories.js";
+import { previewGuidance, setConfig, setGuidance, showConfig } from "../domain/settings.js";
+import { createWorkspace } from "../domain/workspace-create.js";
+import { listWorkspaces } from "../domain/workspace-list.js";
+import { removeWorkspace } from "../domain/workspace-remove.js";
+import { workspaceStatus } from "../domain/workspace-status.js";
 import { type Data, failure, type Input, type OperationName, type Reply } from "../protocol.js";
-import { home } from "../runtime.js";
+import { home } from "../shared/runtime.js";
 
 const text = Schema.String;
 const optional = Schema.optional(text);

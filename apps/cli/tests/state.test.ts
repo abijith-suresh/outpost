@@ -1,6 +1,6 @@
 import { readdirSync, renameSync, symlinkSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import type { Manifest } from "../src/workspace-manifest.ts";
+import type { Manifest } from "../src/domain/workspace-manifest.ts";
 import {
   cli,
   createRemote,

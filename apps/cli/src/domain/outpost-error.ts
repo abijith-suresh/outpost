@@ -1,5 +1,5 @@
 import * as Data from "effect/Data";
-import { type ErrorReason, failure, type OutpostFailure } from "./protocol.js";
+import { type ErrorReason, failure, type OutpostFailure } from "../protocol.js";
 
 export class OutpostError extends Data.TaggedError("OutpostError")<OutpostFailure> {}
 

@@ -3,10 +3,10 @@ import { fileURLToPath } from "node:url";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import type { Input } from "../protocol.js";
 import type { Repository } from "./config.js";
 import { git, gitResult, resolveCommit } from "./git.js";
 import { asOutpostError, outpostError } from "./outpost-error.js";
-import type { Input } from "./protocol.js";
 import { validateWindowsGitPath } from "./windows-git-path.js";
 
 /**

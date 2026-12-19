@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { failure, type OutpostFailure } from "../protocol.js";
-import { version } from "../runtime.js";
+import { version } from "../shared/runtime.js";
 import { find, help, invalid, parse } from "./commands.js";
 
 const argv = process.argv.slice(2);

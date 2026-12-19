@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import type { Data, Input } from "../protocol.js";
 import {
   findRepository,
   loadState,
@@ -9,15 +10,14 @@ import {
   validateRepositoryId,
   validateTag,
   writeRegistry,
-} from "../config.js";
-import { acquireHomeLock } from "../mutation-lock.js";
-import { isBranchName } from "../names.js";
-import { asOutpostError, outpostError } from "../outpost-error.js";
-import type { Data, Input } from "../protocol.js";
-import { listRemoteBranches, verifyRemoteBranch } from "../remote-branches.js";
-import { canonicalRemote, discoverCloneRemote, parseRemoteUrl } from "../remote-url.js";
-import { inspectStore, storePath } from "../repository-store.js";
-import { listManifests } from "../workspace-manifest.js";
+} from "./config.js";
+import { acquireHomeLock } from "./mutation-lock.js";
+import { isBranchName } from "./names.js";
+import { asOutpostError, outpostError } from "./outpost-error.js";
+import { listRemoteBranches, verifyRemoteBranch } from "./remote-branches.js";
+import { canonicalRemote, discoverCloneRemote, parseRemoteUrl } from "./remote-url.js";
+import { inspectStore, storePath } from "./repository-store.js";
+import { listManifests } from "./workspace-manifest.js";
 
 export function validateBranchName(name: string, label = "Branch") {
   return isBranchName(name)

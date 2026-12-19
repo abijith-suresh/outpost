@@ -66,6 +66,8 @@ describe("repository registration", () => {
       id: "user-service",
       remoteUrl: pathToFileURL(bare).href,
     });
+    const relative = await start(["repo", "add", ".", "--json"], { cwd: clone }).result;
+    expect(JSON.parse(relative.stdout).data.action).toBe("already-registered");
     preserved(cloneBefore);
   });
 
