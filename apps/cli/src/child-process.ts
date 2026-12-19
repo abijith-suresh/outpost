@@ -5,6 +5,20 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as Stream from "effect/Stream";
 import { invocation } from "./application/context.js";
 
+// Git hooks export repository paths that override -C. Never verify one store and mutate another.
+const repositoryVariables = new Set([
+  "GIT_DIR",
+  "GIT_COMMON_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_GRAFT_FILE",
+  "GIT_SHALLOW_FILE",
+  "GIT_NAMESPACE",
+  "GIT_REPLACE_REF_BASE",
+]);
+
 /** Git must inherit PATH/HOME while refusing interactive credential prompts. */
 export function gitCommand(...args: ReadonlyArray<string>): ChildProcess.Command {
   const platformOptions = process.platform === "win32" ? ["-c", "core.longpaths=true"] : [];
@@ -62,6 +76,10 @@ function prepare(
     );
   const env = { ...environment, ...command.options.env };
   delete env.OUTPOST_WARM_RUNTIME;
+  if (command.command === "git")
+    for (const key of Object.keys(env)) {
+      if (repositoryVariables.has(key.toUpperCase())) delete env[key];
+    }
   return ChildProcess.make(command.command, command.args, {
     ...command.options,
     extendEnv: false,

@@ -268,6 +268,30 @@ describe("create", () => {
     expect(existsSync(path.join(home, "worktrees", "DUP"))).toBe(false);
   });
 
+  it("never fills in a missing local store marker from global Git config", async () => {
+    const { home } = await registered("svc");
+    await ok("create", "SEED", "--repo", "svc");
+    const store = storeOf(home, "svc");
+    git(store, "config", "--local", "--unset", "outpost.repository");
+    process.env.GIT_CONFIG_GLOBAL = path.join(home, "global");
+    writeFileSync(process.env.GIT_CONFIG_GLOBAL, "[outpost]\n  repository = svc\n");
+    const before = snapshot(store);
+    expect(await fail("create", "GLOBAL", "--repo", "svc")).toMatchObject({
+      reason: "invalid-state",
+    });
+    preserved(before);
+  });
+
+  it("keeps Git operations in the verified store when the caller exports GIT_DIR", async () => {
+    const { home, remotes } = await registered("svc");
+    await ok("create", "SEED", "--repo", "svc");
+    process.env.GIT_DIR = path.join(remotes.svc.work, ".git");
+    await ok("create", "LOCAL", "--repo", "svc", "--base", "main", "--offline");
+    delete process.env.GIT_DIR;
+    expect(branches(storeOf(home, "svc"))).toContain("refs/heads/feat/LOCAL");
+    expect(branches(remotes.svc.work)).not.toContain("refs/heads/feat/LOCAL");
+  });
+
   it("preserves ignored work and someone else's guidance when creation must roll back", async () => {
     const { home } = await registered("a", "b");
     await ok("create", "seed", "--repo", "a", "--repo", "b");
