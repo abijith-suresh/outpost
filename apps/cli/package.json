@@ -56,7 +56,7 @@
     "@outpost/manager": "*",
     "@types/node": "24.19.4",
     "effect": "4.2.1",
-    "rolldown": "1.4.0",
+    "rolldown": "1.5.1",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   }
