@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import {
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -14,7 +15,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterEach, expect, vi } from "vitest";
+import { afterEach, expect, inject, vi } from "vitest";
 
 const require = createRequire(import.meta.url);
 export const { version } = require("../package.json") as { version: string };
@@ -43,7 +44,9 @@ afterEach(() => {
   }
   homes.clear();
   process.env = { ...ORIGINAL_ENV };
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  // Windows can hold a folder for a moment after the last process in it exits.
+  for (const dir of tempDirs)
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   tempDirs.clear();
 });
 
@@ -77,18 +80,11 @@ export type Remote = {
   push: (file: string, content: string, branch?: string) => string;
 };
 
-/** A disposable local remote with `main` (and optional extra branches) for real Git flows. */
-export function createRemote(
-  name: string,
-  options: { branches?: string[]; head?: string } = {}
-): Remote {
-  const root = createTempDir(`outpost-remote-${name}-`);
-  const bare = path.join(root, `${name}.git`);
-  const work = path.join(root, "work");
-  execFileSync("git", ["init", "--quiet", "--bare", "--initial-branch=main", bare]);
-  execFileSync("git", ["init", "--quiet", "--initial-branch=main", work]);
-  git(work, "remote", "add", "origin", bare);
-  const push = (file: string, content: string, branch = "main") => {
+type RemoteShape = { branches?: string[]; head?: string };
+
+const pusher =
+  (work: string): Remote["push"] =>
+  (file, content, branch = "main") => {
     const current = git(work, "branch", "--show-current");
     if (current !== branch) {
       const exists = git(work, "branch", "--list", branch) !== "";
@@ -100,11 +96,39 @@ export function createRemote(
     git(work, "push", "--quiet", "origin", `HEAD:refs/heads/${branch}`);
     return git(work, "rev-parse", "HEAD");
   };
+
+function buildRemote(name: string, { branches = [], head }: RemoteShape) {
+  const root = mkdtempSync(path.join(inject("templates"), "remote-"));
+  const bare = path.join(root, `${name}.git`);
+  const work = path.join(root, "work");
+  const init = ["init", "--quiet", "--template=", "--initial-branch=main"];
+  execFileSync("git", [...init, "--bare", bare]);
+  execFileSync("git", [...init, work]);
+  // A relative URL keeps the pair connected wherever it is copied.
+  git(work, "remote", "add", "origin", `../${name}.git`);
+  const push = pusher(work);
   push("README.md", `# ${name}\n`);
-  for (const branch of options.branches ?? []) push(`${branch}.txt`, `${branch}\n`, branch);
+  for (const branch of branches) push(`${branch}.txt`, `${branch}\n`, branch);
   git(work, "checkout", "--quiet", "main");
-  if (options.head) git(bare, "symbolic-ref", "HEAD", `refs/heads/${options.head}`);
-  return { bare, work, url: pathToFileURL(bare).href, push };
+  if (head) git(bare, "symbolic-ref", "HEAD", `refs/heads/${head}`);
+  return root;
+}
+
+const templates = new Map<string, string>();
+
+/**
+ * A disposable local remote with `main` (and optional extra branches) for real Git flows.
+ * Starting Git is slow on Windows, so each shape is built once per file and then copied.
+ */
+export function createRemote(name: string, shape: RemoteShape = {}): Remote {
+  const key = JSON.stringify([name, shape]);
+  const template = templates.get(key) ?? buildRemote(name, shape);
+  templates.set(key, template);
+  const root = createTempDir(`outpost-remote-${name}-`);
+  cpSync(template, root, { recursive: true, preserveTimestamps: true });
+  const bare = path.join(root, `${name}.git`);
+  const work = path.join(root, "work");
+  return { bare, work, url: pathToFileURL(bare).href, push: pusher(work) };
 }
 
 export function start(args: string[], options: { cwd?: string; binary?: string } = {}) {
@@ -205,16 +229,39 @@ export function wrapGit(script: string) {
   process.env.PATH = `${dir}:${process.env.PATH}`;
 }
 
-export function pauseGit(id: string, action: "add" | "remove" = "add") {
-  const file = path.join(createTempDir(), "paused");
-  const store = storeOf(process.env.OUTPOST_HOME as string, id);
-  wrapGit(`if test "$2" = "${store}" && test "$4 $5" = "worktree ${action}"; then
-  touch "${file}"
-  while test -f "${file}"; do sleep 0.02; done
-fi`);
+/** A Git command that `holdOn` stops until `release`. */
+function gate(file: string) {
   return {
     wait: () =>
-      vi.waitFor(() => expect(existsSync(file)).toBe(true), { timeout: 5000, interval: 20 }),
+      vi.waitFor(() => expect(existsSync(file)).toBe(true), { timeout: 15000, interval: 20 }),
     release: () => rmSync(file, { force: true }),
   };
+}
+
+const holdOn = (file: string) => `touch "${file}"; while test -f "${file}"; do sleep 0.02; done`;
+
+/** Pauses `git worktree remove` for this repository. The fake git needs a POSIX PATH lookup. */
+export function pauseRemoval(id: string) {
+  const file = path.join(createTempDir(), "paused");
+  const store = storeOf(process.env.OUTPOST_HOME as string, id);
+  wrapGit(
+    `if test "$2" = "${store}" && test "$4 $5" = "worktree remove"; then ${holdOn(file)}; fi`
+  );
+  return gate(file);
+}
+
+/** Pauses `git worktree add` for this repository, through a hook so it also works on Windows. */
+export function pauseCheckout(id: string) {
+  const hooks = createTempDir();
+  // Git for Windows runs hooks in its own shell, which reads forward slashes.
+  const file = path.join(hooks, "paused").replaceAll("\\", "/");
+  writeFileSync(
+    path.join(hooks, "post-checkout"),
+    `#!/bin/sh\ncase "$PWD" in */${id}) ${holdOn(file)} ;; esac\n`,
+    { mode: 0o755 }
+  );
+  process.env.GIT_CONFIG_COUNT = "1";
+  process.env.GIT_CONFIG_KEY_0 = "core.hooksPath";
+  process.env.GIT_CONFIG_VALUE_0 = hooks;
+  return gate(file);
 }

@@ -51,7 +51,7 @@ export function memberFacts(member: StatusMember): Fact[] {
  * backticks is a command.
  */
 export function blockerText(
-  code: BlockerCode | "changed",
+  code: BlockerCode | "changed" | "in-use",
   context: { branch: string; actual?: string | null; message: string }
 ) {
   switch (code) {
@@ -71,6 +71,7 @@ export function blockerText(
       return "Git's records don't match this folder, so Outpost won't change it.";
     // These messages are already plain: which repository changed, and how.
     case "untrusted":
+    case "in-use":
     case "changed":
       return context.message;
     case "worktree-removed":

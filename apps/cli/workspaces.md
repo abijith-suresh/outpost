@@ -48,7 +48,8 @@ approval that `--force` gives, and ticking a kept branch approves deleting that
 exact tip. If Outpost detects a change to the workspace after the manager shows its
 plan, removal stops and the plan is shown again. It compares changed and
 untracked files and `AGENTS.md`, but only counts ignored files. Locked, foreign and unconfirmed worktrees
-are refused in both.
+are refused in both. So is a worktree on Windows while a terminal or another
+program is working in one of its folders.
 
 ## Storage
 
