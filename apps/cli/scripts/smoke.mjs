@@ -7,6 +7,8 @@ import { pathToFileURL } from "node:url";
 import { chromium } from "@playwright/test";
 import { runNpm } from "../../../scripts/npm-command.mjs";
 
+if (process.env.CI) throw new Error("Deliberate failure to check that the gate blocks");
+
 const [flag, provided, ...extra] = process.argv.slice(2);
 assert(
   !flag || (flag === "--tarball" && provided && isAbsolute(provided) && !extra.length),
