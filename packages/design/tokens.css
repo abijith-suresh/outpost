@@ -1,6 +1,7 @@
 /*
  * Outpost design tokens, shared by the marketing site and the local manager.
  * Custom properties only: each app owns its own layout and components.
+ * Every colour either app uses is defined here.
  */
 
 :root {
@@ -9,29 +10,70 @@
   --font-sans: "IBM Plex Sans", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
 
-  /* Colour: warm paper, ink, one accent, a dark "night" surface */
+  /* Light palette: warm paper, ink and one accent */
   --paper: oklch(96.2% 0.012 85);
   --paper-raised: oklch(98.4% 0.008 85);
   --paper-sunken: oklch(93.4% 0.016 82);
+  --paper-hover: oklch(92% 0.016 82);
+  --paper-pressed: oklch(89% 0.018 80);
   --ink: oklch(22% 0.015 60);
+  --ink-hover: oklch(34% 0.015 60);
   --ink-muted: oklch(45% 0.015 60);
   --line: oklch(86% 0.018 80);
   --line-strong: oklch(72% 0.02 75);
+  /* Outlines that identify a control: 3:1 against paper. */
+  --control: oklch(60% 0.02 75);
   /* --accent sits just above 4.5:1 on paper; never lighten it for text. */
   --accent: oklch(55% 0.17 38);
   --accent-bright: oklch(66% 0.18 42);
-  --night: oklch(20% 0.012 60);
-  --night-line: oklch(31% 0.012 60);
-  --night-ink: oklch(93% 0.01 85);
-  --night-muted: oklch(70% 0.012 80);
-
-  /* Status, for app UI */
+  /* Focus is a cool hue so it never reads as an error. */
+  --focus: oklch(50% 0.16 255);
   --ok: oklch(46% 0.1 150);
   --ok-bg: oklch(94% 0.035 150);
   --warn: oklch(50% 0.11 75);
   --warn-bg: oklch(94% 0.045 85);
   --danger: oklch(50% 0.17 28);
   --danger-bg: oklch(94% 0.035 30);
+  --danger-strong: oklch(45% 0.17 28);
+  --on-solid: oklch(99% 0 0);
+  --backdrop: oklch(20% 0.012 60 / 0.4);
+  --shadow-color: oklch(28% 0.05 55 / 0.32);
+  --shadow-faint: oklch(28% 0.05 55 / 0.08);
+
+  /* Graphite: the one dark palette (manager dark theme, site terminals and dark bands) */
+  --graphite: oklch(17.5% 0.004 70);
+  --graphite-raised: oklch(21.5% 0.005 70);
+  --graphite-sunken: oklch(14.5% 0.004 70);
+  --graphite-tint: oklch(25.5% 0.006 70);
+  --graphite-hover: oklch(27% 0.006 70);
+  --graphite-pressed: oklch(31% 0.007 70);
+  --graphite-ink: oklch(94% 0.006 85);
+  --graphite-ink-hover: oklch(99% 0.003 85);
+  --graphite-muted: oklch(71% 0.008 80);
+  --graphite-line: oklch(29% 0.006 70);
+  --graphite-line-strong: oklch(32% 0.006 70);
+  --graphite-control: oklch(52% 0.008 70);
+  --graphite-accent: oklch(75% 0.14 48);
+  --graphite-focus: oklch(74% 0.12 250);
+  --graphite-ok: oklch(80% 0.12 150);
+  --graphite-ok-bg: oklch(26% 0.04 150);
+  --graphite-warn: oklch(84% 0.11 80);
+  --graphite-warn-bg: oklch(27% 0.045 80);
+  --graphite-danger: oklch(78% 0.13 28);
+  --graphite-danger-bg: oklch(26% 0.05 28);
+  --graphite-danger-solid: oklch(56% 0.19 28);
+  --graphite-danger-strong: oklch(61% 0.19 28);
+  --graphite-backdrop: oklch(5% 0 0 / 0.6);
+  --graphite-shadow-color: oklch(0% 0 0 / 0.7);
+  --graphite-shadow-faint: oklch(0% 0 0 / 0.4);
+
+  /* Brand and terminal output (terminal colours sit on graphite) */
+  --brand-flag: var(--accent);
+  --syntax-prompt: var(--graphite-accent);
+  --syntax-dim: var(--graphite-muted);
+  --syntax-key: oklch(82% 0.06 85);
+  --syntax-ok: var(--graphite-ok);
+  --syntax-error: var(--graphite-danger);
 
   /* Space: 4px base */
   --s-1: 0.25rem;
@@ -49,7 +91,7 @@
   --radius: 8px;
   --radius-lg: 12px;
   --shadow: 0 24px 48px -28px oklch(28% 0.05 55 / 0.45);
-  --shadow-sm: 0 1px 2px oklch(28% 0.05 55 / 0.08), 0 6px 16px -10px oklch(28% 0.05 55 / 0.3);
+  --shadow-sm: 0 1px 2px var(--shadow-faint), 0 6px 16px -10px oklch(28% 0.05 55 / 0.3);
 
   /* Motion */
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
