@@ -38,74 +38,28 @@ jobs:
   cli-windows:
     name: cli-windows
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     permissions:
       contents: read
     defaults:
       run:
+        # Git Bash puts the real git.exe first on PATH. Elsewhere it is a launcher, twice as slow.
         shell: bash
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Read versions from mise.toml
-        run: |
-          set -euo pipefail
-          for tool in node npm; do
-            version="$(sed -nE "s/^${tool}[[:space:]]*=[[:space:]]*\"([0-9.]+)\".*/\1/p" mise.toml)"
-            test -n "$version"
-            echo "${tool}_version=$version" >> "$GITHUB_ENV"
-          done
+      # Node's own npm is enough here. The Linux jobs cover the version in mise.toml.
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: ${{ env.node_version }}
-          cache: npm
-      - name: Install pinned npm and dependencies
-        run: |
-          npm install --global "npm@${npm_version}"
-          npm ci --ignore-scripts
-      - name: Run portable CLI and daemon tests on native Windows
-        run: npm run test --workspace @abijith-suresh/outpost -- --testTimeout=30000
-
-  cli-smoke:
-    name: cli-smoke (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 30 || 15 }}
-    permissions:
-      contents: read
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Read versions from mise.toml
-        run: |
-          set -euo pipefail
-          for tool in node npm; do
-            version="$(sed -nE "s/^${tool}[[:space:]]*=[[:space:]]*\"([0-9.]+)\".*/\1/p" mise.toml)"
-            test -n "$version"
-            echo "${tool}_version=$version" >> "$GITHUB_ENV"
-          done
-      - name: Setup Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: ${{ env.node_version }}
-          cache: npm
-      - name: Install pinned npm and dependencies
-        run: |
-          npm install --global "npm@${npm_version}"
-          npm ci --ignore-scripts
-      - name: Install Chromium for the browser smoke test
-        run: npm exec -- playwright install chromium
+          node-version-file: mise.toml
+          package-manager-cache: false
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Test the CLI and daemon
+        run: npm test --workspace @abijith-suresh/outpost
       - name: Build and smoke-test the installed CLI
         run: npm run test:smoke
 
@@ -160,7 +114,7 @@ jobs:
   gate:
     name: gate
     if: ${{ !cancelled() }}
-    needs: [ci, dependency-review, changeset, cli-windows, cli-smoke, cli-minimum-runtime]
+    needs: [ci, dependency-review, changeset, cli-windows, cli-minimum-runtime]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

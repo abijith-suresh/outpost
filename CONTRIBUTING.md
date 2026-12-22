@@ -49,7 +49,7 @@ The manager and [Astro website](apps/website) share [design tokens and fonts](pa
 | --- | --- |
 | `npm run verify` | Check formatting, lint, types, tests, generated docs and the website build before pushing. |
 | `npm test` | Run workspace tests. |
-| `npm run test:smoke` | Pack and install the CLI in a temporary prefix and exercise the manager. Install Chromium first with `npm exec -- playwright install chromium`. |
+| `npm run test:smoke` | Pack and install the CLI in a temporary prefix and exercise the manager. Install Chromium first with `npm exec -- playwright install chromium`. Windows uses the installed Edge instead. |
 | `npm run build` | Build all workspaces. |
 | `npm run dev -w outpost-website` | Run the site locally. |
 

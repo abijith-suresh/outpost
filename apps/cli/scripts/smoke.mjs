@@ -55,7 +55,10 @@ function pack() {
 }
 
 async function checkBrowser(worktree) {
-  const browser = await chromium.launch();
+  // Every Windows machine has Edge, so nothing needs downloading there.
+  const browser = await chromium.launch(
+    process.platform === "win32" ? { channel: "msedge" } : undefined
+  );
   try {
     const page = await browser.newPage();
     page.setDefaultTimeout(10000);
