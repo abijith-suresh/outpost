@@ -46,6 +46,7 @@ describe("status", () => {
       head: created.members[0].baseCommit,
       branchTip: created.members[0].baseCommit,
       base: { branch: "main", commit: created.members[0].baseCommit },
+      commits: 0,
       changes: { staged: 0, unstaged: 0, untracked: 0, conflicted: 0, ignored: 0 },
       blockers: [],
     });
@@ -83,6 +84,10 @@ describe("status", () => {
       )
     ).toEqual([["wrong-branch"], ["detached"]]);
     expect(status.members[0].branch).toBe("other");
+    const detachedHead = git(pathOf("b"), "rev-parse", "HEAD").slice(0, 12);
+    expect(status.members[1].blockers[0].message).toBe(
+      `b isn't on a branch (detached at ${detachedHead}). Save any commits with git -C ${pathOf("b")} branch <name> first, then run git -C ${pathOf("b")} switch feat/TCK-1.`
+    );
     rmSync(pathOf("a"), { recursive: true, force: true });
     rmSync(pathOf("b"), { recursive: true, force: true });
     git(path.dirname(pathOf("b")), "init", "--quiet", "b");
@@ -90,6 +95,24 @@ describe("status", () => {
     expect(status.members.map((member: { worktree: string }) => member.worktree)).toEqual([
       "missing",
       "foreign",
+    ]);
+  });
+
+  it("counts commits on the branch and reports a lock that removal would refuse", async () => {
+    const { home, pathOf } = await workspace();
+    writeFileSync(path.join(pathOf("a"), "work.txt"), "work\n");
+    git(pathOf("a"), "add", "work.txt");
+    git(pathOf("a"), "commit", "--quiet", "-m", "one");
+    git(pathOf("a"), "commit", "--quiet", "--allow-empty", "-m", "two");
+    git(storeOf(home, "b"), "worktree", "lock", pathOf("b"));
+    const status = await partial("status", "TCK-1");
+    expect(status.ready).toBe(false);
+    expect(status.members.map((m: { commits: number }) => m.commits)).toEqual([2, 0]);
+    expect(status.members[1].blockers).toEqual([
+      {
+        code: "locked",
+        message: `${pathOf("b")} is locked. Run git worktree unlock ${pathOf("b")} first.`,
+      },
     ]);
   });
 

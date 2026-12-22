@@ -1,5 +1,5 @@
 /**
- * The contract between the Outpost daemon and its clients (the CLI and the browser UI).
+ * The contract between the Outpost daemon and its clients (the CLI and the browser manager).
  * Every operation is `POST /api/v1/<name with "/" for spaces>` with a JSON body
  * `{ input, environment? }` and a JSON `Reply`. Only the CLI may send its environment, so that Git
  * sees the caller's SSH agent, proxy and credentials. This module stays free of runtime dependencies so every client can import it.
@@ -18,8 +18,10 @@ export type Repository = {
   id: string;
   /** Credential-free fetch URL. */
   remoteUrl: string;
-  /** Absent follows the remote HEAD. */
+  /** Absent uses the remote's default branch. */
   baseBranch?: string;
+  /** The remote's default branch as last seen when adding or fetching. Display only. */
+  defaultBranch?: string;
   tags: readonly string[];
   addedAt: string;
   store: { path: string; initialized: boolean };
@@ -44,7 +46,8 @@ export type BlockerCode =
   | "detached"
   | "wrong-branch"
   | "worktree-removed"
-  | "untrusted";
+  | "untrusted"
+  | "locked";
 
 export type StatusMember = {
   id: string;
@@ -58,6 +61,8 @@ export type StatusMember = {
   head: string | null;
   branchTip: string | null;
   base: { branch: string; commit: string };
+  /** Commits on the branch since its starting commit, counted locally. */
+  commits: number | null;
   changes: Changes | null;
   blockers: ReadonlyArray<{ code: BlockerCode; message: string }>;
 };
@@ -77,6 +82,22 @@ export type RemoveBlocker = {
     | "untrusted"
     | "changed";
   message: string;
+  /** Whether the user's approval (`force`) overrides it. Never true for locked, foreign or unconfirmed. */
+  overridable: boolean;
+  /** For `dirty`: what removal would delete. */
+  files?: ChangedFiles;
+};
+
+/** Up to 20 names of each kind, with totals. Ignored files are only counted. */
+export type ChangedFiles = {
+  /** Tracked files with staged, unstaged or conflicting changes. */
+  modified: readonly string[];
+  untracked: readonly string[];
+  modifiedCount: number;
+  untrackedCount: number;
+  ignoredCount: number;
+  /** Submodules that may hold commits only this checkout has. */
+  submodules: boolean;
 };
 
 export type RemovedMember = {
@@ -89,6 +110,8 @@ export type RemovedMember = {
     name: string;
     tip: string | null;
     base: string;
+    /** Whether the tip is in the base as last fetched. Removal fetches the base again to decide. */
+    merged: boolean | null;
     outcome: "deleted" | "would-delete" | "verify-on-removal" | "kept" | "missing";
     reason?:
       | "merged"
@@ -118,7 +141,12 @@ export type Selection = {
 /** Every operation's input and result. An operation is named after its CLI command. */
 export type Operations = {
   create: {
-    input: Selection & { offline: boolean; dryRun: boolean };
+    input: Selection & {
+      offline: boolean;
+      dryRun: boolean;
+      /** A base per repository id, overriding `base` for that repository. */
+      bases?: Readonly<Record<string, string>>;
+    };
     data: {
       ticket: string;
       path: string;
@@ -129,7 +157,8 @@ export type Operations = {
         id: string;
         path: string;
         branch: string;
-        base: string;
+        /** null in an online dry run when the remote's default branch was never seen. */
+        base: string | null;
         baseCommit: string | null;
         fetched: boolean;
       }>;
@@ -156,11 +185,15 @@ export type Operations = {
       offline: boolean;
       /** Approved branch deletions: repository id to the exact tip the user approved. */
       discard: Readonly<Record<string, string>>;
+      /** The `fingerprint` of the reviewed dry run. Removal refuses if the workspace changed since. */
+      expect?: string;
     };
     data: {
       ticket: string;
       path: string;
       dryRun: boolean;
+      /** Identifies the inspected state, to pass back as `expect`. */
+      fingerprint: string;
       status: "preview" | "blocked" | "removed" | "partial";
       blockers: readonly RemoveBlocker[];
       members: readonly RemovedMember[];
@@ -178,6 +211,8 @@ export type Operations = {
       base?: string;
       tags: readonly string[];
       dryRun: boolean;
+      /** Skips checking the remote, so its default branch stays unknown until the first fetch. */
+      offline?: boolean;
     };
     data: {
       action: "registered" | "already-registered";
@@ -193,7 +228,7 @@ export type Operations = {
   "repo set": {
     input: {
       id: string;
-      /** null clears the default, so the repository follows the remote HEAD again. */
+      /** null clears the base, so the repository uses the remote's default branch again. */
       base?: string | null;
       addTags: readonly string[];
       removeTags: readonly string[];
@@ -209,13 +244,13 @@ export type Operations = {
     input: { id: string } | { source: string; remote?: string };
     data: { branches: readonly string[]; head: string | null; truncated: boolean };
   };
-  "config show": {
+  "config list": {
     input: Empty;
     data: {
       version: number;
       worktreesRoot: string;
       trustedWorktreesRoots: readonly string[];
-      extraInstructions: string;
+      guidance: string;
       home: string;
       initialized: boolean;
       configFile: string;
@@ -226,7 +261,7 @@ export type Operations = {
     input: { worktreesRoot: string };
     data: { worktreesRoot: string; trustedWorktreesRoots: readonly string[] };
   };
-  /** An empty text clears the extra instructions. */
+  /** An empty text clears the guidance. */
   "guidance set": { input: { text: string }; data: { bytes: number } };
   "guidance preview": {
     input: Selection;
@@ -255,6 +290,15 @@ export type Operations = {
   };
 };
 export type OperationName = keyof Operations;
+
+/** Browser-only endpoints outside `Operations`. Their body is the input itself, not `{ input }`. */
+export type BrowserEndpoints = {
+  /** Trades a private link's single-use proof for a bearer that lasts until Outpost stops. */
+  pair: { input: { proof: string }; data: { bearer: string } };
+  session: { input: Empty; data: { version: string; userHome: string } };
+  /** Sent by a visible tab so Outpost does not stop while someone is looking. */
+  heartbeat: { input: Empty; data: null };
+};
 export type Input<Name extends OperationName> = Operations[Name]["input"];
 export type Data<Name extends OperationName> = Operations[Name]["data"];
 type Empty = Record<string, never>;
@@ -267,61 +311,45 @@ export type OutpostFailure = {
   message: string;
   retryable: boolean;
   action: string;
+  /** `ambiguous-remote`: the clone's remote names, to choose one with `--remote`. */
+  remotes?: readonly string[];
 };
+
+/** Structured facts a failure carries next to its message. */
+export type FailureDetails = Pick<OutpostFailure, "remotes">;
 
 /** Whether a retry can succeed unchanged, and what to do next. */
 export const RECOVERY = {
-  "lock-held": [
-    true,
-    "Wait for the other Outpost operation to finish. After a crash, inspect the lock owner reported by outpost doctor before removing the lock file.",
-  ],
-  "repo-missing": [false, "Run outpost repo list and use a registered repository id."],
-  "repo-exists": [
-    false,
-    "Run outpost repo list. Reuse the registered id, or pass a different --id.",
-  ],
-  "repo-in-use": [false, "Remove the workspaces that use this repository before unregistering it."],
-  "ambiguous-remote": [false, "Pass --remote <name> to choose one of the clone's remotes."],
-  "workspace-missing": [false, "Run outpost list and use an existing ticket."],
-  "workspace-exists": [
-    false,
-    "Run outpost status <ticket> to resume the existing workspace, or choose another ticket.",
-  ],
-  "branch-exists": [
-    false,
-    "Choose another branch with --branch or --type. Outpost never resets or attaches existing branches.",
-  ],
-  "fetch-failed": [
-    true,
-    "Check the network and remote access, then retry. Use --offline only to deliberately start from cached refs.",
-  ],
-  "base-missing": [
-    false,
-    "Check the base branch name. Offline creation needs a base fetched by an earlier online create.",
-  ],
+  "lock-held": [true, "Wait for the other operation to finish, then retry."],
+  "repo-missing": [false, "Run outpost repo list to see repository IDs."],
+  "repo-exists": [false, "Run outpost repo list to see repositories."],
+  "repo-in-use": [false, "Remove those workspaces first."],
+  "ambiguous-remote": [false, "Pass --remote with one of the clone's remotes."],
+  "workspace-missing": [false, "Run outpost list to see workspaces."],
+  "workspace-exists": [false, "Choose another ticket."],
+  "workspace-changed": [false, "Review the workspace again, then retry."],
+  "branch-exists": [false, "Choose another name with --branch, or another prefix with --type."],
+  "fetch-failed": [true, "Check the URL, network and access, then retry."],
+  "base-missing": [false, "Check the branch name."],
   "unsupported-state": [
     false,
-    "Outpost left this data untouched. Finish it with the release that created it, or move it aside and start a new Outpost home.",
+    "Use the Outpost version that made it, or set OUTPOST_HOME to a new folder and add your repositories again.",
   ],
-  "invalid-arguments": [false, "Run outpost help <command> and correct the command."],
-  "invalid-state": [false, "Preserve existing files and run outpost doctor."],
-  "operation-failed": [
-    false,
-    "Preserve existing files and run outpost status <ticket> or outpost doctor.",
-  ],
-  "daemon-unavailable": [
-    true,
-    "Run outpost daemon run in a terminal to see why the background process cannot start.",
-  ],
-  interrupted: [
-    false,
-    "The outcome is unknown. Run outpost status <ticket> or outpost list before retrying.",
-  ],
+  "invalid-arguments": [false, "Run outpost help to see usage."],
+  "invalid-state": [false, "Don't delete anything yet; run outpost doctor."],
+  "operation-failed": [false, "Run outpost doctor to check for problems."],
+  "daemon-unavailable": [true, "Run outpost daemon run to see why Outpost can't start."],
+  interrupted: [false, "Run outpost list to see what changed, then retry."],
   unauthorized: [false, "Run outpost ui for a new private link."],
 } as const satisfies Record<string, readonly [retryable: boolean, action: string]>;
 export type ErrorReason = keyof typeof RECOVERY;
 
-export function failure(reason: ErrorReason, message: string, action?: string): OutpostFailure {
+export function failure(
+  reason: ErrorReason,
+  message: string,
+  action?: string,
+  details?: FailureDetails
+): OutpostFailure {
   const [retryable, fallback] = RECOVERY[reason];
-  return { reason, message, retryable, action: action ?? fallback };
+  return { reason, message, retryable, action: action ?? fallback, ...details };
 }

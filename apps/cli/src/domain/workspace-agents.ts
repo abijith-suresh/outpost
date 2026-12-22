@@ -10,14 +10,15 @@ const AGENTS_MARKER_PREFIX = "<!-- outpost:workspace-agents sha256=";
 const MARKER = /^<!-- outpost:workspace-agents sha256=([a-f0-9]{64}) -->\r?\n/;
 
 type AgentsManifest = Pick<Manifest, "ticket" | "branch"> & {
-  members: ReadonlyArray<{ id: string; base: string; baseCommit?: string }>;
+  /** A null base is a preview's unknown default branch. */
+  members: ReadonlyArray<{ id: string; base: string | null; baseCommit?: string }>;
 };
 
 function sha256(content: string) {
   return createHash("sha256").update(content).digest("hex");
 }
 
-export function renderAgentsMarkdown(manifest: AgentsManifest, extraInstructions: string) {
+export function renderAgentsMarkdown(manifest: AgentsManifest, guidance: string) {
   const members = manifest.members.map((member) =>
     [
       `### ${member.id}`,
@@ -25,15 +26,15 @@ export function renderAgentsMarkdown(manifest: AgentsManifest, extraInstructions
       "```",
       `    worktree: ${JSON.stringify(`./${member.id}`)}`,
       `    branch: ${JSON.stringify(manifest.branch)}`,
-      `    base: ${JSON.stringify(`origin/${member.base}`)}`,
-      `    baseCommit: ${member.baseCommit ? JSON.stringify(member.baseCommit) : "resolved at creation"}`,
+      `    base: ${member.base === null ? "the remote's default branch" : JSON.stringify(`origin/${member.base}`)}`,
+      ...(member.baseCommit ? [`    baseCommit: ${JSON.stringify(member.baseCommit)}`] : []),
       "```",
     ].join("\n")
   );
   let body = [
     "# Outpost Workspace",
     "",
-    "This directory holds one ticket workspace. It is not a Git repository.",
+    `This directory holds the ${manifest.ticket} workspace. It is not a Git repository.`,
     "",
     "## Working Rules",
     "",
@@ -41,7 +42,7 @@ export function renderAgentsMarkdown(manifest: AgentsManifest, extraInstructions
     "- Run Git, build, test and commit commands inside the relevant worktree.",
     "- Read that worktree's own AGENTS.md, if present, before modifying it.",
     "- Work on the listed branch. Outpost never pushes; push when the work is ready.",
-    "- Run `outpost status <ticket> --json` to check members before resuming work.",
+    `- Run \`outpost status ${manifest.ticket} --json\` to check the worktrees before resuming work.`,
     "- Outpost generated this file and records its content hash. Do not edit it.",
     "",
     "## Workspace",
@@ -56,8 +57,8 @@ export function renderAgentsMarkdown(manifest: AgentsManifest, extraInstructions
     members.join("\n\n"),
     "",
   ].join("\n");
-  if (extraInstructions) {
-    body += `\n## Additional Instructions\n\n${extraInstructions}`;
+  if (guidance) {
+    body += `\n## Guidance\n\n${guidance}`;
     if (!body.endsWith("\n")) body += "\n";
   }
   return `${AGENTS_MARKER_PREFIX}${sha256(body)} -->\n${body}`;

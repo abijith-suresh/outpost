@@ -24,7 +24,9 @@ describe("Git child processes", () => {
     const args = alias(
       'process.stdout.write("plausible result"); process.stderr.write("failure detail"); process.exitCode = 9'
     );
-    await expect(run(git(createTempDir(), args))).rejects.toThrow(/exit status 9.*failure detail/);
+    await expect(run(git(createTempDir(), args))).rejects.toThrow(
+      /git probe failed: failure detail/
+    );
   });
   it("bounds retained bytes while draining both streams", async () => {
     const args = alias(
@@ -67,7 +69,7 @@ describe("Git child processes", () => {
 
 it("keeps a fetch failure flooding stderr bounded and classified", async () => {
   useHome();
-  await ok("repo", "add", "ssh://git@example.invalid/team/svc.git");
+  await ok("repo", "add", "ssh://git@example.invalid/team/svc.git", "--offline");
   // Emit a URL whose credentials cross the capture limit.
   process.env.GIT_SSH_VARIANT = "ssh";
   process.env.GIT_SSH_COMMAND = `node -e 'process.stderr.write("https://user:secret" + "x".repeat(400000) + "@example.invalid"); process.exitCode = 23' --`;

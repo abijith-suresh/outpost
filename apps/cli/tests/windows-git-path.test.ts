@@ -32,7 +32,7 @@ describe("bounded Windows Git paths", () => {
       await run(validateWindowsGitPathLength("a".repeat(221), "gitdir")),
       "221 UTF-8 bytes",
       "maximum 220",
-      "shorter user-owned root"
+      "too long for Git on Windows"
     );
     expect(
       Exit.isSuccess(await run(validateWindowsGitPathLength(`${"界".repeat(73)}a`, "gitdir")))

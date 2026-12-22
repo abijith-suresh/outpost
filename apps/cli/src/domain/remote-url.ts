@@ -15,10 +15,19 @@ type RemoteUrl = {
 
 const SCHEMES = new Set(["https", "http", "ssh", "git", "file"]);
 
+const URL_ACTION = "Pass an https, ssh or file:// URL, or the path of a local clone.";
+
 function invalid(message: string) {
   // Never echo the URL: it may contain credentials.
-  return outpostError("invalid-arguments", `Invalid remote URL: ${message}`);
+  return outpostError("invalid-arguments", `Invalid remote URL: ${message}`, URL_ACTION);
 }
+
+const credentials = () =>
+  outpostError(
+    "invalid-arguments",
+    "The URL contains a username or password.",
+    "Remove them; Git uses your credential helper or SSH keys."
+  );
 
 function stripGit(value: string) {
   return value.replace(/\/+$/, "").replace(/\.git$/, "");
@@ -55,14 +64,12 @@ export function parseRemoteUrl(
       try {
         url = new URL(value);
       } catch {
-        return Effect.fail(invalid("it could not be parsed."));
+        return Effect.fail(invalid("it isn't a valid URL."));
       }
       if (url.search || url.hash)
         return Effect.fail(invalid("query strings and fragments are not allowed."));
       if (url.password || ((scheme === "https" || scheme === "http") && url.username))
-        return Effect.fail(
-          invalid("it contains credentials. Use a Git credential helper or SSH keys instead.")
-        );
+        return Effect.fail(credentials());
       if (scheme === "file") {
         if (url.host) return Effect.fail(invalid("file URLs must name a local path."));
         let filePath: string;
@@ -86,7 +93,13 @@ export function parseRemoteUrl(
     if (scp && urlLike) {
       // Also covers user:password@host/path and remote helpers such as https::<url>.
       if (/[?#]|^:|^[^/]*@/.test(scp[3]))
-        return Effect.fail(invalid("it may contain credentials. Use [user@]host:path."));
+        return Effect.fail(
+          outpostError(
+            "invalid-arguments",
+            "The address may contain a password or token.",
+            "Use the form user@host:path."
+          )
+        );
       const result = finish(value, scp[2], scp[3]);
       return result
         ? Effect.succeed(result)
@@ -101,14 +114,11 @@ export function discoverCloneRemote(clonePath: string, remoteName: string | unde
     const fs = yield* FileSystem.FileSystem;
     if (!path.isAbsolute(clonePath))
       return yield* Effect.fail(
-        outpostError("invalid-arguments", "A clone path must be absolute.")
+        outpostError("invalid-arguments", "A clone path must be absolute.", URL_ACTION)
       );
     if (!(yield* fs.exists(clonePath).pipe(Effect.orElseSucceed(() => false))))
       return yield* Effect.fail(
-        outpostError(
-          "invalid-arguments",
-          `${clonePath} is neither a supported remote URL nor an existing clone. Pass an https, ssh or file:// URL, or the path of a local clone.`
-        )
+        outpostError("invalid-arguments", `${clonePath} is not a URL or a Git clone.`, URL_ACTION)
       );
     const gitDir = yield* gitResult(clonePath, [
       "rev-parse",
@@ -117,7 +127,7 @@ export function discoverCloneRemote(clonePath: string, remoteName: string | unde
     ]);
     if (gitDir.exitCode !== 0 || gitDir.stdoutTruncated)
       return yield* Effect.fail(
-        outpostError("invalid-arguments", `${clonePath} is not a Git repository.`)
+        outpostError("invalid-arguments", `${clonePath} isn't a Git repository.`, URL_ACTION)
       );
     const remotes = (yield* git(clonePath, ["remote"])).split("\n").filter(Boolean);
     let selected = remoteName;
@@ -126,20 +136,29 @@ export function discoverCloneRemote(clonePath: string, remoteName: string | unde
         return yield* Effect.fail(
           outpostError(
             "invalid-arguments",
-            `${clonePath} has no remotes. Pass the repository URL instead; use file:// for a local repository.`
+            `${clonePath} has no remotes.`,
+            "Pass the repository URL instead; use file:// for a local repository."
           )
         );
       if (remotes.length > 1)
         return yield* Effect.fail(
           outpostError(
             "ambiguous-remote",
-            `${clonePath} has several remotes (${remotes.join(", ")}). Pass --remote <name> to choose one.`
+            `${clonePath} has several remotes: ${remotes.join(", ")}.`,
+            `Pass ${remotes.map((name) => `--remote ${name}`).join(" or ")}.`,
+            { remotes }
           )
         );
       selected = remotes[0];
     } else if (!remotes.includes(selected)) {
       return yield* Effect.fail(
-        outpostError("invalid-arguments", `${clonePath} has no remote named ${selected}.`)
+        outpostError(
+          "invalid-arguments",
+          `${clonePath} has no remote named ${selected}.`,
+          remotes.length
+            ? `Pass ${remotes.map((name) => `--remote ${name}`).join(" or ")}.`
+            : "Pass the repository URL instead."
+        )
       );
     }
     const raw = (yield* git(clonePath, ["remote", "get-url", "--", selected])).trim();
@@ -155,7 +174,8 @@ export function discoverCloneRemote(clonePath: string, remoteName: string | unde
         Effect.mapError(() =>
           outpostError(
             "invalid-arguments",
-            `Remote ${selected} of ${clonePath} points to a missing local path.`
+            `Remote ${selected} of ${clonePath} points to a folder that doesn't exist.`,
+            "Fix it with git remote set-url, or pass the URL instead."
           )
         )
       );

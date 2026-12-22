@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import type { Changes } from "../protocol.js";
+import type { ChangedFiles, Changes } from "../protocol.js";
 import { type GitOptions, runGit } from "./child-process.js";
 import { COMMIT_HASH } from "./names.js";
 import { outpostError } from "./outpost-error.js";
@@ -7,6 +7,23 @@ import { outpostError } from "./outpost-error.js";
 // An insteadOf rewrite can add credentials to a URL that was safe at registration.
 function redact(text: string) {
   return text.replace(/:\/\/[^\s/]+@/g, "://");
+}
+
+/**
+ * Git's error output as one line: the first fatal or error line, after the first line when that
+ * says something else (a hook's own message, say).
+ */
+export function gitReason(stderr: string) {
+  const clean = (line: string) => line.replace(/^(?:fatal|error):\s*/, "").replace(/\.$/, "");
+  const lines = stderr
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith("hint:"));
+  const error = lines.find((line) => /^(?:fatal|error):/.test(line));
+  const first = lines[0];
+  if (!first) return "Git gave no reason";
+  const reason = error && error !== first ? `${clean(first)} (${clean(error)})` : clean(first);
+  return reason.slice(0, 300);
 }
 
 // Pin discovery so checks and changes always reach the same store.
@@ -44,10 +61,7 @@ export function git(
     const result = yield* gitResult(cwd, args, options);
     if (result.exitCode !== 0)
       return yield* Effect.fail(
-        outpostError(
-          reason,
-          `git ${commandName(args)} failed (exit status ${result.exitCode}): ${result.stderr}`
-        )
+        outpostError(reason, `git ${commandName(args)} failed: ${gitReason(result.stderr)}.`)
       );
     if (result.stdoutTruncated)
       return yield* Effect.fail(
@@ -131,37 +145,91 @@ export function listWorktrees(store: string) {
 }
 
 // User settings must not hide changes or refresh the index.
-export function readWorktreeStatus(worktree: string) {
-  const read = (args: string[], keep?: RegExp) =>
-    git(worktree, args, "invalid-state", {
-      keep,
-      maxOutputBytes: 16 * 1024 * 1024,
-      env: { GIT_OPTIONAL_LOCKS: "0" },
-    });
+const readClean = (worktree: string, args: string[], keep?: RegExp) =>
+  git(worktree, args, "invalid-state", {
+    keep,
+    maxOutputBytes: 16 * 1024 * 1024,
+    env: { GIT_OPTIONAL_LOCKS: "0" },
+  });
+
+const status = [
+  "-c",
+  "core.fsmonitor=false",
+  // Sparse checkout handling reveals edits under skip-worktree.
+  "-c",
+  "core.sparseCheckout=true",
+  "status",
+  "-z",
+  "--ignore-submodules=none",
+];
+
+// A lowercase tag marks an assume-unchanged file. Git will not say whether it was edited.
+const readAssumed = (worktree: string) => readClean(worktree, ["ls-files", "-v", "-z"], /^[a-z] /);
+
+/**
+ * Every changed and untracked path, each with its status code, and every assume-unchanged path.
+ * Unlike readWorktreeStatus, it lists files inside untracked folders and skips ignored files.
+ */
+export function listChangedPaths(worktree: string) {
   return Effect.all(
     [
-      read([
-        "-c",
-        "core.fsmonitor=false",
-        // Sparse checkout handling reveals edits under skip-worktree.
-        "-c",
-        "core.sparseCheckout=true",
-        "status",
+      readClean(worktree, [...status, "--porcelain=v1", "--untracked-files=all"]),
+      readAssumed(worktree),
+    ],
+    { concurrency: "unbounded" }
+  ).pipe(
+    Effect.map(([output, assumed]) => {
+      const entries: Array<{ code: string; path: string }> = [];
+      const fields = output.split("\0");
+      for (let index = 0; index < fields.length; index++) {
+        const field = fields[index] as string;
+        if (!field) continue;
+        const code = field.slice(0, 2);
+        entries.push({ code, path: field.slice(3) });
+        // Renames and copies carry their original path in the next field.
+        if (/[RC]/.test(code)) index++;
+      }
+      for (const record of assumed.split("\0").slice(0, -1))
+        entries.push({ code: record.slice(0, 1), path: record.slice(2) });
+      return entries;
+    })
+  );
+}
+
+export function readWorktreeStatus(worktree: string) {
+  return Effect.all(
+    [
+      readClean(worktree, [
+        ...status,
         "--porcelain=v2",
         "--branch",
-        "-z",
         "--untracked-files=normal",
         "--ignored=matching",
-        "--ignore-submodules=none",
       ]),
-      // A lowercase tag marks an assume-unchanged file. Git will not say whether it was edited.
-      read(["ls-files", "-v", "-z"], /^[a-z] /),
+      readAssumed(worktree),
     ],
     { concurrency: "unbounded" }
   ).pipe(
     Effect.map(([output, assumed]) => {
       const changes: Changes = { staged: 0, unstaged: 0, untracked: 0, conflicted: 0, ignored: 0 };
-      changes.unstaged = assumed.split("\0").length - 1;
+      const files: ChangedFiles = {
+        modified: [],
+        untracked: [],
+        modifiedCount: 0,
+        untrackedCount: 0,
+        ignoredCount: 0,
+        submodules: false,
+      };
+      // Paths may contain spaces, so a path is everything after the fixed fields.
+      const note = (kind: "modified" | "untracked", field: string, fixed: number) => {
+        files[`${kind}Count`]++;
+        if (files[kind].length < 20)
+          (files[kind] as string[]).push(field.split(" ").slice(fixed).join(" "));
+      };
+      for (const record of assumed.split("\0").slice(0, -1)) {
+        changes.unstaged++;
+        note("modified", record, 1);
+      }
       let head: string | null = null;
       let branch: string | null = null;
       const fields = output.split("\0");
@@ -176,13 +244,21 @@ export function readWorktreeStatus(worktree: string) {
         } else if (field.startsWith("1 ") || field.startsWith("2 ")) {
           if (field[2] !== ".") changes.staged++;
           if (field[3] !== ".") changes.unstaged++;
+          note("modified", field, field.startsWith("1 ") ? 8 : 9);
           // Renames and copies carry their original path in the next field.
           if (field.startsWith("2 ")) index++;
-        } else if (field.startsWith("u ")) changes.conflicted++;
-        else if (field.startsWith("? ")) changes.untracked++;
-        else if (field.startsWith("! ")) changes.ignored++;
+        } else if (field.startsWith("u ")) {
+          changes.conflicted++;
+          note("modified", field, 10);
+        } else if (field.startsWith("? ")) {
+          changes.untracked++;
+          note("untracked", field, 1);
+        } else if (field.startsWith("! ")) {
+          changes.ignored++;
+          files.ignoredCount++;
+        }
       }
-      return { head, branch, changes };
+      return { head, branch, changes, files };
     })
   );
 }

@@ -14,8 +14,8 @@ import {
 import { asOutpostError, type OutpostError, outpostError } from "./outpost-error.js";
 import { writeJsonFileAtomic } from "./store.js";
 
-const CONFIG_VERSION = 4;
-const REGISTRY_VERSION = 5;
+const CONFIG_VERSION = 5;
+const REGISTRY_VERSION = 6;
 
 const TAG_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
@@ -24,7 +24,8 @@ const ConfigSchema = Schema.Struct({
   worktreesRoot: AbsolutePathSchema,
   /** Every root a recorded workspace may use; always includes worktreesRoot. */
   trustedWorktreesRoots: Schema.Array(AbsolutePathSchema),
-  extraInstructions: Schema.String,
+  /** Added to every new workspace's AGENTS.md. */
+  guidance: Schema.String,
 });
 export type OutpostConfig = typeof ConfigSchema.Type;
 
@@ -32,6 +33,7 @@ const RepositorySchema = Schema.Struct({
   id: RepositoryIdSchema,
   remoteUrl: RemoteUrlSchema,
   baseBranch: Schema.optional(BranchNameSchema),
+  defaultBranch: Schema.optional(BranchNameSchema),
   tags: Schema.Array(Schema.String.check(Schema.isPattern(TAG_PATTERN))),
   addedAt: Schema.String,
 });
@@ -49,10 +51,14 @@ export function validateTag(tag: string): Effect.Effect<void, OutpostError> {
     : Effect.fail(
         outpostError(
           "invalid-arguments",
-          `Invalid tag ${JSON.stringify(tag)}: use 1-64 lowercase letters, numbers, dots, underscores or hyphens, starting with a letter or number.`
+          `Tag ${JSON.stringify(tag)} isn't valid.`,
+          "Use up to 64 lowercase letters, numbers, dots, dashes or underscores, starting with a letter or number."
         )
       );
 }
+
+export const REPOSITORY_ID_RULE =
+  "Use up to 64 lowercase letters, numbers, dots, dashes or underscores.";
 
 export function validateRepositoryId(id: string): Effect.Effect<void, OutpostError> {
   return isRepositoryId(id)
@@ -60,18 +66,20 @@ export function validateRepositoryId(id: string): Effect.Effect<void, OutpostErr
     : Effect.fail(
         outpostError(
           "invalid-arguments",
-          `Invalid repository id ${JSON.stringify(id)}: use 1-64 lowercase letters, numbers, dots, underscores or hyphens that form a portable folder name.`
+          `Repository ID ${JSON.stringify(id)} isn't valid.`,
+          REPOSITORY_ID_RULE
         )
       );
 }
 
-export function validateExtraInstructions(value: string): Effect.Effect<void, OutpostError> {
+export function validateGuidance(value: string): Effect.Effect<void, OutpostError> {
   return Buffer.byteLength(value, "utf8") <= 65536 && !value.includes("\0")
     ? Effect.void
     : Effect.fail(
         outpostError(
           "invalid-arguments",
-          "Extra instructions must be UTF-8 text without NUL characters, at most 65536 bytes."
+          "Guidance must be text of at most 64 KB.",
+          "Shorten the guidance, then retry."
         )
       );
 }
@@ -90,16 +98,15 @@ function defaultConfig(home: string): OutpostConfig {
     version: CONFIG_VERSION,
     worktreesRoot,
     trustedWorktreesRoots: [worktreesRoot],
-    extraInstructions: "",
+    guidance: "",
   };
 }
 
 function unsupported(file: string, label: string, found: unknown, required: number) {
-  const version = typeof found === "number" ? `version ${found}` : "an unversioned format";
+  const version = typeof found === "number" ? `${label} version ${found}` : `no ${label} version`;
   return outpostError(
     "unsupported-state",
-    `${file} uses ${label} ${version}; this release needs version ${required} and will not migrate or rewrite it.`,
-    "Keep the existing home for its workspaces and finish them with the release that created them or with Git. Point OUTPOST_HOME at a new directory, or move this home aside, then register repositories again with outpost repo add."
+    `${file} was made by a different Outpost version (${version}; this version needs ${required}), so this version won't change it.`
   );
 }
 
@@ -180,10 +187,10 @@ function validateConfig(config: OutpostConfig) {
       return yield* Effect.fail(
         outpostError(
           "invalid-state",
-          "Config workspace roots must be absolute, unique and include worktreesRoot."
+          "The worktrees folders in config.json must be absolute, unique and include worktreesRoot."
         )
       );
-    yield* validateExtraInstructions(config.extraInstructions);
+    yield* validateGuidance(config.guidance);
   });
 }
 
@@ -193,12 +200,12 @@ function validateRegistry(registry: Registry) {
     for (const repo of registry.repositories) {
       if (ids.has(repo.id))
         return yield* Effect.fail(
-          outpostError("invalid-state", `Registry contains duplicate id ${repo.id}.`)
+          outpostError("invalid-state", `repos.json lists ${repo.id} more than once.`)
         );
       ids.add(repo.id);
       if (new Set(repo.tags).size !== repo.tags.length)
         return yield* Effect.fail(
-          outpostError("invalid-state", `Registry contains duplicate tags on ${repo.id}.`)
+          outpostError("invalid-state", `repos.json repeats a tag on ${repo.id}.`)
         );
     }
   });
@@ -226,5 +233,16 @@ export function findRepository(state: State, id: string) {
   const repo = state.registry.repositories.find((candidate) => candidate.id === id);
   return repo
     ? Effect.succeed(repo)
-    : Effect.fail(outpostError("repo-missing", `Repository ${id} is not registered.`));
+    : Effect.fail(outpostError("repo-missing", `No repository named ${id}.`));
+}
+
+/** Records each repository's default branch as just seen on its remote. Display only. */
+export function saveDefaultBranches(state: State, seen: ReadonlyMap<string, string>) {
+  const repositories = state.registry.repositories.map((repo) => {
+    const head = seen.get(repo.id);
+    return head && head !== repo.defaultBranch ? { ...repo, defaultBranch: head } : repo;
+  });
+  return repositories.some((repo, i) => repo !== state.registry.repositories[i])
+    ? writeRegistry(state, { ...state.registry, repositories })
+    : Effect.void;
 }

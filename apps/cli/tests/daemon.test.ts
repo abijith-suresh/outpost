@@ -11,6 +11,7 @@ import {
   existsSync,
   fail,
   ok,
+  os,
   path,
   pauseGit,
   readFileSync,
@@ -229,8 +230,8 @@ it("never sends a copied home's commands to the original home's daemon", async (
   const copy = useHome();
   cpSync(original, copy, { recursive: true });
   const root = createTempDir("outpost-root-");
-  await ok("config", "set", "worktreesRoot", root);
-  expect((await ok("config", "show")).worktreesRoot).toBe(root);
+  await ok("config", "set", "worktrees-root", root);
+  expect((await ok("config", "list")).worktreesRoot).toBe(root);
   expect(existsSync(path.join(original, "config.json"))).toBe(false);
 });
 
@@ -399,11 +400,31 @@ it("distinguishes unknown operations, malformed requests and domain refusals", a
   expect(remove.reply.error.message).toContain("full branch tip");
 });
 
-it("pins browser requests to this origin and pairs only one restricted session", async () => {
+const link = async () =>
+  new URL((await start(["ui", "--print"]).result).stdout.split("\n")[0]).hash.slice(6);
+
+it("refuses a pairing link after its five-minute window", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("OUTPOST_VERSION", version);
+  try {
+    const { BrowserSession } = await import("../src/daemon/auth.ts");
+    const sessions = new BrowserSession();
+    const valid = sessions.issue();
+    vi.advanceTimersByTime(5 * 60_000 - 1);
+    expect(sessions.pair(valid)?.bearer).toMatch(/^[a-f0-9]{64}$/);
+    const expired = sessions.issue();
+    vi.advanceTimersByTime(5 * 60_000);
+    expect(sessions.pair(expired)).toBeUndefined();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it("pins browser requests to this origin and keeps every paired session until Outpost stops", async () => {
   useHome();
-  const link = async () =>
-    new URL((await start(["ui"]).result).stdout.split("\n")[0]).hash.slice(6);
-  const proof = await link();
+  const first = await link();
+  const second = await link();
   const page = await fetch(origin());
   expect(page.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
   expect(await page.text()).toContain("<title>Outpost</title>");
@@ -412,7 +433,7 @@ it("pins browser requests to this origin and pairs only one restricted session",
     ["Sec-Fetch-Site", "cross-site"],
     ["Content-Type", "text/plain"],
   ])
-    expect((await post("pair", { proof }, undefined, { [name]: value })).status).toBe(
+    expect((await post("pair", { proof: first }, undefined, { [name]: value })).status).toBe(
       name === "Content-Type" ? 415 : 403
     );
   const badHost = request(origin(), { headers: { Host: "localhost" } });
@@ -420,17 +441,31 @@ it("pins browser requests to this origin and pairs only one restricted session",
   const [response] = await once(badHost, "response");
   expect(response.statusCode).toBe(403);
   response.resume();
-  const pair = await post("pair", { proof });
+  // Both links stay valid; each pairs once.
+  const pair = await post("pair", { proof: first });
+  expect(Object.keys(pair.reply.data)).toEqual(["bearer"]);
   const token = pair.reply.data.bearer;
-  expect(Date.parse(pair.reply.data.expiresAt)).toBeGreaterThan(Date.now());
-  expect((await post("pair", { proof })).status).toBe(401);
-  expect((await post("list", { input: {} }, token)).reply).toEqual({
+  expect((await post("pair", { proof: first })).status).toBe(401);
+  const other = (await post("pair", { proof: second })).reply.data.bearer;
+  expect(other).not.toBe(token);
+  expect((await post("pair", { proof: second })).status).toBe(401);
+  expect((await post("pair", { proof: await link() })).status).toBe(200);
+  for (const bearer of [token, other])
+    expect((await post("list", { input: {} }, bearer)).reply).toEqual({
+      ok: true,
+      data: { workspaces: [] },
+    });
+  expect((await post("session", {}, token)).reply).toEqual({
     ok: true,
-    data: { workspaces: [] },
+    data: { version, userHome: os.homedir() },
   });
+  expect((await post("heartbeat", {}, other)).reply).toEqual({ ok: true, data: null });
+  expect((await post("session", { extra: 1 }, token)).status).toBe(400);
+  expect((await post("session", {}, daemon().token)).status).toBe(403);
+  expect((await post("session", {}, "0".repeat(64))).status).toBe(401);
   expect((await post("list", { input: {}, environment: {} }, token)).status).toBe(403);
-  expect((await post("remove", { input: {} }, token)).status).toBe(403);
   expect((await post("daemon/link", {}, token)).status).toBe(403);
+  expect((await post("daemon/stop", {}, token)).status).toBe(403);
   expect((await post("list", { input: { extra: true } }, token)).status).toBe(400);
   expect((await post("status", { input: { ticket: "A", extra: true } }, token)).status).toBe(400);
   expect((await post("list", { input: {}, extra: true }, token)).status).toBe(400);
@@ -443,12 +478,94 @@ it("pins browser requests to this origin and pairs only one restricted session",
   });
   const branches = await post("repo/branches", { input: { source: remote.url } }, token);
   expect(branches.reply.data).toEqual({ branches: ["main"], head: "main", truncated: false });
-  const next = await post("pair", { proof: await link() });
   expect(existsSync(path.join(path.dirname(record()), "daemon.log"))).toBe(false);
-  expect((await post("list", { input: {} }, token)).status).toBe(401);
-  expect((await post("daemon/stop", {}, next.reply.data.bearer)).reply).toEqual({
-    ok: true,
-    data: null,
-  });
+  // Sessions end with the process.
+  expect((await post("daemon/stop", {}, daemon().token)).reply).toEqual({ ok: true, data: null });
   await wait(() => expect(existsSync(record())).toBe(false));
+  await ok("list");
+  expect((await post("list", { input: {} }, token)).status).toBe(401);
+});
+
+it("lets the manager remove a workspace only as it was reviewed", async () => {
+  const home = useHome();
+  const remotes = { a: createRemote("a", { branches: ["develop"] }), b: createRemote("b") };
+  for (const remote of Object.values(remotes)) await ok("repo", "add", remote.url);
+  await ok("list");
+  const bearer = (await post("pair", { proof: await link() })).reply.data.bearer;
+  const call = async (operation: string, input: unknown) =>
+    (await post(operation, { input }, bearer)).reply;
+  const created = await call("create", {
+    ticket: "T-1",
+    repos: ["a", "b"],
+    tags: [],
+    dryRun: false,
+    offline: false,
+    bases: { a: "develop" },
+  });
+  expect(created.data.members.map((m: { base: string }) => m.base)).toEqual(["develop", "main"]);
+  const worktree = path.join(created.data.path, "a");
+  writeFileSync(path.join(worktree, ".gitignore"), "*.log\n");
+  writeFileSync(path.join(worktree, "debug.log"), "x\n");
+  writeFileSync(path.join(worktree, "README.md"), "edited\n");
+  const flags = { ticket: "T-1", force: false, offline: false, discard: {} };
+  const review = (await call("remove", { ...flags, dryRun: true })).data;
+  expect(review.status).toBe("blocked");
+  expect(review.blockers).toEqual([
+    {
+      member: "a",
+      code: "dirty",
+      message: "a has 1 modified file, 1 untracked file, 1 ignored file.",
+      overridable: true,
+      files: {
+        modified: ["README.md"],
+        untracked: [".gitignore"],
+        modifiedCount: 1,
+        untrackedCount: 1,
+        ignoredCount: 1,
+        submodules: false,
+      },
+    },
+  ]);
+  expect(review.members.map((m: { branch: { merged: boolean } }) => m.branch.merged)).toEqual([
+    true,
+    true,
+  ]);
+  // Without the reviewed fingerprint the manager may not remove anything.
+  expect(
+    (await post("remove", { input: { ...flags, force: true, dryRun: false } }, bearer)).status
+  ).toBe(400);
+  writeFileSync(path.join(worktree, "late.txt"), "made after the review\n");
+  const changed = await call("remove", {
+    ...flags,
+    force: true,
+    dryRun: false,
+    expect: review.fingerprint,
+  });
+  expect(changed.error.reason).toBe("workspace-changed");
+  expect(readFileSync(path.join(worktree, "late.txt"), "utf8")).toContain("after the review");
+  const again = (await call("remove", { ...flags, force: true, dryRun: true })).data;
+  expect(again.fingerprint).not.toBe(review.fingerprint);
+  const removed = await call("remove", {
+    ...flags,
+    force: true,
+    dryRun: false,
+    expect: again.fingerprint,
+  });
+  expect(removed.data).toMatchObject({ status: "removed", manifest: "deleted" });
+  expect(existsSync(path.join(home, "workspaces", "T-1.json"))).toBe(false);
+});
+
+it("counts a visible manager's heartbeat as activity", async () => {
+  useHome();
+  process.env.OUTPOST_DAEMON_IDLE_MS = "400";
+  const foreground = start(["daemon", "run"]);
+  await wait(() => expect(existsSync(record())).toBe(true));
+  const bearer = (await post("pair", { proof: await link() })).reply.data.bearer;
+  for (let i = 0; i < 6; i++) {
+    expect((await post("heartbeat", {}, bearer)).status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  expect(existsSync(record())).toBe(true);
+  expect((await foreground.result).code).toBe(0);
+  expect(existsSync(record())).toBe(false);
 });

@@ -2,9 +2,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import type { Input } from "../protocol.js";
 import type { Repository } from "./config.js";
-import { git, gitResult, inStore, readRefTip } from "./git.js";
+import { git, gitReason, gitResult, inStore, readRefTip } from "./git.js";
+import { isBranchName } from "./names.js";
 import { asOutpostError, outpostError } from "./outpost-error.js";
 import { validateWindowsGitPath } from "./windows-git-path.js";
 
@@ -41,15 +41,15 @@ function verifyStore(store: string, repo: StoreOwner) {
       return yield* Effect.fail(
         outpostError(
           "invalid-state",
-          `${store} is not the Outpost store for ${repo.id}. Outpost will not use it.`
+          `${store} isn't Outpost's local copy of ${repo.id}, so Outpost won't use it.`
         )
       );
     if (single("remote.origin.url") !== repo.remoteUrl)
       return yield* Effect.fail(
         outpostError(
           "repo-exists",
-          `${store} is a retained store for a different remote. Outpost will not repoint it.`,
-          "Register this remote under another --id, or move the retained store aside after preserving its branches."
+          `A local copy of ${repo.id} from a different URL is still at ${store}.`,
+          "Pass a different --id, or save its branches and move that folder aside."
         )
       );
   });
@@ -96,40 +96,41 @@ export function validateTransport(remoteUrl: string) {
     : Effect.void;
 }
 
-function fetchRemoteHead(store: string, repo: Repository) {
+/** Reads the remote's default branch through the local copy, without fetching. */
+function readRemoteHead(store: string, repo: Pick<Repository, "id">) {
   return Effect.gen(function* () {
     const result = yield* gitResult(store, [...inStore, "ls-remote", "--symref", "origin", "HEAD"]);
     if (result.exitCode !== 0)
       return yield* Effect.fail(
         outpostError(
           "fetch-failed",
-          `Could not read the default branch of ${repo.id}: ${result.stderr}`
+          `Couldn't reach the remote of ${repo.id}: ${gitReason(result.stderr)}.`
         )
       );
     const branch = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(result.stdout)?.[1];
-    if (!branch)
-      return yield* Effect.fail(
-        outpostError(
-          "base-missing",
-          `${repo.id} does not advertise a default branch. Pass --base or set one with outpost repo set ${repo.id} --base <branch>.`
-        )
-      );
-    return branch;
+    return branch && isBranchName(branch) ? branch : undefined;
   });
 }
 
-export function selectBase(home: string, repo: Repository, input: Input<"create">) {
+/** The default branch as the remote names it now. Display only, so a failure is no error. */
+export function refreshRemoteHead(store: string, repo: Pick<Repository, "id">) {
+  return readRemoteHead(store, repo).pipe(Effect.orElseSucceed(() => undefined));
+}
+
+/** `base` is the explicit choice for this repository, if any. `head` is the default branch just seen. */
+export function selectBase(
+  home: string,
+  repo: Repository,
+  { base, offline }: { base?: string; offline: boolean }
+) {
   return Effect.gen(function* () {
     const store = storePath(home, repo.id);
     const initialized = (yield* inspectStore(home, repo)) === "ready";
-    const selected = input.base ?? repo.baseBranch;
-    if (input.offline) {
-      const missing = (detail: string) =>
-        outpostError(
-          "base-missing",
-          `${repo.id} has no cached ${detail}. Run create online once, or pass a base fetched earlier.`
-        );
-      if (!initialized) return yield* Effect.fail(missing("refs yet"));
+    const selected = base ?? repo.baseBranch;
+    if (offline) {
+      const missing = (message: string) =>
+        outpostError("base-missing", message, "Run without --offline.");
+      if (!initialized) return yield* Effect.fail(missing(`${repo.id} hasn't been fetched yet.`));
       let branch = selected;
       if (branch === undefined) {
         const head = yield* gitResult(store, [
@@ -140,16 +141,38 @@ export function selectBase(home: string, repo: Repository, input: Input<"create"
         ]);
         const prefix = "refs/remotes/origin/";
         if (head.exitCode !== 0 || head.stdoutTruncated || !head.stdout.startsWith(prefix))
-          return yield* Effect.fail(missing("default branch"));
+          return yield* Effect.fail(
+            missing(`${repo.id}'s default branch hasn't been fetched yet.`)
+          );
         branch = head.stdout.trim().slice(prefix.length);
       }
       const commit = yield* readRefTip(store, `refs/remotes/origin/${branch}`);
-      if (!commit) return yield* Effect.fail(missing(`base ${branch}`));
-      return { branch, commit, fetched: false };
+      if (!commit)
+        return yield* Effect.fail(
+          outpostError(
+            "base-missing",
+            `${branch} hasn't been fetched for ${repo.id} yet.`,
+            "Run without --offline, or pick a base fetched before."
+          )
+        );
+      return { branch, commit, fetched: false, head: undefined };
     }
     if (!initialized) yield* initializeStore(store, repo);
-    const branch = selected ?? (yield* fetchRemoteHead(store, repo));
+    let head: string | undefined;
+    if (selected === undefined) {
+      head = yield* readRemoteHead(store, repo);
+      if (!head)
+        return yield* Effect.fail(
+          outpostError(
+            "base-missing",
+            `The remote of ${repo.id} has no default branch.`,
+            `Pass --base, or set one with outpost repo set ${repo.id} --base.`
+          )
+        );
+    }
+    const branch = selected ?? (head as string);
     const commit = yield* fetchBranch(store, repo, branch);
+    head ??= yield* refreshRemoteHead(store, repo);
     if (selected === undefined)
       yield* git(store, [
         ...inStore,
@@ -157,7 +180,7 @@ export function selectBase(home: string, repo: Repository, input: Input<"create"
         "refs/remotes/origin/HEAD",
         `refs/remotes/origin/${branch}`,
       ]);
-    return { branch, commit, fetched: true };
+    return { branch, commit, fetched: true, head };
   });
 }
 
@@ -186,20 +209,17 @@ export function fetchBranch(store: string, repo: Pick<Repository, "id">, branch:
       ]);
       return yield* Effect.fail(
         probe.exitCode === 2
-          ? outpostError(
-              "base-missing",
-              `Branch ${branch} does not exist on the remote of ${repo.id}.`
-            )
+          ? outpostError("base-missing", `The remote of ${repo.id} has no branch ${branch}.`)
           : outpostError(
               "fetch-failed",
-              `Fetching ${branch} for ${repo.id} failed: ${result.stderr}`
+              `Couldn't fetch ${branch} for ${repo.id}: ${gitReason(result.stderr)}.`
             )
       );
     }
     const commit = yield* readRefTip(store, `refs/remotes/origin/${branch}`);
     if (!commit)
       return yield* Effect.fail(
-        outpostError("fetch-failed", `Fetching ${branch} for ${repo.id} recorded no commit.`)
+        outpostError("fetch-failed", `Fetching ${branch} for ${repo.id} gave no commit.`)
       );
     return commit;
   });

@@ -49,7 +49,8 @@ export function validateTicket(ticket: string) {
     : Effect.fail(
         outpostError(
           "invalid-arguments",
-          `Invalid ticket ${JSON.stringify(ticket)}: use at most 64 characters that form a portable folder name, not starting with a dot.`
+          `Ticket ${JSON.stringify(ticket)} can't be a folder name.`,
+          'Use up to 64 characters without / \\ : * ? " < > |, not starting with a dot or ending with a dot or space.'
         )
       );
 }
@@ -77,7 +78,7 @@ export function trustRoot(config: OutpostConfig, manifest: Pick<Manifest, "root"
     : Effect.fail(
         outpostError(
           "invalid-state",
-          `Workspace root ${manifest.root} is not a configured workspaces root.`
+          `${manifest.root} isn't one of Outpost's worktrees folders, so Outpost won't change this workspace.`
         )
       );
 }
@@ -94,8 +95,8 @@ function decodeManifest(text: string, file: string, ticket: string) {
       return yield* Effect.fail(
         outpostError(
           "unsupported-state",
-          `${file} uses ${typeof version === "number" ? `manifest version ${version}` : "an unversioned manifest"}; this release reads only version ${MANIFEST_VERSION} and will not adopt, rewrite or remove it.`,
-          "Preserve work in its worktrees and finish the workspace with the release that created it or with Git directly."
+          `${ticket} was made by a different Outpost version (${typeof version === "number" ? `manifest version ${version}` : "no manifest version"}; this version reads ${MANIFEST_VERSION}), so this version won't change it.`,
+          "Finish it with the Outpost version that made it, or with Git."
         )
       );
     const manifest = yield* Schema.decodeUnknownEffect(ManifestSchema)(raw, {
@@ -104,9 +105,7 @@ function decodeManifest(text: string, file: string, ticket: string) {
       Effect.mapError((error) => outpostError("invalid-state", `Invalid ${file}: ${error.message}`))
     );
     if (manifest.ticket !== ticket)
-      return yield* Effect.fail(
-        outpostError("invalid-state", `${file} records a different ticket.`)
-      );
+      return yield* Effect.fail(outpostError("invalid-state", `${file} names a different ticket.`));
     return manifest;
   });
 }
@@ -117,9 +116,7 @@ export function readManifest(home: string, ticket: string) {
     const fs = yield* FileSystem.FileSystem;
     const file = manifestPath(home, ticket);
     if (!(yield* fs.exists(file)))
-      return yield* Effect.fail(
-        outpostError("workspace-missing", `No workspace is recorded for ticket ${ticket}.`)
-      );
+      return yield* Effect.fail(outpostError("workspace-missing", `No workspace for ${ticket}.`));
     return yield* decodeManifest(yield* fs.readFileString(file), file, ticket);
   }).pipe(Effect.mapError(asOutpostError("invalid-state")));
 }

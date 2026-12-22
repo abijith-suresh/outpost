@@ -33,6 +33,7 @@ describe("repository registration", () => {
         id: "pricing-service",
         remoteUrl: remote.url,
         baseBranch: "main",
+        defaultBranch: "main",
         tags: ["backend"],
         store: { path: storeOf(home, "pricing-service"), initialized: false },
       },
@@ -40,11 +41,33 @@ describe("repository registration", () => {
     expect(existsSync(storeOf(home, "pricing-service"))).toBe(false);
     preserved(remoteBefore);
     expect(readJson(path.join(home, "repos.json"))).toMatchObject({
-      version: 5,
-      repositories: [{ id: "pricing-service", remoteUrl: remote.url }],
+      version: 6,
+      repositories: [{ id: "pricing-service", remoteUrl: remote.url, defaultBranch: "main" }],
     });
     expect((await ok("repo", "list", "--tag", "backend")).repositories).toHaveLength(1);
     expect((await ok("repo", "list", "--tag", "frontend")).repositories).toHaveLength(0);
+  });
+
+  it("checks the remote once unless offline, and refreshes its default branch on every fetch", async () => {
+    const home = useHome();
+    const remote = createRemote("svc", { branches: ["trunk"] });
+    const missing = `${remote.url}-missing`;
+    const unreachable = await fail("repo", "add", missing, "--id", "gone");
+    expect(unreachable).toMatchObject({ reason: "fetch-failed" });
+    expect(unreachable.message).not.toContain("\n");
+    expect(existsSync(path.join(home, "repos.json"))).toBe(false);
+    const offline = await ok("repo", "add", remote.url, "--offline");
+    expect(offline.repository).not.toHaveProperty("defaultBranch");
+    const preview = await ok("create", "T-1", "--repo", "svc", "--dry-run");
+    expect(preview.members[0].base).toBeNull();
+    const text = await start(["create", "T-1", "--repo", "svc", "--dry-run"]).result;
+    expect(text.stdout).toContain("svc  from the remote's default branch");
+    await ok("create", "T-1", "--repo", "svc");
+    expect((await ok("repo", "list")).repositories[0].defaultBranch).toBe("main");
+    git(remote.bare, "symbolic-ref", "HEAD", "refs/heads/trunk");
+    await ok("remove", "T-1");
+    expect((await ok("repo", "list")).repositories[0].defaultBranch).toBe("trunk");
+    expect((await ok("create", "T-2", "--repo", "svc", "--dry-run")).members[0].base).toBe("trunk");
   });
 
   it("reads a clone's only remote, resolving a local path remote to a file URL", async () => {
@@ -96,7 +119,10 @@ describe("repository registration", () => {
     const clone = path.join(createTempDir(), "svc");
     git(path.dirname(clone), "clone", "--quiet", origin.bare, clone);
     git(clone, "remote", "add", "upstream", upstream.bare);
-    expect(await fail("repo", "add", clone)).toMatchObject({ reason: "ambiguous-remote" });
+    expect(await fail("repo", "add", clone)).toMatchObject({
+      reason: "ambiguous-remote",
+      remotes: ["origin", "upstream"],
+    });
     const added = await ok("repo", "add", clone, "--remote", "upstream", "--id", "svc");
     expect(added.repository.remoteUrl).toBe(upstream.url);
     expect(await fail("repo", "add", clone, "--remote", "missing")).toMatchObject({
@@ -186,7 +212,7 @@ describe("repository registration", () => {
     });
   });
 
-  it("unregisters only unused repositories and keeps their store for the same remote", async () => {
+  it("removes only unused repositories and keeps their store for the same remote", async () => {
     const home = useHome();
     const remote = createRemote("svc");
     const other = createRemote("elsewhere");
@@ -269,7 +295,7 @@ describe("default base verification", () => {
 
     expect(await fail("repo", "add", remote.url, "--base", "nope")).toMatchObject({
       reason: "base-missing",
-      message: expect.stringContaining("does not exist on the remote of billing"),
+      message: "The remote of billing has no branch nope.",
     });
     expect(await fail("repo", "add", remote.url, "--base", "release")).toMatchObject({
       reason: "base-missing",
@@ -316,7 +342,8 @@ describe("default base verification", () => {
 
     const unreachable = await fail("repo", "set", "svc", "--base", "develop", "--add-tag", "x");
     expect(unreachable).toMatchObject({ reason: "fetch-failed", retryable: true });
-    expect(unreachable.message).toContain("Could not reach the remote of svc");
+    expect(unreachable.message).toMatch(/^Couldn't reach the remote of svc: .+\.$/);
+    expect(unreachable.message).not.toContain("\n");
     expect(readJson(registry)).toEqual(saved);
     expect(await fail("repo", "add", `${remote.url}-other`, "--base", "main")).toMatchObject({
       reason: "fetch-failed",
@@ -349,14 +376,17 @@ describe("default base verification", () => {
     expect(registration.reason).toBe("fetch-failed");
     expect(JSON.stringify(registration)).not.toContain("hunter2");
 
-    await ok("repo", "add", url);
+    expect(await fail("repo", "add", url)).toMatchObject({ reason: "fetch-failed" });
+    await ok("repo", "add", url, "--offline");
     // A trace includes the rewritten URL even when Git hides it in the fatal message.
     const trace = path.join(createTempDir(), "trace");
     process.env.GIT_TRACE = trace;
     for (const base of [[], ["--base", "main"]]) {
       const error = await fail("create", "T-1", "--repo", "app", ...base);
       expect(error.reason).toBe("fetch-failed");
-      expect(error.message).toContain(base.length ? "Fetching main" : "default branch");
+      expect(error.message).toContain(
+        base.length ? "Couldn't fetch main for app" : "Couldn't reach the remote of app"
+      );
       expect(error.message).toContain("127.0.0.1:9");
       expect(JSON.stringify(error)).not.toContain("hunter2");
     }
@@ -378,7 +408,7 @@ describe("default base verification", () => {
     expect(
       (await ok("repo", "add", other.url, "--base", "anything", "--dry-run")).repository
     ).toMatchObject({ baseBranch: "anything" });
-    await ok("repo", "add", other.url, "--tag", "backend");
+    await ok("repo", "add", other.url, "--tag", "backend", "--offline");
     expect((await ok("create", "T-2", "--repo", "web", "--offline")).members[0].base).toBe(
       "develop"
     );
