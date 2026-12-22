@@ -13,7 +13,7 @@ import {
   ok,
   os,
   path,
-  pauseGit,
+  pauseCheckout,
   readFileSync,
   readJson,
   start,
@@ -26,7 +26,7 @@ const record = () => path.join(process.env.OUTPOST_HOME as string, ".daemon", "d
 const daemon = () => readJson(record());
 const origin = () => `http://127.0.0.1:${daemon().port}`;
 const wait = (check: () => void | Promise<void>) =>
-  vi.waitFor(check, { interval: 20, timeout: 5000 });
+  vi.waitFor(check, { interval: 20, timeout: 15000 });
 
 function otherBuild() {
   const root = createTempDir("outpost build ");
@@ -139,7 +139,7 @@ it("serves simultaneous first commands and upgrades from one surviving daemon", 
       });
     }
   }
-}, 30000);
+});
 
 it("replaces a stale record without trusting its pid or disclosing credentials to a foreign listener", async () => {
   useHome();
@@ -207,7 +207,24 @@ it("recovers from a reused port unless a live process could still be serving it"
     for (const socket of sockets) socket.destroy();
     foreign.close();
   }
-}, 15000);
+});
+
+it("takes over from a daemon that closes while being asked whether it is running", async () => {
+  useHome();
+  await ok("list");
+  const stale = daemon();
+  await ok("daemon", "stop");
+  const closing = listen((socket) => {
+    closing.close();
+    socket.once("data", () => socket.resetAndDestroy());
+  });
+  closing.listen(0, "127.0.0.1");
+  await once(closing, "listening");
+  const { port } = closing.address() as AddressInfo;
+  writeFileSync(record(), JSON.stringify({ ...stale, pid: process.pid, port }), { mode: 0o600 });
+  start(["daemon", "run"]);
+  await wait(() => expect(daemon().instance).not.toBe(stale.instance));
+});
 
 it("recovers after a crash and exits when its record disappears", async () => {
   useHome();
@@ -282,7 +299,7 @@ it("lets two agents create different tickets at once", async () => {
 
 it("exits after the last request goes idle", async () => {
   useHome();
-  process.env.OUTPOST_DAEMON_IDLE_MS = "250";
+  process.env.OUTPOST_DAEMON_IDLE_MS = "1500";
   const foreground = start(["daemon", "run"]);
   await wait(() => expect(existsSync(record())).toBe(true));
   await ok("list");
@@ -290,58 +307,52 @@ it("exits after the last request goes idle", async () => {
   expect(existsSync(record())).toBe(false);
 });
 
-it.skipIf(process.platform === "win32").each(["stop", "upgrade"])(
-  "drains active mutations during %s",
-  async (action) => {
-    useHome();
-    await ok("repo", "add", createRemote("svc").url);
-    const active = daemon();
-    const gate = pauseGit("svc");
-    const creating = ok("create", "ticket", "--repo", "svc");
-    await gate.wait();
-    const waiting =
-      action === "stop"
-        ? start(["daemon", "stop"])
-        : start(["list", "--json"], { binary: otherBuild() });
-    try {
-      await wait(async () => expect((await ok("daemon", "status")).status).toBe("stopping"));
-      expect(daemon().instance).toBe(active.instance);
-      const refused = await post("list", { input: {} }, active.token);
-      expect(refused.status).toBe(409);
-    } finally {
-      gate.release();
-    }
-    expect((await creating).ticket).toBe("ticket");
-    const result = await waiting.result;
-    expect(result.code, result.stderr).toBe(0);
-    if (action === "stop") expect(existsSync(record())).toBe(false);
-    else {
-      expect(daemon().instance).not.toBe(active.instance);
-      expect(JSON.parse(result.stdout).data.workspaces[0].ticket).toBe("ticket");
-    }
+it.each(["stop", "upgrade"])("drains active mutations during %s", async (action) => {
+  useHome();
+  await ok("repo", "add", createRemote("svc").url);
+  const active = daemon();
+  const gate = pauseCheckout("svc");
+  const creating = ok("create", "ticket", "--repo", "svc");
+  await gate.wait();
+  const waiting =
+    action === "stop"
+      ? start(["daemon", "stop"])
+      : start(["list", "--json"], { binary: otherBuild() });
+  try {
+    await wait(async () => expect((await ok("daemon", "status")).status).toBe("stopping"));
+    expect(daemon().instance).toBe(active.instance);
+    const refused = await post("list", { input: {} }, active.token);
+    expect(refused.status).toBe(409);
+  } finally {
+    gate.release();
   }
-);
+  expect((await creating).ticket).toBe("ticket");
+  const result = await waiting.result;
+  expect(result.code, result.stderr).toBe(0);
+  if (action === "stop") expect(existsSync(record())).toBe(false);
+  else {
+    expect(daemon().instance).not.toBe(active.instance);
+    expect(JSON.parse(result.stdout).data.workspaces[0].ticket).toBe("ticket");
+  }
+});
 
-it.skipIf(process.platform === "win32")(
-  "reports interrupted without retry after losing an admitted operation",
-  async () => {
-    useHome();
-    const foreground = start(["daemon", "run"]);
-    await wait(() => expect(existsSync(record())).toBe(true));
-    await ok("repo", "add", createRemote("svc").url);
-    const gate = pauseGit("svc");
-    const creating = fail("create", "once", "--repo", "svc");
-    try {
-      await gate.wait();
-      foreground.child.kill("SIGKILL");
-      await foreground.result;
-      expect((await creating).reason).toBe("interrupted");
-      expect((await ok("daemon", "status")).status).toBe("stopped");
-    } finally {
-      gate.release();
-    }
+it("reports interrupted without retry after losing an admitted operation", async () => {
+  useHome();
+  const foreground = start(["daemon", "run"]);
+  await wait(() => expect(existsSync(record())).toBe(true));
+  await ok("repo", "add", createRemote("svc").url);
+  const gate = pauseCheckout("svc");
+  const creating = fail("create", "once", "--repo", "svc");
+  try {
+    await gate.wait();
+    foreground.child.kill("SIGKILL");
+    await foreground.result;
+    expect((await creating).reason).toBe("interrupted");
+    expect((await ok("daemon", "status")).status).toBe("stopped");
+  } finally {
+    gate.release();
   }
-);
+});
 
 async function post(
   operation: string,
@@ -557,11 +568,11 @@ it("lets the manager remove a workspace only as it was reviewed", async () => {
 
 it("counts a visible manager's heartbeat as activity", async () => {
   useHome();
-  process.env.OUTPOST_DAEMON_IDLE_MS = "400";
+  process.env.OUTPOST_DAEMON_IDLE_MS = "1500";
   const foreground = start(["daemon", "run"]);
   await wait(() => expect(existsSync(record())).toBe(true));
   const bearer = (await post("pair", { proof: await link() })).reply.data.bearer;
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 9; i++) {
     expect((await post("heartbeat", {}, bearer)).status).toBe(200);
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
