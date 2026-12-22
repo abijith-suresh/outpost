@@ -1,6 +1,7 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { failure } from "../protocol.js";
 
 declare const OUTPOST_VERSION: string;
 export const version = OUTPOST_VERSION;
@@ -41,7 +42,7 @@ export function privateDirectory(create: boolean) {
   const info = lstatSync(directory, { throwIfNoEntry: false });
   if (!info) return;
   if (!info.isDirectory() || (process.getuid && info.uid !== process.getuid()))
-    throw new Error("Expected a private .daemon directory owned by you.");
+    throw new Error(`${directory} must be a private folder owned by you.`);
   if (process.getuid && info.mode & 0o077) chmodSync(directory, 0o700);
 }
 
@@ -61,7 +62,12 @@ export function readDaemon(): Daemon | undefined {
   const text = readPrivate(record);
   if (text === undefined) return;
   let state: Daemon;
-  const invalid = new Error(`Invalid daemon record. Inspect ${record} before starting Outpost.`);
+  // A crash can leave a damaged record. Removing it is safe only once nothing runs, which people can see.
+  const invalid = failure(
+    "daemon-unavailable",
+    `Outpost's runtime file is damaged: ${record}.`,
+    "If Outpost isn't running, delete that file and retry."
+  );
   try {
     state = JSON.parse(text);
   } catch {

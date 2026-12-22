@@ -73,6 +73,32 @@ async function workspace() {
   };
 }
 
+/** Removes as the manager does: review with a dry run, then confirm what was reviewed. */
+async function manager(ticket = "TCK-1") {
+  const record = readJson(path.join(process.env.OUTPOST_HOME as string, ".daemon", "daemon.json"));
+  const origin = `http://127.0.0.1:${record.port}`;
+  const post = async (operation: string, body: unknown, bearer?: string) =>
+    (
+      await fetch(`${origin}/api/v1/${operation}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: origin,
+          ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+        },
+        body: JSON.stringify(body),
+      })
+    ).json();
+  const link = (await start(["ui", "--print"]).result).stdout.split("\n")[0];
+  const { bearer } = (await post("pair", { proof: new URL(link).hash.slice(6) })).data;
+  const flags = { ticket, force: true, offline: false, discard: {} };
+  return {
+    review: async () => (await post("remove", { input: { ...flags, dryRun: true } }, bearer)).data,
+    confirm: (expect: string) =>
+      post("remove", { input: { ...flags, dryRun: false, expect } }, bearer),
+  };
+}
+
 describe("remove", () => {
   it("removes clean worktrees, the folder and the record, deleting branches merged into the fetched base", async () => {
     const w = await workspace();
@@ -146,7 +172,8 @@ describe("remove", () => {
     ]);
     expect(existsSync(w.created.path)).toBe(false);
     rmSync(w.remotes.a.bare, { recursive: true, force: true });
-    const retry = await ok("remove", "TCK-1");
+    // A failed check exits 1 so the caller retries; an unmerged branch alone does not.
+    const retry = await partial("remove", "TCK-1");
     expect(
       retry.members.map((m: { branch: { outcome: string; reason?: string } }) => [
         m.branch.outcome,
@@ -338,6 +365,63 @@ fi
       members: [{ worktree: "removed" }, { worktree: "kept" }],
     });
     expect(readFileSync(path.join(w.pathOf("b"), "late.txt"), "utf8")).toBe("late\n");
+    expect(readJson(w.manifestFile).members).toEqual([
+      expect.objectContaining({ id: "b", state: "active" }),
+    ]);
+  });
+
+  it("binds a forced manager removal to every reviewed file, not only the listed ones", async () => {
+    const w = await workspace();
+    const { review, confirm } = await manager();
+    const agents = path.join(w.created.path, "AGENTS.md");
+    const edits: Array<() => void> = [
+      // Each target is already listed when it is reviewed, so only its contents change.
+      () => writeFileSync(path.join(w.pathOf("a"), "README.md"), "edits!\n"),
+      () => writeFileSync(path.join(w.pathOf("b"), "notes", "second.txt"), "later\n"),
+      () => writeFileSync(agents, `${readFileSync(agents, "utf8")}more notes\n`),
+    ];
+    writeFileSync(path.join(w.pathOf("a"), "README.md"), "edited\n");
+    mkdirSync(path.join(w.pathOf("b"), "notes"));
+    writeFileSync(path.join(w.pathOf("b"), "notes", "first.txt"), "draft\n");
+    writeFileSync(agents, `${readFileSync(agents, "utf8")}my notes\n`);
+    for (const edit of edits) {
+      const reviewed = await review();
+      expect(reviewed.blockers.map((b: { code: string }) => b.code)).toEqual([]);
+      edit();
+      const before = snapshot(w.created.path);
+      const refused = await confirm(reviewed.fingerprint);
+      expect(refused.error.reason).toBe("workspace-changed");
+      preserved(before);
+    }
+    expect(readJson(w.manifestFile).members).toHaveLength(2);
+    const reviewed = await review();
+    const removed = await confirm(reviewed.fingerprint);
+    expect(removed.data).toMatchObject({ status: "removed", manifest: "deleted" });
+    expect(existsSync(w.created.path)).toBe(false);
+  });
+
+  it("stops a forced manager removal when a later checkout changes after the first is removed", async () => {
+    const w = await workspace();
+    const { review, confirm } = await manager();
+    writeFileSync(path.join(w.pathOf("b"), "draft.txt"), "reviewed\n");
+    const store = storeOf(w.home, "a");
+    git(store, "config", "core.hooksPath", path.join(store, "hooks"));
+    writeFileSync(
+      path.join(store, "hooks", "reference-transaction"),
+      `#!/bin/sh
+if test "$1" = committed && ! test -e ../../worktrees/TCK-1/a; then
+  echo late > ../../worktrees/TCK-1/b/draft.txt
+fi
+`,
+      { mode: 0o755 }
+    );
+    const result = (await confirm((await review()).fingerprint)).data;
+    expect(result).toMatchObject({
+      status: "partial",
+      blockers: [{ member: "b", code: "changed" }],
+      members: [{ worktree: "removed" }, { worktree: "kept" }],
+    });
+    expect(readFileSync(path.join(w.pathOf("b"), "draft.txt"), "utf8")).toBe("late\n");
     expect(readJson(w.manifestFile).members).toEqual([
       expect.objectContaining({ id: "b", state: "active" }),
     ]);
@@ -614,7 +698,10 @@ fi`);
       process.env.PATH = process.env.TEST_PATH;
       git(store, "update-ref", "refs/heads/feat/TCK-1", tip);
       rmSync(path.join(store, "objects", tip.slice(0, 2), tip.slice(2)));
-      expect(await ok("remove", "TCK-1")).toMatchObject({ manifest: "kept" });
+      expect(await partial("remove", "TCK-1")).toMatchObject({
+        manifest: "kept",
+        members: [{ branch: { outcome: "kept", reason: "fetch-failed" } }, {}],
+      });
       expect(w.branchOf("a")).toBe(tip);
     }
   );

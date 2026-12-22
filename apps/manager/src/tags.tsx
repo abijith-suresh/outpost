@@ -1,5 +1,6 @@
 import { createSignal, For, Show } from "solid-js";
 import { Icon } from "./icons.js";
+import { Field } from "./ui/field.js";
 
 /** Mirrors the CLI tag rule so mistakes show before anything is sent. */
 const TAG = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -14,7 +15,7 @@ export function tagWords(text: string) {
     .filter(Boolean);
 }
 
-/** Chosen tags plus the text still being typed. Nothing here talks to the manager. */
+/** Chosen tags plus the text still being typed. Nothing here talks to Outpost. */
 export function createTagField(initial: readonly string[] = []) {
   const [tags, setTags] = createSignal<string[]>([...initial]);
   const [draft, setDraft] = createSignal("");
@@ -33,7 +34,7 @@ export function createTagField(initial: readonly string[] = []) {
     setDraft(invalid.join(", "));
     setError(
       invalid.length
-        ? `${invalid.map((word) => `"${word}"`).join(", ")} can't be used. Tags use lowercase letters, numbers, dots, underscores or hyphens, start with a letter or number and have at most 64 characters.`
+        ? `${invalid.map((word) => `"${word}"`).join(", ")} can't be used. Use lowercase letters, numbers, ".", "_" or "-", up to 64 characters.`
         : ""
     );
     return invalid.length === 0;
@@ -50,7 +51,7 @@ export function createTagField(initial: readonly string[] = []) {
   };
 }
 
-export function TagInput(props: { id: string; label: string; field: TagField; hint?: string }) {
+export function TagInput(props: { id: string; label: string; field: TagField }) {
   let input: HTMLInputElement | undefined;
   let list: HTMLUListElement | undefined;
   const chipButtons = () => [...(list?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
@@ -65,88 +66,83 @@ export function TagInput(props: { id: string; label: string; field: TagField; hi
     });
   };
   return (
-    <div>
-      <label for={props.id}>{props.label}</label>
-      <div class="tag-box" classList={{ invalid: !!props.field.error() }}>
-        <Show when={props.field.tags().length > 0}>
-          <ul ref={list} class="chips">
-            <For each={props.field.tags()}>
-              {(tag, index) => (
-                <li class="chip">
-                  <span>{tag}</span>
-                  <button
-                    type="button"
-                    aria-label={`Remove tag ${tag}`}
-                    title={`Remove ${tag}`}
-                    onClick={() => removeAt(index())}
-                    onKeyDown={(event) => {
-                      if (event.key === "Backspace" || event.key === "Delete") {
-                        event.preventDefault();
-                        removeAt(index());
-                      } else if (event.key === "ArrowLeft") {
-                        event.preventDefault();
-                        chipButtons()[index() - 1]?.focus();
-                      } else if (event.key === "ArrowRight") {
-                        event.preventDefault();
-                        (chipButtons()[index() + 1] ?? input)?.focus();
-                      }
-                    }}
-                  >
-                    <Icon name="x" size={12} />
-                  </button>
-                </li>
-              )}
-            </For>
-          </ul>
-        </Show>
-        <input
-          ref={input}
-          id={props.id}
-          autocomplete="off"
-          autocapitalize="off"
-          spellcheck={false}
-          enterkeyhint="done"
-          aria-invalid={!!props.field.error()}
-          aria-describedby={`${props.id}-hint${props.field.error() ? ` ${props.id}-error` : ""}`}
-          value={props.field.draft()}
-          onInput={(event) => {
-            const value = event.currentTarget.value;
-            if (/[,\n]/.test(value)) props.field.add(value);
-            else props.field.setDraft(value);
-          }}
-          onPaste={(event) => {
-            const text = event.clipboardData?.getData("text") ?? "";
-            if (!/[\s,]/.test(text.trim())) return;
-            event.preventDefault();
-            props.field.add(`${props.field.draft()} ${text}`);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              // Enter adds the tag; it never submits the surrounding dialog.
+    <Field id={props.id} label={props.label} error={props.field.error()}>
+      {(aria) => (
+        <div class="tag-box" classList={{ invalid: !!props.field.error() }}>
+          <Show when={props.field.tags().length > 0}>
+            <ul ref={list} class="chips">
+              <For each={props.field.tags()}>
+                {(tag, index) => (
+                  <li class="chip">
+                    <span>{tag}</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove tag ${tag}`}
+                      title={`Remove ${tag}`}
+                      onClick={() => removeAt(index())}
+                      onKeyDown={(event) => {
+                        if (event.key === "Backspace" || event.key === "Delete") {
+                          event.preventDefault();
+                          removeAt(index());
+                        } else if (event.key === "ArrowLeft") {
+                          event.preventDefault();
+                          chipButtons()[index() - 1]?.focus();
+                        } else if (event.key === "ArrowRight") {
+                          event.preventDefault();
+                          (chipButtons()[index() + 1] ?? input)?.focus();
+                        }
+                      }}
+                    >
+                      <Icon name="x" size={12} />
+                    </button>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </Show>
+          <input
+            {...aria}
+            ref={input}
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck={false}
+            enterkeyhint="done"
+            value={props.field.draft()}
+            onInput={(event) => {
+              const value = event.currentTarget.value;
+              if (!/[,\n]/.test(value)) return props.field.setDraft(value);
+              props.field.add(value);
+              // The draft may not change (still empty), so Solid would leave the typed text.
+              event.currentTarget.value = props.field.draft();
+            }}
+            onBlur={() => {
+              if (props.field.draft().trim()) props.field.commit();
+            }}
+            onPaste={(event) => {
+              const text = event.clipboardData?.getData("text") ?? "";
+              if (!/[\s,]/.test(text.trim())) return;
               event.preventDefault();
-              props.field.commit();
-            } else if (
-              event.key === "Backspace" &&
-              !props.field.draft() &&
-              props.field.tags().length
-            ) {
-              event.preventDefault();
-              chipButtons().at(-1)?.focus();
-            } else if (event.key === "ArrowLeft" && event.currentTarget.selectionStart === 0) {
-              chipButtons().at(-1)?.focus();
-            }
-          }}
-        />
-      </div>
-      <p id={`${props.id}-hint`} class="hint">
-        {props.hint ??
-          "Press Enter or comma to add a tag. Paste several at once. Backspace selects the last tag to remove."}
-      </p>
-      <Show when={props.field.error()}>
-        <p id={`${props.id}-error`} class="field-error" role="alert">
-          {props.field.error()}
-        </p>
-      </Show>
-    </div>
+              props.field.add(`${props.field.draft()} ${text}`);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                // Enter adds the tag; it never submits the surrounding dialog.
+                event.preventDefault();
+                props.field.commit();
+              } else if (
+                event.key === "Backspace" &&
+                !props.field.draft() &&
+                props.field.tags().length
+              ) {
+                event.preventDefault();
+                chipButtons().at(-1)?.focus();
+              } else if (event.key === "ArrowLeft" && event.currentTarget.selectionStart === 0) {
+                chipButtons().at(-1)?.focus();
+              }
+            }}
+          />
+        </div>
+      )}
+    </Field>
   );
 }

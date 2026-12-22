@@ -10,7 +10,6 @@ import {
   privateDirectory,
   readDaemon,
   readPrivate,
-  record,
 } from "../shared/runtime.js";
 
 function quoteWindowsArgument(value: string) {
@@ -96,17 +95,19 @@ async function requestStop(connection: Connection) {
   if (!connection.stopping) await connection.post("daemon/stop", {}).catch(() => {});
 }
 
+/** `wasRunning` tells a stop that ended Outpost apart from one that found nothing running. */
 export async function control(stop: boolean) {
   privateDirectory(false);
   const state = readDaemon();
   const connection = state && (await connect(state));
-  if (!connection) return { status: "stopped" };
+  if (!connection) return { status: "stopped", wasRunning: false };
   try {
     if (!stop)
       return {
         status: connection.stopping ? "stopping" : "running",
         port: state.port,
         build: connection.build,
+        wasRunning: true,
       };
     await requestStop(connection);
   } finally {
@@ -114,10 +115,10 @@ export async function control(stop: boolean) {
   }
   const deadline = Date.now() + 30_000;
   while (readDaemon()?.instance === state.instance) {
-    if (Date.now() > deadline) return { status: "stopping" };
+    if (Date.now() > deadline) return { status: "stopping", wasRunning: true };
     await delay(25);
   }
-  return { status: "stopped" };
+  return { status: "stopped", wasRunning: true };
 }
 
 export async function call<T>(path: string, body: unknown): Promise<T> {
@@ -127,7 +128,7 @@ export async function call<T>(path: string, body: unknown): Promise<T> {
   let launched = false;
   let failed = false;
   let previousLog: string | undefined;
-  let detail = "Could not start a matching Outpost daemon in time.";
+  let detail = "Outpost didn't start in time.";
   do {
     const state = readDaemon();
     let connection: Connection | undefined;
@@ -135,7 +136,7 @@ export async function call<T>(path: string, body: unknown): Promise<T> {
       connection = state && (await connect(state));
     } catch (error) {
       if (blocked.test((error as NodeJS.ErrnoException).code ?? "")) throw error;
-      detail = `Could not verify the recorded daemon: ${(error as Error).message}.`;
+      detail = `Couldn't confirm the running Outpost: ${(error as Error).message}.`;
       await delay(100);
       continue;
     }
@@ -144,7 +145,7 @@ export async function call<T>(path: string, body: unknown): Promise<T> {
         if (connection.build !== build) await requestStop(connection);
         else if (!connection.stopping) {
           const reply = await connection.post<T>(path, body).catch(() => {
-            throw failure("interrupted", "The daemon connection closed before the result arrived.");
+            throw failure("interrupted", "Outpost stopped before answering.");
           });
           if (reply !== undefined) {
             if (!reply.ok) throw reply.error;
@@ -154,7 +155,7 @@ export async function call<T>(path: string, body: unknown): Promise<T> {
       } finally {
         connection.close();
       }
-      detail = "The previous daemon is still stopping.";
+      detail = "The previous Outpost is still stopping.";
       launched = false;
       await delay(50);
     } else {
@@ -176,7 +177,7 @@ export async function call<T>(path: string, body: unknown): Promise<T> {
           latest
             ?.slice(previousLog?.length ?? 0)
             .trim()
-            .split("\n", 1)[0] || "Daemon start failed."
+            .split("\n", 1)[0] || "Outpost failed to start."
         );
       await delay(10);
     }
@@ -184,7 +185,7 @@ export async function call<T>(path: string, body: unknown): Promise<T> {
   throw failure(
     "daemon-unavailable",
     detail,
-    `Retry after active work finishes. If no Outpost daemon is running, move ${record} aside and retry.`
+    "Retry. If it keeps failing, run outpost daemon run to see why."
   );
 }
 
@@ -215,16 +216,23 @@ function openBrowser(url: string) {
   });
 }
 
-export async function ui(open: boolean) {
-  const url = await call<string>("daemon/link", {});
-  if (open) {
-    if (!(await openBrowser(url)))
-      throw failure(
-        "operation-failed",
-        "Could not open a browser.",
-        "Run outpost ui to print a private link."
-      );
-    return "Opened Outpost in your browser.";
-  }
-  return `${url}\nThis private link works once within 5 minutes. Run outpost daemon stop to stop the server.`;
+/** Opens the manager, or prints its private link when asked or when no browser opens in a terminal. */
+export async function ui(
+  print: boolean,
+  deps: {
+    link?: () => Promise<string>;
+    open?: (url: string) => Promise<boolean>;
+    isTTY?: boolean;
+  } = {}
+) {
+  const url = await (deps.link ?? (() => call<string>("daemon/link", {})))();
+  if (print) return `${url}\nOpen this private link within 5 minutes. It works once.`;
+  if (await (deps.open ?? openBrowser)(url)) return "Opened the manager in your browser.";
+  if (deps.isTTY ?? Boolean(process.stdout.isTTY))
+    return `Couldn't open a browser. Open this private link within 5 minutes; it works once:\n${url}`;
+  throw failure(
+    "operation-failed",
+    "Couldn't open a browser.",
+    "Run outpost ui in your own terminal."
+  );
 }

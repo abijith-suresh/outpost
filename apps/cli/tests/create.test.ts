@@ -151,10 +151,11 @@ describe("create", () => {
     await ok("create", "E-1", "--repo", "svc");
     const before = snapshot(home);
     const remoteBefore = snapshot(remotes.svc.bare);
+    // The online preview names the default branch seen when the repository was added.
     const preview = await ok("create", "E-2", "--repo", "svc", "--dry-run");
     expect(preview).toMatchObject({
       dryRun: true,
-      members: [{ base: "remote HEAD", baseCommit: null }],
+      members: [{ base: "main", baseCommit: null }],
     });
     const offline = await ok(
       "create",
@@ -332,7 +333,7 @@ fi
     );
     expect(await fail("create", "H-1", "--repo", "a", "--repo", "b", "--repo", "c")).toMatchObject({
       reason: "operation-failed",
-      message: expect.stringContaining("refused by test hook"),
+      message: expect.stringMatching(/^git worktree failed: refused by test hook \(.+\)\.$/),
     });
     for (const id of ["a", "b"]) {
       expect(branches(storeOf(home, id))).toEqual([]);

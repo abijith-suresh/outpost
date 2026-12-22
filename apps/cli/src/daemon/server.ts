@@ -1,8 +1,9 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { createServer as httpServer, type IncomingMessage } from "node:http";
+import { homedir } from "node:os";
 import { extname, join } from "node:path";
-import { type ErrorReason, failure } from "../protocol.js";
-import { type Daemon, host, ownsRecord, proof } from "../shared/runtime.js";
+import { type BrowserEndpoints, type ErrorReason, failure } from "../protocol.js";
+import { type Daemon, host, ownsRecord, proof, version } from "../shared/runtime.js";
 import { BrowserSession, equal } from "./auth.js";
 import { findOperation, prepare } from "./operations.js";
 
@@ -127,7 +128,7 @@ export function createServer(state: Daemon, report: (message: string, error: unk
         const body = await readBody(request);
         // A replacement may already be running. Never let two daemons accept work for one home.
         if (!ownsRecord(state)) stop();
-        if (stopping) throw new Refusal(409, "Daemon is stopping.", "daemon-unavailable");
+        if (stopping) throw new Refusal(409, "Outpost is stopping.", "daemon-unavailable");
         const path = url.slice(8);
         if (path === "pair") {
           const session =
@@ -135,19 +136,45 @@ export function createServer(state: Daemon, report: (message: string, error: unk
             typeof body.proof === "string" &&
             browser.pair(body.proof);
           if (!session)
-            throw new Refusal(401, "Pairing link is invalid or expired.", "unauthorized");
-          return success(session);
+            throw new Refusal(
+              401,
+              "This private link was already used or has expired.",
+              "unauthorized"
+            );
+          return success(session satisfies BrowserEndpoints["pair"]["data"]);
         }
         const authorization = headers.authorization ?? "";
         const cli = equal(authorization, `Bearer ${state.token}`);
         if (!cli && !browser.accepts(authorization))
           throw new Refusal(401, "Invalid session.", "unauthorized");
+        if (path === "session" || path === "heartbeat") {
+          if (cli) throw new Refusal(403, "Only the manager can do this.", "unauthorized");
+          if (Object.keys(body).length) throw new Refusal(400, "Expected an empty object.");
+          // Every request counts as activity, so a heartbeat only has to arrive.
+          if (path === "heartbeat") return success(null);
+          return success({
+            version,
+            userHome: homedir(),
+          } satisfies BrowserEndpoints["session"]["data"]);
+        }
         const operation = findOperation(path);
         if (
           !cli &&
-          (path === "daemon/link" || operation?.browser === false || "environment" in body)
+          (path === "daemon/link" ||
+            path === "daemon/stop" ||
+            operation?.browser === false ||
+            "environment" in body)
         )
-          throw new Refusal(403, "CLI access required.", "unauthorized");
+          throw new Refusal(403, "Only the CLI can do this.", "unauthorized");
+        // The manager binds every removal to the dry run the user reviewed.
+        const input = body.input as Record<string, unknown> | undefined;
+        if (
+          !cli &&
+          operation?.name === "remove" &&
+          input?.dryRun === false &&
+          typeof input.expect !== "string"
+        )
+          throw new Refusal(400, "Review the removal with a dry run first.");
         if (path === "daemon/link" || path === "daemon/stop") {
           if (Object.keys(body).length) throw new Refusal(400, "Expected an empty object.");
           if (path === "daemon/link")

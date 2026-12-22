@@ -6,6 +6,7 @@ import {
   loadForMutation,
   loadState,
   matchesTags,
+  REPOSITORY_ID_RULE,
   type Repository,
   type State,
   validateRepositoryId,
@@ -15,7 +16,7 @@ import {
 import { acquireHomeLock } from "./mutation-lock.js";
 import { isBranchName } from "./names.js";
 import { asOutpostError, outpostError } from "./outpost-error.js";
-import { listRemoteBranches, verifyRemoteBranch } from "./remote-branches.js";
+import { checkRemote, listRemoteBranches } from "./remote-branches.js";
 import { canonicalRemote, discoverCloneRemote, parseRemoteUrl } from "./remote-url.js";
 import { inspectStore, storePath } from "./repository-store.js";
 import { listManifests } from "./workspace-manifest.js";
@@ -26,7 +27,8 @@ export function validateBranchName(name: string, label = "Branch") {
     : Effect.fail(
         outpostError(
           "invalid-arguments",
-          `${label} ${JSON.stringify(name)} is not a valid Git branch name.`
+          `${label} ${JSON.stringify(name)} isn't a valid Git branch name.`,
+          "Check the branch name."
         )
       );
 }
@@ -35,7 +37,9 @@ function validateTags(tags: readonly string[]) {
   return Effect.gen(function* () {
     for (const tag of tags) yield* validateTag(tag);
     if (new Set(tags).size !== tags.length)
-      return yield* Effect.fail(outpostError("invalid-arguments", "Tags must not repeat."));
+      return yield* Effect.fail(
+        outpostError("invalid-arguments", "A tag was given more than once.", "Give each tag once.")
+      );
   });
 }
 
@@ -57,7 +61,8 @@ function resolveRemote(source: string, remoteName: string | undefined) {
       return yield* Effect.fail(
         outpostError(
           "invalid-arguments",
-          "--remote applies only when registering from a clone path."
+          "--remote only works with a clone path.",
+          "Leave out --remote, or pass a clone path."
         )
       );
     if (url) return { remote: yield* canonicalRemote(url), source: { kind: "url" as const } };
@@ -78,7 +83,11 @@ export function addRepository(request: Input<"repo add">) {
     yield* validateRepositoryId(id).pipe(
       Effect.mapError((error) =>
         request.id === undefined
-          ? outpostError("invalid-arguments", `${error.message} Pass --id to choose one.`)
+          ? outpostError(
+              "invalid-arguments",
+              `The name from the URL, ${JSON.stringify(id)}, isn't a valid repository ID.`,
+              `Pass --id. ${REPOSITORY_ID_RULE}`
+            )
           : error
       )
     );
@@ -98,7 +107,8 @@ export function addRepository(request: Input<"repo add">) {
               return yield* Effect.fail(
                 outpostError(
                   "repo-exists",
-                  `${id} is already registered for this remote. Change its settings with outpost repo set ${id}.`
+                  `${id} is already added.`,
+                  `Change it with outpost repo set ${id}.`
                 )
               );
             return { action: "already-registered" as const, record: existing };
@@ -107,12 +117,17 @@ export function addRepository(request: Input<"repo add">) {
             return yield* Effect.fail(
               outpostError(
                 "repo-exists",
-                `Repository id ${id} is already registered for a different remote.`
+                `The ID ${id} is already used by another repository.`,
+                "Pass a different --id."
               )
             );
           if (sameRemote)
             return yield* Effect.fail(
-              outpostError("repo-exists", `This remote is already registered as ${existing.id}.`)
+              outpostError(
+                "repo-exists",
+                `This URL is already added as ${existing.id}.`,
+                `Use ${existing.id}, or change it with outpost repo set ${existing.id}.`
+              )
             );
         }
         const record: Repository = {
@@ -122,23 +137,34 @@ export function addRepository(request: Input<"repo add">) {
           tags: [...request.tags],
           addedAt: new Date().toISOString(),
         };
-        // A store retained by an earlier registration is reused only for the same remote.
+        // A local copy kept from an earlier registration is reused only for the same remote.
         yield* inspectStore(state.home, record);
         return { action: "registered" as const, record };
       });
+    // Once, before saving: the remote answers, has the base, and names its default branch.
+    const check = checkRemote(remote.url, remoteLabel(id), request.base).pipe(
+      Effect.mapError((error) =>
+        error.reason === "fetch-failed"
+          ? outpostError(
+              "fetch-failed",
+              error.message,
+              "Check the URL, network and access, then retry. Pass --offline to add it without checking."
+            )
+          : error
+      )
+    );
     let state = yield* loadState();
     let planned = yield* plan(state);
     if (!request.dryRun) {
-      const verified = planned.action === "registered";
-      if (verified && request.base !== undefined)
-        yield* verifyRemoteBranch(remote.url, request.base, remoteLabel(id));
+      let checked: { head?: string } | undefined;
+      if (planned.action === "registered" && !request.offline) checked = yield* check;
       yield* acquireHomeLock(state.home, "repo add");
       state = yield* loadState();
       planned = yield* plan(state);
       if (planned.action === "registered") {
-        // A concurrent unregister can turn a no-op into a new registration.
-        if (!verified && request.base !== undefined)
-          yield* verifyRemoteBranch(remote.url, request.base, remoteLabel(id));
+        // A concurrent removal can turn a no-op into a new registration.
+        if (!checked && !request.offline) checked = yield* check;
+        if (checked?.head) planned.record = { ...planned.record, defaultBranch: checked.head };
         yield* writeRegistry(state, {
           ...state.registry,
           repositories: [...state.registry.repositories, planned.record],
@@ -171,31 +197,40 @@ export function listRepositories({ tags }: Input<"repo list">) {
 export function setRepository({ id, base, addTags, removeTags }: Input<"repo set">) {
   return Effect.gen(function* () {
     if (base === undefined && addTags.length + removeTags.length === 0)
-      return yield* Effect.fail(outpostError("invalid-arguments", "Nothing to change."));
+      return yield* Effect.fail(
+        outpostError(
+          "invalid-arguments",
+          "Nothing to change.",
+          "Pass --base, --clear-base, --add-tag or --remove-tag."
+        )
+      );
     if (typeof base === "string") yield* validateBranchName(base, "Base branch");
     yield* validateTags([...addTags, ...removeTags]);
 
     const before = yield* loadState();
     const previous = yield* findRepository(before, id);
     const verified = typeof base === "string" && base !== previous.baseBranch;
-    if (verified) yield* verifyRemoteBranch(previous.remoteUrl, base, remoteLabel(id));
+    let head: string | undefined;
+    if (verified) ({ head } = yield* checkRemote(previous.remoteUrl, remoteLabel(id), base));
 
     yield* acquireHomeLock(before.home, "repo set");
     const state = yield* loadState();
     const current = yield* findRepository(state, id);
-    // An id may have been re-registered while we contacted the remote.
+    // An id may have been re-added while we contacted the remote.
     if (
       typeof base === "string" &&
       base !== current.baseBranch &&
       (!verified || previous.remoteUrl !== current.remoteUrl)
     )
-      yield* verifyRemoteBranch(current.remoteUrl, base, remoteLabel(id));
+      ({ head } = yield* checkRemote(current.remoteUrl, remoteLabel(id), base));
 
-    const { baseBranch: previousBase, ...rest } = current;
+    const { baseBranch: previousBase, defaultBranch: previousDefault, ...rest } = current;
     const baseBranch = base === undefined ? previousBase : base;
+    const defaultBranch = head ?? previousDefault;
     const updated: Repository = {
       ...rest,
       ...(baseBranch ? { baseBranch } : {}),
+      ...(defaultBranch ? { defaultBranch } : {}),
       tags: [...new Set([...current.tags, ...addTags])].filter((tag) => !removeTags.includes(tag)),
     };
     yield* writeRegistry(state, {
@@ -227,15 +262,23 @@ export function removeRepository({ id, dryRun }: Input<"repo remove">) {
       return yield* Effect.fail(
         outpostError(
           "repo-in-use",
-          `Workspaces ${unreadable.join(", ")} could not be inspected, so ${id} may still be in use.`
+          `Can't read workspaces ${unreadable.join(", ")}, so ${id} may still be in use.`,
+          "Run outpost doctor."
         )
       );
-    const users = entries
-      .filter((entry) => "manifest" in entry && entry.manifest.members.some((m) => m.id === id))
-      .map((entry) => entry.ticket);
+    // A workspace whose only trace is a kept branch still uses the repository.
+    const users = entries.flatMap((entry) => {
+      const member =
+        "manifest" in entry ? entry.manifest.members.find((m) => m.id === id) : undefined;
+      return member ? [{ ticket: entry.ticket, kept: member.state === "retained" }] : [];
+    });
     if (users.length > 0)
       return yield* Effect.fail(
-        outpostError("repo-in-use", `${id} is used by workspaces ${users.join(", ")}.`)
+        outpostError(
+          "repo-in-use",
+          `${id} is used by ${users.map((u) => (u.kept ? `${u.ticket} (branch kept)` : u.ticket)).join(", ")}.`,
+          `Remove ${users.length === 1 ? "it" : "them"} first, starting with outpost remove ${users[0].ticket}.`
+        )
       );
     if (!dryRun)
       yield* writeRegistry(state, {

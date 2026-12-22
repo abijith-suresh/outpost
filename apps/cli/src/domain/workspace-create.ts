@@ -1,8 +1,15 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import type { Data, Input, Selection } from "../protocol.js";
-import { findRepository, loadForMutation, matchesTags, type State } from "./config.js";
+import {
+  findRepository,
+  loadForMutation,
+  matchesTags,
+  type State,
+  saveDefaultBranches,
+} from "./config.js";
 import { deleteBranchAt, git, gitResult, hasChanges, inStore, readRefTip } from "./git.js";
+import { isBranchName } from "./names.js";
 import { asOutpostError, outpostError } from "./outpost-error.js";
 import { validateWorktreeGuidancePath } from "./path-safety.js";
 import { validateBranchName } from "./repositories.js";
@@ -28,9 +35,21 @@ export function workspaceBranch({ ticket, branch, type, base }: Selection) {
     yield* validateTicket(ticket);
     if (branch !== undefined && type !== undefined)
       return yield* Effect.fail(
-        outpostError("invalid-arguments", "Pass either --type or --branch.")
+        outpostError(
+          "invalid-arguments",
+          "Use --type or --branch, not both.",
+          "Pass only one of them."
+        )
       );
     const name = branch ?? `${type ?? "feat"}/${ticket}`;
+    if (branch === undefined && type !== undefined && !isBranchName(name))
+      return yield* Effect.fail(
+        outpostError(
+          "invalid-arguments",
+          `--type ${JSON.stringify(type)} makes an invalid branch name, ${JSON.stringify(name)}.`,
+          "Use a prefix without spaces, like fix."
+        )
+      );
     yield* validateBranchName(name);
     if (base !== undefined) yield* validateBranchName(base, "Base branch");
     return name;
@@ -41,7 +60,11 @@ export function selectRepositories(state: State, { repos, tags }: Selection) {
   return Effect.gen(function* () {
     if (!repos.length && !tags.length)
       return yield* Effect.fail(
-        outpostError("invalid-arguments", "Select at least one repository or tag.")
+        outpostError(
+          "invalid-arguments",
+          "Select at least one repository or tag.",
+          "Run outpost repo list to see repositories and tags."
+        )
       );
     const candidates = repos.length
       ? yield* Effect.forEach(new Set(repos), (id) => findRepository(state, id))
@@ -49,7 +72,11 @@ export function selectRepositories(state: State, { repos, tags }: Selection) {
     const selected = candidates.filter((repo) => matchesTags(repo, tags));
     if (!selected.length)
       return yield* Effect.fail(
-        outpostError("invalid-arguments", "No registered repository matches the selection.")
+        outpostError(
+          "invalid-arguments",
+          `No ${repos.length ? "selected " : ""}repository has ${tags.length === 1 ? `the tag ${tags[0]}` : `every tag: ${tags.join(", ")}`}.`,
+          "Run outpost repo list to see tags."
+        )
       );
     return selected;
   });
@@ -60,10 +87,7 @@ function requireBranchAbsent(store: string, id: string, branch: string) {
     const commit = yield* readRefTip(store, `refs/heads/${branch}`);
     if (commit !== null)
       return yield* Effect.fail(
-        outpostError(
-          "branch-exists",
-          `${id} already has a local branch ${branch} (${commit}) in ${store}.`
-        )
+        outpostError("branch-exists", `${id} already has a branch ${branch}.`)
       );
   });
 }
@@ -76,6 +100,19 @@ export function createWorkspace(input: Input<"create">) {
     const state = yield* loadForMutation("create", dryRun);
     const { home, config } = state;
     const repos = yield* selectRepositories(state, input);
+    const bases = new Map(Object.entries(input.bases ?? {}));
+    for (const [id, base] of bases) {
+      if (!repos.some((repo) => repo.id === id))
+        return yield* Effect.fail(
+          outpostError(
+            "invalid-arguments",
+            `A base is given for ${id}, which is not selected.`,
+            "Select it, or drop its base."
+          )
+        );
+      yield* validateBranchName(base, "Base branch");
+    }
+    const baseOf = (id: string) => bases.get(id) ?? input.base;
     const existing = (yield* listTickets(home)).find(
       (name) => name.toLowerCase() === ticket.toLowerCase()
     );
@@ -83,7 +120,8 @@ export function createWorkspace(input: Input<"create">) {
       return yield* Effect.fail(
         outpostError(
           "workspace-exists",
-          `Ticket ${existing} already has a workspace. Run outpost status ${existing}.`
+          `${existing} already has a workspace.`,
+          `Run outpost status ${existing} to continue it, or choose another ticket.`
         )
       );
     const location = { root: config.worktreesRoot, ticket };
@@ -92,7 +130,8 @@ export function createWorkspace(input: Input<"create">) {
       return yield* Effect.fail(
         outpostError(
           "workspace-exists",
-          `${folder} already exists and is not an Outpost workspace. Outpost will not adopt or replace it.`
+          `${folder} already exists and isn't an Outpost workspace.`,
+          "Choose another ticket, or move that folder."
         )
       );
 
@@ -121,17 +160,19 @@ export function createWorkspace(input: Input<"create">) {
           id: repo.id,
           path,
           branch,
-          base: input.base ?? repo.baseBranch ?? "remote HEAD",
+          base: baseOf(repo.id) ?? repo.baseBranch ?? repo.defaultBranch ?? null,
           baseCommit: null,
           fetched: false,
         })),
       } satisfies Data<"create">;
 
+    const heads = new Map<string, string>();
     const members = yield* Effect.forEach(
       plans,
       ({ repo, path }) =>
         Effect.gen(function* () {
-          const base = yield* selectBase(home, repo, input);
+          const base = yield* selectBase(home, repo, { base: baseOf(repo.id), offline });
+          if (base.head) heads.set(repo.id, base.head);
           return {
             id: repo.id,
             path,
@@ -144,6 +185,7 @@ export function createWorkspace(input: Input<"create">) {
       { concurrency: 4 }
     );
     if (dryRun) return { ...result, members } satisfies Data<"create">;
+    yield* saveDefaultBranches(state, heads);
 
     // Includes newly initialized stores and branches that appeared during fetch.
     yield* Effect.forEach(plans, ({ repo, store }) => requireBranchAbsent(store, repo.id, branch), {
@@ -171,7 +213,8 @@ export function createWorkspace(input: Input<"create">) {
         Effect.mapError(() =>
           outpostError(
             "workspace-exists",
-            `${folder} appeared during creation; Outpost will not adopt it.`
+            `${folder} appeared while creating the workspace, so Outpost won't use it.`,
+            "Choose another ticket, or move that folder."
           )
         )
       );
@@ -199,7 +242,7 @@ export function createWorkspace(input: Input<"create">) {
         );
       }
       // The exclusive write is last. If it fails, the file is not ours to remove.
-      yield* writeAgents(folder, renderAgentsMarkdown(manifest, config.extraInstructions));
+      yield* writeAgents(folder, renderAgentsMarkdown(manifest, config.guidance));
     }).pipe(Effect.onError(() => rollback(state, manifest, folder).pipe(Effect.ignore)));
     return { ...result, members } satisfies Data<"create">;
   }).pipe(Effect.scoped, Effect.mapError(asOutpostError()));

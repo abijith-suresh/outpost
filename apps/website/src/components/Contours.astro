@@ -32,8 +32,8 @@ const paths = Array.from({ length: rings }, (_, i) => ring(i));
       <path d={d} stroke="currentColor" stroke-width={i % 4 === 3 ? 1.6 : 1} style={`--d:${i}`} />
     ))
   }
-  <g transform="translate(600 420)" stroke="oklch(62% 0.19 40)" stroke-width="1.5">
-    <path d="M-9 0h18M0 -9v18" />
-    <circle r="4" fill="oklch(62% 0.19 40)" stroke="none" />
+  <g class="marker" transform="translate(600 420)" stroke-width="1.5">
+    <path d="M-9 0h18M0 -9v18" fill="none" />
+    <circle r="4" stroke="none" />
   </g>
 </svg>

@@ -17,17 +17,38 @@ export function acquireHomeLock(home: string, operation: string) {
       hostname: hostname(),
       startedAt: new Date().toISOString(),
     })}\n`;
+    const held = Effect.gen(function* () {
+      const owner = yield* fs.readFileString(lockPath).pipe(
+        Effect.flatMap((text) =>
+          Effect.try(() => {
+            const parsed: unknown = JSON.parse(text);
+            return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+              ? (parsed as { operation?: unknown; startedAt?: unknown })
+              : {};
+          })
+        ),
+        Effect.orElseSucceed(() => ({}) as { operation?: unknown; startedAt?: unknown })
+      );
+      const detail =
+        typeof owner.operation === "string" && typeof owner.startedAt === "string"
+          ? ` (${owner.operation}, started ${owner.startedAt})`
+          : "";
+      return outpostError(
+        "lock-held",
+        `Another Outpost operation is running${detail}.`,
+        `Wait for it to finish. If Outpost crashed, check outpost doctor, then delete ${lockPath}.`
+      );
+    });
     yield* Effect.acquireRelease(
       fs
         .writeFileString(lockPath, contents, { flag: "wx" })
         .pipe(
-          Effect.mapError((error) =>
+          Effect.catch((error) =>
             error.reason._tag === "AlreadyExists"
-              ? outpostError(
-                  "lock-held",
-                  `Another Outpost operation holds ${lockPath}. Retry after it finishes.`
+              ? Effect.flatMap(held, Effect.fail)
+              : Effect.fail(
+                  outpostError("operation-failed", `Couldn't create ${lockPath}: ${error.message}`)
                 )
-              : outpostError("operation-failed", `Failed to acquire ${lockPath}: ${error.message}`)
           )
         ),
       () =>

@@ -23,19 +23,19 @@ describe("persisted state", () => {
   it("creates versioned state only on the first change", async () => {
     const home = useHome();
     expect(await ok("list")).toEqual({ workspaces: [] });
-    expect((await ok("config", "show")).initialized).toBe(false);
+    expect((await ok("config", "list")).initialized).toBe(false);
     expect(readdirSync(home)).toEqual([".daemon"]);
     await ok("repo", "add", createRemote("svc").url);
-    expect(readJson(path.join(home, "repos.json")).version).toBe(5);
+    expect(readJson(path.join(home, "repos.json")).version).toBe(6);
     expect(existsSync(path.join(home, "config.json"))).toBe(false);
   });
 
   it.each([
     [
       "config.json",
-      { version: 3, outpostHome: "/x", reposRoot: "/x/repos", worktreesRoot: "/x/w" },
+      { version: 4, worktreesRoot: "/x/w", trustedWorktreesRoots: ["/x/w"], extraInstructions: "" },
     ],
-    ["repos.json", { version: 4, repositories: [], retainedRepositories: [] }],
+    ["repos.json", { version: 5, repositories: [] }],
     ["repos.json", { repos: [] }],
   ])("refuses an earlier release's %s without touching the home", async (file, contents) => {
     const home = useHome();
@@ -49,7 +49,7 @@ describe("persisted state", () => {
       ["create", "T-1", "--repo", "svc"],
       ["list"],
       ["remove", "T-1"],
-      ["config", "set", "worktreesRoot", path.join(home, "elsewhere")],
+      ["config", "set", "worktrees-root", path.join(home, "elsewhere")],
     ])
       expect(await fail(...args), args.join(" ")).toMatchObject({ reason: "unsupported-state" });
     expect((await partial("doctor")).status).toBe("unsupported");
@@ -108,6 +108,21 @@ describe("persisted state", () => {
     expect(existsSync(path.join(home, ".mutation.lock"))).toBe(true);
   });
 
+  it("reports lock-held without owner details when the lock file is empty", async () => {
+    const home = useHome();
+    await ok("repo", "add", createRemote("svc").url);
+    const lockPath = path.join(home, ".mutation.lock");
+    writeFileSync(lockPath, "");
+    const error = await fail("create", "T-1", "--repo", "svc");
+    expect(error).toMatchObject({
+      reason: "lock-held",
+      retryable: true,
+      message: "Another Outpost operation is running.",
+    });
+    expect(error.action).toContain(lockPath);
+    expect(existsSync(lockPath)).toBe(true);
+  });
+
   it("never adopts or deletes artifacts of an unconfirmed member after a crash", async () => {
     const home = useHome();
     const remote = createRemote("svc");
@@ -138,13 +153,15 @@ describe("persisted state", () => {
     await ok("repo", "add", createRemote("svc").url);
     await ok("create", "T-1", "--repo", "svc");
     const next = path.join(home, "next-root");
-    const set = await ok("config", "set", "worktreesRoot", next);
+    const set = await ok("config", "set", "worktrees-root", next);
     expect(set.trustedWorktreesRoots).toEqual([path.join(home, "worktrees"), next]);
     expect((await ok("create", "T-2", "--repo", "svc")).path).toBe(path.join(next, "T-2"));
     expect((await ok("status", "T-1")).path).toBe(path.join(home, "worktrees", "T-1"));
     const inside = path.join(next, "T-1", "svc", "inner");
-    expect((await fail("config", "set", "worktreesRoot", inside)).reason).toBe("invalid-arguments");
-    expect(await fail("config", "set", "worktreesRoot", "relative")).toMatchObject({
+    expect((await fail("config", "set", "worktrees-root", inside)).reason).toBe(
+      "invalid-arguments"
+    );
+    expect(await fail("config", "set", "worktrees-root", "relative")).toMatchObject({
       reason: "invalid-arguments",
     });
     await ok("remove", "T-1");

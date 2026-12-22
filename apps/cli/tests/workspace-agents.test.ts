@@ -16,11 +16,14 @@ describe("workspace AGENTS.md", () => {
   it("renders factual member layout with a marker over the exact body", () => {
     const content = renderAgentsMarkdown(manifest, "Run the linters.\n");
     expect(content).toMatch(/^<!-- outpost:workspace-agents sha256=[a-f0-9]{64} -->\n/);
+    expect(content).toContain("This directory holds the TCK-1 workspace.");
     expect(content).toContain('worktree: "./api"');
     expect(content).toContain('base: "origin/main"');
     expect(content).toContain(`baseCommit: "${"a".repeat(40)}"`);
     expect(content.endsWith("Run the linters.\n")).toBe(true);
-    expect(renderAgentsMarkdown(manifest, "")).not.toContain("Additional Instructions");
+    expect(content).toContain("## Guidance\n\nRun the linters.");
+    expect(content).toContain("`outpost status TCK-1 --json`");
+    expect(renderAgentsMarkdown(manifest, "")).not.toContain("## Guidance");
   });
 
   it("classifies generated, modified and missing files", async () => {

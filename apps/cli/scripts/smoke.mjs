@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -54,21 +54,37 @@ function pack() {
   return join(root, packed.filename);
 }
 
-async function checkBrowser() {
+async function checkBrowser(worktree) {
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();
     page.setDefaultTimeout(10000);
     // A navigation error could otherwise include the private fragment.
-    await page.goto(cli("ui").split("\n")[0]).catch(() => {
+    await page.goto(cli("ui", "--print").split("\n")[0]).catch(() => {
       throw new Error("Could not open Outpost.");
     });
     const click = (name) => page.getByRole("button", { name, exact: true }).click();
     await click("Workspaces");
     assert.equal(new URL(page.url()).hash, "");
-    await click("Details");
-    await click("Check status");
-    await page.getByText("Status: ready", { exact: false }).waitFor();
+    // The details page checks status once it opens. Wait for that answer before changing files.
+    const opened = page.waitForRequest((request) => request.url().endsWith("/api/v1/status"));
+    await page.getByRole("button", { name: /^T-1/ }).click();
+    assert.ok((await (await opened).response())?.ok());
+    const members = page.getByRole("list", { name: "Repositories" });
+    await members.getByText("from main").waitFor();
+    // Status runs on its own, again when the window regains focus.
+    const scratch = join(worktree, "scratch.txt");
+    writeFileSync(scratch, "untracked", { flag: "wx" });
+    try {
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await members.getByText("1 untracked", { exact: true }).waitFor();
+      // Removing from the manager starts with a dry run that lists what would be lost.
+      await click("Remove");
+      await page.getByRole("dialog").getByText("Untracked: scratch.txt").waitFor();
+      await page.keyboard.press("Escape");
+    } finally {
+      rmSync(scratch);
+    }
   } finally {
     await browser.close();
   }
@@ -122,9 +138,10 @@ try {
     options
   );
   assert.equal(data("repo", "add", pathToFileURL(repo).href).repository.id, "service");
-  assert.equal(data("create", "T-1", "--repo", "service").members[0].fetched, true);
+  const [member] = data("create", "T-1", "--repo", "service").members;
+  assert.equal(member.fetched, true);
   assert.equal(data("status", "T-1").ready, true);
-  await checkBrowser();
+  await checkBrowser(member.path);
   assert.equal(data("remove", "T-1").manifest, "deleted");
   assert.deepEqual(data("list").workspaces, []);
   process.stdout.write(

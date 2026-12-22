@@ -1,19 +1,24 @@
 import { readFileSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import {
+  type ChangedFiles,
   type Changes,
   type Data,
   failure,
   type Input,
   type OperationName,
+  type RemoveBlocker,
+  type RemovedMember,
   type Selection,
 } from "../protocol.js";
 import { version } from "../shared/runtime.js";
 import { call, control, ui } from "./connect.js";
 
+type Group = "Workspaces" | "Repositories" | "Settings" | "Outpost";
 type Option = { description: string; value?: string; repeatable?: boolean };
 type Spec = {
   description: string;
+  group: Group;
   args?: string[];
   options?: Record<string, Option>;
   json?: boolean;
@@ -27,8 +32,8 @@ type Args = {
   all: (name: string) => string[];
 };
 
-export function invalid(message: string): never {
-  throw failure("invalid-arguments", message);
+export function invalid(message: string, action?: string): never {
+  throw failure("invalid-arguments", message, action);
 }
 
 export function parse(command: Command, tokens: string[]): Args {
@@ -43,7 +48,7 @@ export function parse(command: Command, tokens: string[]): Args {
     const name = token.slice(2);
     const option = command.options && Object.hasOwn(command.options, name) && command.options[name];
     if (!option) invalid(`Unknown option ${token.split("=", 1)[0]}.`);
-    if (!option.repeatable && values.has(name)) invalid(`${token} may only be provided once.`);
+    if (!option.repeatable && values.has(name)) invalid(`Pass ${token} only once.`);
     const items = values.get(name) ?? [];
     if (option.value) {
       const value = tokens[++i];
@@ -52,12 +57,21 @@ export function parse(command: Command, tokens: string[]): Args {
     }
     values.set(name, items);
   }
-  if (
-    command.name !== "describe" &&
-    command.name !== "help" &&
-    (args.length !== (command.args?.length ?? 0) || args.includes(""))
-  )
-    invalid(`Usage: outpost ${usage(command)}`);
+  const expected = command.args ?? [];
+  if (command.name !== "describe" && command.name !== "help") {
+    const help = `Usage: outpost ${usage(command)}`;
+    if (args.length > expected.length)
+      invalid(`Too many arguments for outpost ${command.name}.`, help);
+    if (args.length < expected.length)
+      invalid(
+        `Missing ${expected
+          .slice(args.length)
+          .map((arg) => `<${arg}>`)
+          .join(" ")}.`,
+        help
+      );
+    if (args.includes("")) invalid("Arguments can't be empty.", help);
+  }
   return {
     args,
     has: (name) => values.has(name),
@@ -70,7 +84,7 @@ function operation<K extends OperationName>(
   name: K,
   spec: Spec,
   input: (args: Args) => Input<K>,
-  render: (data: Data<K>) => string,
+  render: (data: Data<K>, args: Args) => string,
   success?: (data: Data<K>) => boolean
 ): Command {
   return {
@@ -81,28 +95,274 @@ function operation<K extends OperationName>(
         input: input(args),
         environment: process.env,
       });
-      return { data, text: render(data), ok: success?.(data) };
+      return { data, text: render(data, args), ok: success?.(data) };
     },
   };
 }
 
-const dryRun = { description: "Preview without fetching or writing state" };
-const offline = { description: "Skip fetching and use cached bases only" };
-const tag = { value: "tag", description: "Require every specified tag", repeatable: true };
-const base = { value: "branch", description: "Use this base instead of the default" };
+// Rendering. JSON keeps every field; text shows only what tells the reader something.
+
+const short = (commit: string) => commit.slice(0, 12);
+const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+const and = (items: readonly string[]) =>
+  items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+const DEFAULT_BRANCH = "the remote's default branch";
+
+/** Aligns every column but the last and trims trailing space. */
+function columns(rows: readonly (readonly string[])[], indent = "") {
+  const widths: number[] = [];
+  for (const row of rows)
+    row.forEach((cell, i) => {
+      widths[i] = Math.max(widths[i] ?? 0, cell.length);
+    });
+  return rows.map((row) =>
+    `${indent}${row.map((cell, i) => (i < row.length - 1 ? cell.padEnd(widths[i]) : cell)).join("  ")}`.trimEnd()
+  );
+}
+
+function changes(counts: Changes | null) {
+  if (!counts) return "";
+  const labels: [keyof Changes, string][] = [
+    ["staged", "staged"],
+    ["unstaged", "modified"],
+    ["conflicted", "conflicts"],
+    ["untracked", "untracked"],
+    ["ignored", "ignored"],
+  ];
+  return labels
+    .filter(([key]) => counts[key])
+    .map(([key, label]) => `${counts[key]} ${label}`)
+    .join(", ");
+}
+
+function files(found: ChangedFiles) {
+  return and(
+    [
+      found.modifiedCount && plural(found.modifiedCount, "modified file"),
+      found.untrackedCount && plural(found.untrackedCount, "untracked file"),
+      found.ignoredCount && plural(found.ignoredCount, "ignored file"),
+      found.submodules && "submodules",
+    ].filter((item): item is string => Boolean(item))
+  );
+}
+
+const SAFE_ARG = /^[A-Za-z0-9._/@%+=:,-]+$/;
+const shellArg = (value: string) =>
+  SAFE_ARG.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+
+function discardCommand(ticket: string, tips: readonly (readonly [string, string])[]) {
+  return `  outpost remove ${shellArg(ticket)}${tips.map(([id, tip]) => ` --discard-branch ${shellArg(`${id}=${tip}`)}`).join("")}`;
+}
+
+function keptHint(ticket: string, tips: readonly (readonly [string, string])[]) {
+  return tips.length
+    ? [
+        `After it's merged, run outpost remove ${shellArg(ticket)} again. To delete it now:`,
+        discardCommand(ticket, tips),
+      ]
+    : [];
+}
+
+function renderStatus(d: Data<"status">) {
+  const rows = d.members.map((m) => [
+    m.id,
+    m.state === "retained" ? "branch kept" : `from ${m.base.branch}`,
+    m.commits ? plural(m.commits, "commit") : "",
+    changes(m.changes),
+    m.state === "pending" ? "not finished" : "",
+  ]);
+  const lines = [`${d.ticket}  ${d.branch}  ${d.path}`];
+  columns(rows, "  ").forEach((line, i) => {
+    lines.push(line);
+    for (const blocker of d.members[i].blockers)
+      if (blocker.code !== "worktree-removed") lines.push(`    ${blocker.message}`);
+  });
+  if (d.agents === "modified") lines.push("AGENTS.md was edited.");
+  const kept = d.members.flatMap((m) =>
+    m.state === "retained" && m.branchTip ? [[m.id, m.branchTip] as const] : []
+  );
+  return [...lines, ...keptHint(d.ticket, kept)].join("\n");
+}
+
+function branchReason(branch: RemovedMember["branch"]) {
+  switch (branch.reason) {
+    case "merged":
+      return "merged";
+    case "approved":
+      return "deleted as approved";
+    case "not-merged":
+      return `not merged into ${branch.base}`;
+    case "offline":
+      return "not checked (--offline)";
+    case "fetch-failed":
+      return `couldn't fetch ${branch.base} to check it`;
+    case "target-missing":
+      return `${branch.base} no longer exists on the remote`;
+    case "checked-out":
+      return "it's checked out in another worktree";
+    case "approval-stale":
+      return `it's now at ${branch.tip ? short(branch.tip) : "another commit"}, not the approved commit`;
+    case "pending":
+      return "creating it was interrupted";
+    case "symbolic-ref":
+      return "it's a symbolic ref";
+    default:
+      return "";
+  }
+}
+
+function blockerText(blocker: RemoveBlocker) {
+  if (blocker.code === "dirty" && blocker.files) return files(blocker.files);
+  if (blocker.code === "agents-modified") return "edited";
+  return blocker.message;
+}
+
+const FORCE_CAVEAT =
+  "--force deletes these files, any ignored files (.env, build output, nested repositories) and commits made only in submodules. Only with the user's approval:";
+
+function renderRemove(d: Data<"remove">) {
+  const { ticket } = d;
+  if (d.status === "blocked") {
+    const lines = [`Can't remove ${ticket}:`];
+    lines.push(
+      ...columns(
+        d.blockers.map((b) => [b.member ?? "AGENTS.md", blockerText(b)]),
+        "  "
+      )
+    );
+    // Force never overrides the other blockers, so offer it only when it would work.
+    if (d.blockers.every((b) => b.overridable))
+      lines.push(FORCE_CAVEAT, `  outpost remove ${shellArg(ticket)} --force`);
+    return lines.join("\n");
+  }
+  if (d.status === "preview") {
+    const rows = d.members.map((m) => {
+      const { name, base, outcome, merged } = m.branch;
+      const branch =
+        outcome === "verify-on-removal"
+          ? `${name} deleted if merged into ${base}${merged === false ? " (not merged yet)" : ""}`
+          : outcome === "would-delete"
+            ? `${name} deleted as approved`
+            : outcome === "missing"
+              ? `${name} already deleted`
+              : `${name} kept: ${branchReason(m.branch)}`;
+      return [m.id, branch];
+    });
+    const unmerged = d.members.flatMap((m) =>
+      m.branch.outcome === "verify-on-removal" && m.branch.merged === false && m.branch.tip
+        ? [[m.id, m.branch.tip] as const]
+        : []
+    );
+    return [
+      `Would remove ${ticket} (${d.path}).`,
+      ...columns(rows, "  "),
+      ...(unmerged.length
+        ? [
+            "To also delete an unmerged branch, with the user's approval:",
+            discardCommand(ticket, unmerged),
+          ]
+        : []),
+    ].join("\n");
+  }
+  const lines =
+    d.status === "partial"
+      ? [
+          `Removed part of ${ticket}:`,
+          ...d.blockers.map((b) => `  ${b.message}`),
+          `Run outpost status ${shellArg(ticket)} to see what's left.`,
+        ]
+      : [
+          d.manifest === "deleted"
+            ? `Removed ${ticket} (${d.path}).`
+            : `Removed the worktrees of ${ticket}.`,
+        ];
+  for (const reason of ["merged", "approved"] as const) {
+    const deleted = d.members.filter(
+      (m) => m.branch.outcome === "deleted" && m.branch.reason === reason
+    );
+    if (deleted.length)
+      lines.push(
+        `Deleted ${deleted[0].branch.name} in ${and(deleted.map((m) => m.id))}: ${reason === "merged" ? "merged" : "as approved"}.`
+      );
+  }
+  const kept = d.members.filter((m) => m.branch.outcome === "kept");
+  for (const m of kept) lines.push(`Kept ${m.branch.name} in ${m.id}: ${branchReason(m.branch)}.`);
+  const retry = kept.filter((m) => ["fetch-failed", "offline"].includes(m.branch.reason ?? ""));
+  if (retry.some((m) => m.branch.reason === "fetch-failed"))
+    lines.push(`Run outpost remove ${shellArg(ticket)} again when the remote is reachable.`);
+  else if (retry.length)
+    lines.push(`Run outpost remove ${shellArg(ticket)} again online to check them.`);
+  lines.push(
+    ...keptHint(
+      ticket,
+      kept.flatMap((m) =>
+        m.branch.tip &&
+        ["not-merged", "target-missing", "approval-stale"].includes(m.branch.reason ?? "")
+          ? [[m.id, m.branch.tip] as const]
+          : []
+      )
+    )
+  );
+  if (d.leftovers.length)
+    lines.push(`Left in ${d.path}, which Outpost never deletes: ${d.leftovers.join(", ")}.`);
+  return lines.join("\n");
+}
+
+function renderDoctor(d: Data<"doctor">) {
+  const lines = columns([
+    ["Outpost home", d.home],
+    ["Git", d.git?.replace(/^git version /, "") ?? "not found"],
+  ]);
+  lines.push(
+    d.problems.length ? `${plural(d.problems.length, "problem")}:` : "No problems found.",
+    ...d.problems.map((p) => `  ${p.message}`)
+  );
+  if (d.lock) {
+    let owner: { operation?: string; startedAt?: string; pid?: number; hostname?: string } = {};
+    try {
+      owner = JSON.parse(d.lock.owner);
+    } catch {}
+    lines.push(
+      `An operation is running or was interrupted: ${owner.operation ?? "unknown"}, started ${owner.startedAt ?? "at an unknown time"} (pid ${owner.pid ?? "?"} on ${owner.hostname ?? "?"}).`,
+      `If none is running, delete ${d.lock.path}.`
+    );
+  }
+  return lines.join("\n");
+}
+
+const baseName = (repo: { baseBranch?: string; defaultBranch?: string }) =>
+  repo.baseBranch ?? repo.defaultBranch;
+
+// Arguments.
+
+const dryRun = { description: "Show what would happen; fetch and change nothing" };
+const tag = {
+  value: "tag",
+  description: "Include repositories with this tag; several tags must all match",
+  repeatable: true,
+};
+const base = {
+  value: "branch",
+  description: "Base branch for every repository (default: each repository's own)",
+};
 const selection = {
-  repo: { value: "id", description: "Select a registered repository", repeatable: true },
+  repo: { value: "id", description: "Repository to include", repeatable: true },
   tag,
   base,
-  branch: { value: "name", description: "Set the exact new branch name" },
-  type: { value: "type", description: "Branch prefix for <type>/<ticket> (default feat)" },
+  branch: { value: "name", description: "Exact branch name (default: <type>/<ticket>)" },
+  type: { value: "type", description: "Branch prefix (default: feat)" },
 };
 
 function select({ args: [ticket], all, value }: Args): Selection {
   const repos = all("repo"),
     tags = all("tag");
-  if (!repos.length && !tags.length) invalid("At least one --repo or --tag is required.");
-  if (value("type") && value("branch")) invalid("Pass either --type or --branch.");
+  if (!repos.length && !tags.length)
+    invalid(
+      "At least one --repo or --tag is required.",
+      "Run outpost repo list to see repositories and tags."
+    );
+  if (value("type") && value("branch"))
+    invalid("Use --type or --branch, not both.", "Pass only one of them.");
   return { ticket, repos, tags, type: value("type"), branch: value("branch"), base: value("base") };
 }
 
@@ -111,21 +371,35 @@ function discard(values: string[]) {
   for (const value of values) {
     const match = /^([^=]+)=([0-9a-f]{40}|[0-9a-f]{64})$/.exec(value);
     if (!match || tips.has(match[1]))
-      invalid("--discard-branch takes <repo>=<full branch tip commit>, once per repository.");
+      invalid(
+        "--discard-branch takes <repo>=<full branch tip commit>, once per repository.",
+        "Copy the command that outpost remove printed."
+      );
     tips.set(match[1], match[2]);
   }
   return Object.fromEntries(tips);
 }
 
 function guidance(file: string) {
+  let bytes: Buffer;
   try {
-    const bytes = readFileSync(file);
-    if (bytes.length <= 65536 && !bytes.includes(0))
-      return { text: new TextDecoder("utf-8", { fatal: true }).decode(bytes) };
-  } catch {
-    invalid(`Cannot read ${file} as UTF-8 text.`);
+    bytes = readFileSync(file);
+  } catch (error) {
+    invalid(
+      (error as NodeJS.ErrnoException).code === "ENOENT"
+        ? `Can't read ${file}: no such file.`
+        : `Can't read ${file}.`,
+      "Pass the path of a text file."
+    );
   }
-  invalid("Extra instructions must be UTF-8 text without NUL characters, at most 65536 bytes.");
+  const limit = "Guidance must be text of at most 64 KB.";
+  if (bytes.length > 65536 || bytes.includes(0))
+    invalid(limit, "Shorten the guidance, then retry.");
+  try {
+    return { text: new TextDecoder("utf-8", { fatal: true }).decode(bytes) };
+  } catch {
+    invalid(`${file} isn't UTF-8 text.`, "Save it as UTF-8, then retry.");
+  }
 }
 
 function source(value: string) {
@@ -140,90 +414,117 @@ function source(value: string) {
     try {
       url = new URL(value);
     } catch {
-      invalid("Invalid remote URL.");
+      invalid(
+        "Invalid remote URL: it isn't a valid URL.",
+        "Pass an https, ssh or file:// URL, or the path of a local clone."
+      );
     }
     if (url.password || (url.username && /^https?:$/.test(url.protocol)))
-      invalid("Use a credential-free remote URL.");
+      invalid(
+        "The URL contains a username or password.",
+        "Remove them; Git uses your credential helper or SSH keys."
+      );
   }
   return value;
 }
 
-function changes(counts: Changes | null) {
-  if (!counts) return "unknown";
-  return (
-    Object.entries(counts)
-      .filter(([, n]) => n)
-      .map(([kind, n]) => `${n} ${kind}`)
-      .join(", ") || "clean"
-  );
+const SETTINGS = { "worktrees-root": "worktreesRoot" } as const;
+
+function setting(key: string) {
+  if (!Object.hasOwn(SETTINGS, key))
+    invalid(`Unknown setting ${key}.`, "The only setting is worktrees-root.");
+  return SETTINGS[key as keyof typeof SETTINGS];
 }
 
-function instructions(data: Data<"guidance set">) {
-  return `Extra instructions for future workspaces: ${data.bytes} bytes`;
+function guidanceSummary(text: string) {
+  const first = text
+    .split("\n")
+    .find((line) => line.trim())
+    ?.trim();
+  if (!first) return "none";
+  const more = first.length > 60 || text.trim() !== first;
+  return `${first.slice(0, 60)}${more ? "…" : ""}`;
 }
 
 const commands: Command[] = [
   operation(
     "create",
     {
-      description: "Create a ticket from freshly fetched bases. Select with --repo or --tag.",
+      group: "Workspaces",
+      description: "Create a workspace for a ticket. Select repositories with --repo or --tag",
       args: ["ticket"],
-      options: { ...selection, offline, "dry-run": dryRun },
+      options: {
+        ...selection,
+        offline: { description: "Don't fetch; start from base branches fetched earlier" },
+        "dry-run": dryRun,
+      },
     },
     (a) => ({ ...select(a), dryRun: a.has("dry-run"), offline: a.has("offline") }),
     (d) =>
       [
-        `${d.dryRun ? "Would create" : "Created"} ${d.ticket} at ${d.path} on ${d.branch}`,
-        ...d.members.map(
-          (m) =>
-            `  ${m.id}: ${m.path} from origin/${m.base}${m.baseCommit ? ` (${m.baseCommit.slice(0, 12)})` : ""}${m.fetched ? ", fetched" : ""}`
+        `${d.dryRun ? "Would create" : "Created"} ${d.ticket} on ${d.branch} in ${d.path}`,
+        ...columns(
+          d.members.map((m) => [m.id, `from ${m.base ?? DEFAULT_BRANCH}`]),
+          "  "
         ),
+        ...(d.offline ? ["Bases were not fetched (--offline)."] : []),
       ].join("\n")
   ),
   operation(
     "status",
-    { description: "Inspect member branches, changes and blockers", args: ["ticket"] },
+    {
+      group: "Workspaces",
+      description: "Show a workspace's branches and local changes",
+      args: ["ticket"],
+    },
     (a) => ({ ticket: a.args[0] }),
-    (d) =>
-      [
-        `${d.ticket}: ${d.ready ? "ready" : "not ready"} at ${d.path} (branch ${d.branch})`,
-        ...d.members.flatMap((m) => [
-          `  ${m.id}: ${m.worktree}, ${m.branch ?? "no branch"} at ${m.head?.slice(0, 12) ?? "-"}, ${changes(m.changes)}, base origin/${m.base.branch} (${m.base.commit.slice(0, 12)})`,
-          ...m.blockers.map((b) => `    ${b.code}: ${b.message}`),
-        ]),
-      ].join("\n"),
+    renderStatus,
     (d) => d.ready
   ),
   operation(
     "list",
-    { description: "List recorded workspaces without running Git" },
+    { group: "Workspaces", description: "List workspaces" },
     () => ({}),
     (d) =>
-      d.workspaces
-        .map((w) =>
+      columns(
+        d.workspaces.map((w) =>
           w.state === "recorded"
-            ? `${w.ticket}  ${w.branch}  ${w.members.map((m) => (m.state === "active" ? m.id : `${m.id} (${m.state})`)).join(", ")}  ${w.path}`
-            : `${w.ticket}  invalid: ${w.message}`
+            ? [
+                w.ticket,
+                w.branch,
+                w.members
+                  .map((m) =>
+                    m.state === "active"
+                      ? m.id
+                      : `${m.id} (${m.state === "retained" ? "branch kept" : "not finished"})`
+                  )
+                  .join(", "),
+                w.path,
+              ]
+            : [w.ticket, `can't read: ${w.message} Run outpost doctor.`]
         )
-        .join("\n") || "No workspaces."
+      ).join("\n") || "No workspaces."
   ),
   operation(
     "remove",
     {
+      group: "Workspaces",
       description:
-        "Remove worktrees. Delete branches only if merged into a freshly fetched base or explicitly approved.",
+        "Remove a workspace. Each branch is deleted only if it's merged into its base or you approve it",
       args: ["ticket"],
       options: {
         force: {
           description:
-            "Discard uncommitted, untracked and ignored files and modified guidance after approval",
+            "Delete uncommitted, untracked and ignored files and an edited AGENTS.md. Only with the user's approval",
         },
         "discard-branch": {
           value: "repo=commit",
-          description: "Approve deletion at this exact branch tip",
+          description: "Delete an unmerged branch, only if it's still at this exact commit",
           repeatable: true,
         },
-        offline: { description: "Skip fetching and keep branches without explicit approval" },
+        offline: {
+          description: "Don't fetch; keep every branch not approved with --discard-branch",
+        },
         "dry-run": dryRun,
       },
     },
@@ -234,28 +535,27 @@ const commands: Command[] = [
       dryRun: a.has("dry-run"),
       discard: discard(a.all("discard-branch")),
     }),
+    renderRemove,
+    // A branch kept because it isn't merged is the normal, safe outcome. A failed check is not.
     (d) =>
-      [
-        `${d.ticket}: ${d.status} at ${d.path}`,
-        ...d.blockers.map((b) => `  blocked: ${b.message}`),
-        ...d.members.map(
-          (m) =>
-            `  ${m.id}: worktree ${m.worktree} (${changes(m.changes)}), branch ${m.branch.name} ${m.branch.outcome}${m.branch.reason ? ` (${m.branch.reason})` : ""}${m.branch.tip ? ` at ${m.branch.tip}` : ""}`
-        ),
-        ...d.leftovers.map((f) => `  kept: ${f}`),
-      ].join("\n"),
-    (d) => d.status !== "blocked" && d.status !== "partial"
+      d.status !== "blocked" &&
+      d.status !== "partial" &&
+      !d.members.some(
+        (m) => m.branch.reason === "fetch-failed" || m.branch.reason === "target-missing"
+      )
   ),
   operation(
     "repo add",
     {
-      description: "Register a credential-free URL or read one from a local clone",
-      args: ["source"],
+      group: "Repositories",
+      description: "Add a repository by URL or from a local clone",
+      args: ["url-or-clone"],
       options: {
-        id: { value: "id", description: "Repository id (default lowercase name from URL)" },
-        remote: { value: "name", description: "Remote to read from the clone" },
-        base: { value: "branch", description: "Verify and save a default base on the remote" },
-        tag: { ...tag, description: "Tag to assign" },
+        id: { value: "id", description: "Repository ID (default: name from the URL)" },
+        remote: { value: "name", description: "Which remote of the clone to use" },
+        base: { value: "branch", description: "Default base branch (checked on the remote)" },
+        tag: { value: "tag", description: "Tag to add", repeatable: true },
+        offline: { description: "Don't check the remote" },
         "dry-run": dryRun,
       },
     },
@@ -266,38 +566,63 @@ const commands: Command[] = [
       base: a.value("base"),
       tags: a.all("tag"),
       dryRun: a.has("dry-run"),
+      offline: a.has("offline"),
     }),
-    (d) =>
-      `${d.dryRun ? "Would register" : d.action === "registered" ? "Registered" : "Already registered"} ${d.repository.id}: ${d.repository.remoteUrl}`
+    ({ dryRun, action, repository: r }) => {
+      const details = [
+        baseName(r) && `base ${baseName(r)}`,
+        r.tags.length && `tags ${r.tags.join(", ")}`,
+      ].filter(Boolean);
+      const suffix = details.length ? ` (${details.join(", ")})` : "";
+      if (!dryRun && action === "already-registered")
+        return `${r.id} is already added: ${r.remoteUrl}${suffix}`;
+      return `${dryRun ? "Would add" : "Added"} ${r.id}: ${r.remoteUrl}${suffix}`;
+    }
   ),
   operation(
     "repo list",
-    { description: "List registered repositories", options: { tag } },
+    {
+      group: "Repositories",
+      description: "List repositories",
+      options: {
+        tag: {
+          ...tag,
+          description: "Only repositories with this tag; several tags must all match",
+        },
+      },
+    },
     (a) => ({ tags: a.all("tag") }),
-    (d) =>
-      d.repositories
-        .map(
-          (r) =>
-            `${r.id}  ${r.remoteUrl}  base: ${r.baseBranch ?? "remote HEAD"}${r.tags.length ? `  tags: ${r.tags.join(", ")}` : ""}`
-        )
-        .join("\n") || "No repositories."
+    (d, a) =>
+      columns(
+        d.repositories.map((r) => [
+          r.id,
+          baseName(r) ?? DEFAULT_BRANCH,
+          r.tags.join(", "),
+          r.remoteUrl,
+        ])
+      ).join("\n") ||
+      (a.all("tag").length
+        ? `No repository has ${a.all("tag").length === 1 ? "tag" : "every tag"} ${a.all("tag").join(", ")}.`
+        : "No repositories.")
   ),
   operation(
     "repo set",
     {
-      description: "Change the default base or tags for future workspaces",
+      group: "Repositories",
+      description: "Change a repository's base branch or tags",
       args: ["id"],
       options: {
-        base: { value: "branch", description: "Verify and save a new default base" },
-        "clear-base": { description: "Follow the remote HEAD again" },
-        "add-tag": { ...tag, description: "Tag to add" },
-        "remove-tag": { ...tag, description: "Tag to remove" },
+        base: { value: "branch", description: "Default base branch (checked on the remote)" },
+        "clear-base": { description: "Use the remote's default branch" },
+        "add-tag": { value: "tag", description: "Tag to add", repeatable: true },
+        "remove-tag": { value: "tag", description: "Tag to remove", repeatable: true },
       },
     },
     (a) => {
-      if (a.has("clear-base") && a.has("base")) invalid("Pass either --base or --clear-base.");
+      if (a.has("clear-base") && a.has("base"))
+        invalid("Use --base or --clear-base, not both.", "Pass only one of them.");
       if (!a.has("clear-base") && !a.has("base") && !a.has("add-tag") && !a.has("remove-tag"))
-        invalid("Nothing to change.");
+        invalid("Nothing to change.", "Pass --base, --clear-base, --add-tag or --remove-tag.");
       return {
         id: a.args[0],
         base: a.has("clear-base") ? null : a.value("base"),
@@ -306,40 +631,67 @@ const commands: Command[] = [
       };
     },
     ({ repository: r }) =>
-      `Updated ${r.id}: base ${r.baseBranch ?? "remote HEAD"}, tags ${r.tags.join(", ") || "none"}`
+      `Updated ${r.id}: base ${baseName(r) ?? DEFAULT_BRANCH}, ${r.tags.length ? `tags ${r.tags.join(", ")}` : "no tags"}.`
   ),
   operation(
     "repo remove",
     {
-      description: "Unregister an unused repository and preserve its store",
+      group: "Repositories",
+      description: "Remove a repository no workspace uses. Its local copy stays on disk",
       args: ["id"],
       options: { "dry-run": dryRun },
     },
     (a) => ({ id: a.args[0], dryRun: a.has("dry-run") }),
-    (d) =>
-      `${d.dryRun ? "Would unregister" : "Unregistered"} ${d.repository.id}. Store kept at ${d.repository.store.path}`
+    ({ dryRun, repository: r }) =>
+      `${dryRun ? "Would remove" : "Removed"} ${r.id}.${r.store.initialized ? ` Its local copy ${dryRun ? "would stay" : "stays"} at ${r.store.path}.` : ""}`
   ),
   operation(
-    "config show",
-    { description: "Show settings and state paths" },
+    "config list",
+    { group: "Settings", description: "Show settings" },
     () => ({}),
     (d) =>
-      `home: ${d.home}\nworktreesRoot: ${d.worktreesRoot}\ntrustedWorktreesRoots: ${d.trustedWorktreesRoots.join(", ")}\nextraInstructions: ${Buffer.byteLength(d.extraInstructions)} bytes`
+      columns([
+        ["worktrees-root", d.worktreesRoot],
+        ["guidance", guidanceSummary(d.guidance)],
+      ]).join("\n")
   ),
+  {
+    name: "config get",
+    group: "Settings",
+    description: "Print one setting",
+    args: ["key"],
+    async run({ args: [key] }) {
+      const field = setting(key);
+      const data = await call<Data<"config list">>("config/list", {
+        input: {},
+        environment: process.env,
+      });
+      return { data: { key, value: data[field] }, text: data[field] };
+    },
+  },
   operation(
     "config set",
-    { description: "Set worktreesRoot for future workspaces", args: ["key", "value"] },
-    ({ args: [key, worktreesRoot] }) => {
-      if (key !== "worktreesRoot" || !isAbsolute(worktreesRoot))
-        invalid("Expected worktreesRoot and an absolute directory path.");
-      return { worktreesRoot };
+    {
+      group: "Settings",
+      description: "Change a setting. worktrees-root is the folder new workspaces go in",
+      args: ["key", "value"],
     },
-    (d) => `Set worktreesRoot to ${d.worktreesRoot} for future workspaces`
+    ({ args: [key, value] }) => {
+      setting(key);
+      if (!isAbsolute(value))
+        invalid(
+          "The worktrees folder must be a full path, like /home/you/worktrees.",
+          "Pass an absolute path."
+        );
+      return { worktreesRoot: value };
+    },
+    (d) => `Worktrees folder set to ${d.worktreesRoot}.`
   ),
   operation(
     "guidance preview",
     {
-      description: "Preview workspace AGENTS.md with --repo or --tag",
+      group: "Settings",
+      description: "Show the AGENTS.md a new workspace would get",
       args: ["ticket"],
       options: selection,
     },
@@ -349,50 +701,48 @@ const commands: Command[] = [
   operation(
     "guidance set",
     {
-      description: "Read future instructions from a UTF-8 file of at most 65536 bytes",
+      group: "Settings",
+      description: "Set guidance for new workspaces' AGENTS.md from a text file",
       args: ["file"],
     },
     (a) => guidance(a.args[0]),
-    instructions
+    () => "Saved guidance."
   ),
   {
     ...operation(
       "guidance set",
-      { description: "Clear extra instructions for future workspaces" },
+      { group: "Settings", description: "Clear guidance" },
       () => ({ text: "" }),
-      instructions
+      () => "Cleared guidance."
     ),
     name: "guidance clear",
   },
   operation(
     "doctor",
-    { description: "Check Git, state files, stores and workspace records" },
+    {
+      group: "Outpost",
+      description: "Check Git, settings, repositories and workspaces for problems",
+    },
     () => ({}),
-    (d) =>
-      [
-        `outpost doctor: ${d.status}`,
-        `home: ${d.home}`,
-        `git: ${d.git ?? "not found"}`,
-        ...(d.lock ? [`lock held: ${d.lock.path} ${d.lock.owner}`] : []),
-        ...d.repositories.map((r) => `repository ${r.id}: ${r.state}`),
-        ...d.problems.map((p) => `problem (${p.reason}): ${p.message}`),
-      ].join("\n"),
+    renderDoctor,
     (d) => d.status === "ok"
   ),
   {
     name: "ui",
-    description: "Print a single-use private link to the browser UI",
+    group: "Outpost",
+    description: "Open the manager in your browser",
     json: false,
-    options: { open: { description: "Open the link in your browser instead of printing it" } },
+    options: { print: { description: "Print the private link instead of opening it" } },
     async run(a) {
-      return { data: null, text: await ui(a.has("open")) };
+      return { data: null, text: await ui(a.has("print")) };
     },
   },
   {
     name: "daemon run",
-    description: "Serve this home in the foreground",
+    group: "Outpost",
+    description: "Run Outpost in the foreground, for CI and sandboxes",
     json: false,
-    options: { port: { value: "port", description: "Loopback port (0 chooses a free port)" } },
+    options: { port: { value: "port", description: "Port on 127.0.0.1 (default: any free port)" } },
     async run(a) {
       const raw = a.value("port") ?? "0";
       if (!/^\d{1,5}$/.test(raw) || Number(raw) > 65535)
@@ -402,23 +752,39 @@ const commands: Command[] = [
       return { data: null, text: "" };
     },
   },
-  ...["status", "stop"].map((action) => ({
-    name: `daemon ${action}`,
-    description:
-      action === "stop"
-        ? "Stop after active work finishes"
-        : "Check the local daemon without starting it",
+  {
+    name: "daemon status",
+    group: "Outpost",
+    description: "Show whether Outpost is running",
     async run() {
-      const data = await control(action === "stop");
-      return {
-        data,
-        text: `Daemon ${data.status}${data.port ? ` on 127.0.0.1:${data.port}` : ""}.`,
-      };
+      const { wasRunning: _, ...data } = await control(false);
+      const text =
+        data.status === "running"
+          ? `Outpost is running on 127.0.0.1:${data.port}.`
+          : data.status === "stopping"
+            ? "Outpost is stopping."
+            : "Outpost is not running.";
+      return { data, text };
     },
-  })),
+  },
+  {
+    name: "daemon stop",
+    group: "Outpost",
+    description: "Stop Outpost after running work finishes",
+    async run() {
+      const { wasRunning, ...data } = await control(true);
+      const text = !wasRunning
+        ? "Outpost was not running."
+        : data.status === "stopped"
+          ? "Stopped Outpost."
+          : "Outpost is still finishing its work and will stop after it.";
+      return { data, text };
+    },
+  },
   {
     name: "describe",
-    description: "Show command metadata",
+    group: "Outpost",
+    description: "Print the command list as JSON, for agents",
     args: ["command..."],
     async run({ args }) {
       const describe = ({ run: _, ...spec }: Command) => ({
@@ -434,7 +800,8 @@ const commands: Command[] = [
   },
   {
     name: "help",
-    description: "Show command help",
+    group: "Outpost",
+    description: "Show help for a command",
     json: false,
     args: ["command..."],
     async run({ args }) {
@@ -456,24 +823,52 @@ function usage(spec: Spec & { name: string }) {
 }
 
 export function help(command?: Command) {
-  if (!command)
+  if (!command) {
+    const groups = [...new Set(commands.map((c) => c.group))];
+    const width = Math.max(...commands.map((c) => c.name.length));
     return [
-      `outpost ${version}\n\nUsage: outpost <command> [options]\n`,
-      ...commands.map((c) => `  ${c.name.padEnd(18)} ${c.description}`),
-      "\nGlobal options: --help, --version, --json",
+      `outpost ${version}`,
+      "",
+      "Usage: outpost <command> [options]",
+      ...groups.flatMap((group) => [
+        "",
+        group,
+        ...commands
+          .filter((c) => c.group === group)
+          .map((c) => `  ${c.name.padEnd(width)}  ${c.description}`),
+      ]),
+      "",
+      "Options: --help, --version. Commands that show [--json] can print JSON.",
     ].join("\n");
+  }
+  const options = Object.entries(command.options ?? {}).map(([name, opt]) => [
+    `--${name}${opt.value ? ` <${opt.value}>` : ""}`,
+    `${opt.description}${opt.repeatable ? " (repeatable)" : ""}`,
+  ]);
   return [
-    `Usage: outpost ${usage(command)}\n\n${command.description}`,
-    ...Object.entries(command.options ?? {}).map(
-      ([name, opt]) =>
-        `  --${name}${opt.value ? ` <${opt.value}>` : ""}  ${opt.description}${opt.repeatable ? " (repeatable)" : ""}`
-    ),
+    `Usage: outpost ${usage(command)}`,
+    "",
+    command.description,
+    ...(options.length ? ["", ...columns(options, "  ")] : []),
   ].join("\n");
 }
+
+const GROUPS = new Set(
+  commands
+    .map((c) => c.name.split(" "))
+    .filter((w) => w.length > 1)
+    .map((w) => w[0])
+);
 
 export function find(tokens: string[], prefix = false) {
   const match = commands.find(
     (c) => c.name === (prefix ? tokens.slice(0, c.name.split(" ").length) : tokens).join(" ")
   );
-  return match ?? invalid("Unknown command. Run outpost --help.");
+  return (
+    match ??
+    invalid(
+      `Unknown command: ${tokens.slice(0, GROUPS.has(tokens[0]) ? 2 : 1).join(" ")}.`,
+      "Run outpost help to list commands."
+    )
+  );
 }

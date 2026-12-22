@@ -112,7 +112,7 @@ export function runGit(args: readonly string[], options: GitOptions = {}) {
         orElse: () =>
           Effect.fail(
             executionError(
-              `Command timed out after ${timeoutMs}ms. Set OUTPOST_GIT_TIMEOUT_MS to change the limit.`
+              `Git timed out after ${timeoutMs}ms. Retry, or raise the limit with OUTPOST_GIT_TIMEOUT_MS.`
             )
           ),
       })

@@ -2,9 +2,9 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-import type { BlockerCode, Data, Input, StatusMember } from "../protocol.js";
+import type { BlockerCode, ChangedFiles, Data, Input, StatusMember } from "../protocol.js";
 import { loadState, type State } from "./config.js";
-import { gitResult, listWorktrees, readRefTip, readWorktreeStatus } from "./git.js";
+import { gitResult, inStore, listWorktrees, readRefTip, readWorktreeStatus } from "./git.js";
 import { COMMIT_HASH } from "./names.js";
 import { asOutpostError, outpostError } from "./outpost-error.js";
 import { getCanonicalPortablePathKey } from "./path-safety.js";
@@ -24,7 +24,10 @@ export type MemberInspection = StatusMember & {
   /** Another worktree of this store inside the checkout. */
   nested: string | null;
   submodules: boolean;
+  files: ChangedFiles | null;
 };
+
+const short = (commit: string | null | undefined) => commit?.slice(0, 12) ?? "an unknown commit";
 
 /** Even an absent path and branch can leave a registered (possibly locked) worktree. */
 export function isEmptyPending(member: MemberInspection) {
@@ -67,12 +70,14 @@ export function inspectMember(state: State, manifest: Manifest, member: Member) 
       registered: false,
       nested: null,
       submodules: false,
+      files: null,
       locked: false,
       expectedBranch: manifest.branch,
       branch: null,
       head: null,
       branchTip: null,
       base: { branch: member.base, commit: member.baseCommit },
+      commits: null,
       changes: null,
       blockers: [],
     };
@@ -86,17 +91,17 @@ export function inspectMember(state: State, manifest: Manifest, member: Member) 
     if (!registered)
       return block(
         "untrusted",
-        `${member.id} is no longer registered. Register ${member.remoteUrl} as ${member.id} again before changing this workspace.`
+        `${member.id} was removed from Outpost. Add ${member.remoteUrl} again as ${member.id} to change this workspace.`
       );
     if (registered.remoteUrl !== member.remoteUrl)
       return block(
         "untrusted",
-        `${member.id} is now registered for a different remote than this workspace used. Outpost will not use it for this ticket.`
+        `${member.id} now points to a different URL than this workspace used, so Outpost won't change it.`
       );
     const inspected = yield* inspectStore(state.home, member).pipe(Effect.result);
     if (Result.isFailure(inspected)) return block("untrusted", inspected.failure.message);
     if (inspected.success === "absent" && member.state !== "pending")
-      return block("untrusted", `The store for ${member.id} is missing.`);
+      return block("untrusted", `${member.id}'s local copy is missing (${store}).`);
 
     // Missing folders can still have locked registrations, even on an unmounted drive.
     const ref = `refs/heads/${manifest.branch}`;
@@ -108,7 +113,7 @@ export function inspectMember(state: State, manifest: Manifest, member: Member) 
       if (candidateKey.startsWith(`${key}/`) && (yield* fs.exists(candidate.path)))
         result.nested = candidate.path;
       if (candidateKey !== key) continue;
-      if (entry) return block("unknown", `Multiple worktree registrations match ${path}.`);
+      if (entry) return block("unknown", `Git has several worktrees registered at ${path}.`);
       entry = candidate;
       result.registered = true;
       result.locked = candidate.locked;
@@ -127,27 +132,27 @@ export function inspectMember(state: State, manifest: Manifest, member: Member) 
     if (member.state === "pending") {
       return block(
         "unconfirmed",
-        `Creation of ${member.id} was interrupted before Outpost confirmed it. Outpost will not adopt or delete ${path} or branch ${manifest.branch}; inspect them with git -C ${store} worktree list, remove anything unwanted with Git, then rerun outpost remove.`
+        `Creating ${member.id} was interrupted, so Outpost won't touch ${path} or branch ${manifest.branch}. Check them with git -C ${store} worktree list and delete what you don't need with Git.`
       );
     }
     if (member.state === "retained") {
       result.worktree = "none";
       return block(
         "worktree-removed",
-        `The worktree was removed and branch ${manifest.branch} was kept${result.branchTip ? ` at ${result.branchTip}` : ""} in ${store}. Rerun outpost remove after it is merged, or approve discarding it.`
+        `The worktree was removed and branch ${manifest.branch} was kept${result.branchTip ? ` at ${short(result.branchTip)}` : ""}.`
       );
     }
     if (!exists && entry && entry.branch !== ref)
       return block(
         "unknown",
-        `${path} is missing, but Git last recorded it away from ${manifest.branch} at ${entry.head}. Restore the folder, or keep that commit on a branch and run git worktree prune.`
+        `${path} is missing, but Git last saw it at ${short(entry.head)}, away from ${manifest.branch}. Restore the folder, or keep that commit on a branch and run git worktree prune.`
       );
     if (!exists)
       return block(
         "missing",
         entry
-          ? `${path} does not exist, but Git still tracks it. If the folder was moved, put it back: removing it now loses its staged changes and any commits made only in submodules. Otherwise removing it needs --force after the user approves.`
-          : `${path} does not exist.`
+          ? `${path} is missing. If you moved it, move it back: removing it loses its staged changes and any commits made only in submodules.`
+          : `${path} is missing.`
       );
     // The path must be this store's own linked worktree: registered there, not reached
     // through a symlink, and with its Git directory inside the store's worktrees folder.
@@ -173,7 +178,7 @@ export function inspectMember(state: State, manifest: Manifest, member: Member) 
       result.worktree = "foreign";
       return block(
         "foreign",
-        `${path} is not this workspace's worktree of ${store}. Outpost will not touch it.`
+        `${path} isn't the worktree Outpost created, so Outpost won't touch it.`
       );
     }
     const status = yield* readWorktreeStatus(path).pipe(Effect.option);
@@ -183,18 +188,19 @@ export function inspectMember(state: State, manifest: Manifest, member: Member) 
     result.branch = status.value.branch;
     result.head = status.value.head;
     result.changes = status.value.changes;
+    result.files = { ...status.value.files, submodules: result.submodules };
     if (result.branch === null)
       return block(
         "detached",
-        `HEAD is detached at ${result.head ?? "an unknown commit"}; commits made here are only reachable from this checkout. Check out ${manifest.branch}, or keep the work on a branch, before removing.`
+        `${member.id} isn't on a branch (detached at ${short(result.head)}). Save any commits with git -C ${path} branch <name> first, then run git -C ${path} switch ${manifest.branch}.`
       );
     if (result.branch !== manifest.branch)
       return block(
         "wrong-branch",
-        `${result.branch} is checked out instead of ${manifest.branch}. Check out ${manifest.branch} before removing; Outpost only removes checkouts of its own branch.`
+        `${member.id} has ${result.branch} checked out, not ${manifest.branch}. Check out ${manifest.branch} first.`
       );
     if (entry?.branch !== ref || entry.head !== result.head)
-      return block("unknown", `Git's worktree record for ${path} disagrees with its checkout.`);
+      return block("unknown", `Git's records for ${path} don't match its folder.`);
     return result;
   }).pipe(Effect.mapError(asOutpostError("invalid-state")));
 }
@@ -211,7 +217,7 @@ function verifyFolder(manifest: Manifest, folder: string) {
       return yield* Effect.fail(
         outpostError(
           "invalid-state",
-          `${folder} is a link or resolves outside ${manifest.root}. Outpost will not inspect or change it.`
+          `${folder} is a link or resolves outside ${manifest.root}, so Outpost won't inspect or change it.`
         )
       );
   });
@@ -237,19 +243,48 @@ export function inspectWorkspace(state: State, ticket: string) {
   }).pipe(Effect.mapError(asOutpostError("invalid-state")));
 }
 
+export function lockedMessage(path: string) {
+  return `${path} is locked. Run git worktree unlock ${path} first.`;
+}
+
+/** Commits on the branch since its starting commit. Local only. */
+function countCommits(member: Pick<StatusMember, "store" | "base" | "branchTip">) {
+  return Effect.gen(function* () {
+    if (!member.branchTip) return null;
+    const result = yield* gitResult(member.store, [
+      ...inStore,
+      "rev-list",
+      "--count",
+      `${member.base.commit}..${member.branchTip}`,
+    ]);
+    const count = Number(result.stdout.trim());
+    return result.exitCode === 0 && Number.isSafeInteger(count) ? count : null;
+  });
+}
+
 export function workspaceStatus({ ticket }: Input<"status">) {
   return Effect.gen(function* () {
     const { manifest, path, agents, members } = yield* inspectWorkspace(yield* loadState(), ticket);
+    const reported: StatusMember[] = yield* Effect.forEach(
+      members,
+      ({ registered: _r, nested: _n, submodules: _s, files: _f, ...member }) =>
+        Effect.gen(function* () {
+          // Removal refuses a locked worktree, so say so before anyone tries.
+          const blockers = member.locked
+            ? [...member.blockers, { code: "locked" as const, message: lockedMessage(member.path) }]
+            : member.blockers;
+          return { ...member, blockers, commits: yield* countCommits(member) };
+        }),
+      { concurrency: 4 }
+    );
     return {
       ticket,
       path,
       agents,
       branch: manifest.branch,
       createdAt: manifest.createdAt,
-      ready: members.every((member) => member.blockers.length === 0),
-      members: members.map(
-        ({ registered: _registered, nested: _nested, submodules: _submodules, ...member }) => member
-      ),
+      ready: reported.every((member) => member.blockers.length === 0),
+      members: reported,
     } satisfies Data<"status">;
   });
 }

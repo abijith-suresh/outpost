@@ -22,8 +22,8 @@ export function validateWindowsGitPathLength(value: string, kind: WindowsGitPath
     : Effect.fail(
         outpostError(
           "invalid-arguments",
-          `Windows Git ${kind} path exceeds the supported budget: ${value} (${count} ${unit}; maximum ${budget}). Choose a shorter user-owned root before retrying. Existing paths and state are preserved.`,
-          "Run from a shorter user-owned current directory, or choose a shorter user-owned Outpost home for new repositories or worktreesRoot for future workspaces. Preserve the original home and paths to inspect existing work; Outpost does not move them."
+          `${value} is too long for Git on Windows (${kind} path: ${count} ${unit}; maximum ${budget}).`,
+          "Choose a shorter worktrees folder or Outpost home, or run from a shorter folder."
         )
       );
 }

@@ -13,7 +13,7 @@ import {
   repositoryBranches,
   setRepository,
 } from "../domain/repositories.js";
-import { previewGuidance, setConfig, setGuidance, showConfig } from "../domain/settings.js";
+import { listConfig, previewGuidance, setConfig, setGuidance } from "../domain/settings.js";
 import { createWorkspace } from "../domain/workspace-create.js";
 import { listWorkspaces } from "../domain/workspace-list.js";
 import { removeWorkspace } from "../domain/workspace-remove.js";
@@ -52,7 +52,12 @@ type Operation<K extends OperationName> = {
 
 const operations: { [K in OperationName]: Operation<K> } = {
   create: {
-    input: Schema.Struct({ ...selection, offline: flag, dryRun: flag }),
+    input: Schema.Struct({
+      ...selection,
+      offline: flag,
+      dryRun: flag,
+      bases: Schema.optional(Schema.Record(text, text)),
+    }),
     mutation: true,
     browser: true,
     handler: createWorkspace,
@@ -71,9 +76,10 @@ const operations: { [K in OperationName]: Operation<K> } = {
       dryRun: flag,
       force: flag,
       discard: Schema.Record(text, text),
+      expect: optional,
     }),
     mutation: true,
-    browser: false,
+    browser: true,
     handler: removeWorkspace,
   },
   "repo add": {
@@ -84,6 +90,7 @@ const operations: { [K in OperationName]: Operation<K> } = {
       base: optional,
       tags: strings,
       dryRun: flag,
+      offline: Schema.optional(flag),
     }),
     mutation: true,
     browser: true,
@@ -121,7 +128,7 @@ const operations: { [K in OperationName]: Operation<K> } = {
     browser: true,
     handler: repositoryBranches,
   },
-  "config show": { input: empty, mutation: false, browser: true, handler: showConfig },
+  "config list": { input: empty, mutation: false, browser: true, handler: listConfig },
   "config set": {
     input: Schema.Struct({ worktreesRoot: text }),
     mutation: true,
@@ -162,9 +169,9 @@ export function prepare<K extends OperationName>(name: K, body: unknown) {
     Effect.provide(NodeServices.layer),
     Effect.mapError(asOutpostError()),
     Effect.match({
-      onFailure: ({ reason, message, action }) => ({
+      onFailure: ({ reason, message, action, remotes }) => ({
         ok: false as const,
-        error: failure(reason, message, action),
+        error: failure(reason, message, action, remotes ? { remotes } : undefined),
       }),
       onSuccess: (data) => ({ ok: true as const, data }),
     })

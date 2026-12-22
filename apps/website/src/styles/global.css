@@ -96,9 +96,12 @@ pre {
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: 3px;
   border-radius: 2px;
+}
+:where(.band, .install, .showcase, .cmd) :focus-visible {
+  outline-color: var(--graphite-focus);
 }
 
 .wrap {
@@ -152,6 +155,13 @@ pre {
   font-family: var(--font-display);
   font-size: 1.625rem;
   text-decoration: none;
+}
+.brand .flag {
+  fill: var(--brand-flag);
+}
+.contours .marker {
+  stroke: var(--accent-bright);
+  fill: var(--accent-bright);
 }
 .brand svg {
   width: 1.3rem;
@@ -214,19 +224,19 @@ pre {
   grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
   margin-top: clamp(3rem, 6vw, 4.5rem);
   border-radius: var(--radius-lg);
-  background: var(--night);
-  color: var(--night-ink);
+  background: var(--graphite);
+  color: var(--graphite-ink);
   font-size: var(--type-code);
   line-height: 1.7;
   box-shadow:
-    0 0 0 1px oklch(0% 0 0 / 0.5),
+    0 0 0 1px var(--graphite-sunken),
     var(--shadow);
 }
 .showcase pre {
   padding: var(--s-6);
 }
 .showcase-tree {
-  border-left: 1px solid var(--night-line);
+  border-left: 1px solid var(--graphite-line);
 }
 
 /* ---------- Install command ---------- */
@@ -251,8 +261,8 @@ pre {
   max-width: 100%;
   padding: var(--s-1) var(--s-1) var(--s-1) var(--s-4);
   border-radius: var(--radius);
-  background: var(--ink);
-  color: var(--paper);
+  background: var(--graphite);
+  color: var(--graphite-ink);
   font-size: 0.9375rem;
   box-shadow: var(--shadow-sm);
 }
@@ -261,7 +271,7 @@ pre {
 }
 .install code::before {
   content: "$ ";
-  color: var(--accent-bright);
+  color: var(--syntax-prompt);
 }
 .copy {
   flex: none;
@@ -272,12 +282,12 @@ pre {
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--night-muted);
+  color: var(--graphite-muted);
   cursor: pointer;
 }
 .copy:hover {
-  background: oklch(100% 0 0 / 0.1);
-  color: var(--paper);
+  background: var(--graphite-hover);
+  color: var(--graphite-ink);
 }
 .copy .done,
 .copy[data-copied] .idle {
@@ -285,22 +295,22 @@ pre {
 }
 .copy[data-copied] .done {
   display: block;
-  color: var(--accent-bright);
+  color: var(--graphite-accent);
 }
 
 /* ---------- Terminal colours ---------- */
 
 .t-prompt {
-  color: var(--accent-bright);
+  color: var(--syntax-prompt);
 }
 .t-dim {
-  color: var(--night-muted);
+  color: var(--graphite-muted);
 }
 .t-key {
-  color: oklch(82% 0.06 85);
+  color: var(--syntax-key);
 }
 .t-ok {
-  color: oklch(78% 0.12 145);
+  color: var(--syntax-ok);
 }
 
 /* ---------- Sections ---------- */
@@ -357,15 +367,15 @@ pre {
   margin-block: var(--s-1);
   padding: var(--s-2) var(--s-3);
   border-radius: var(--radius-sm);
-  background: var(--night);
-  color: var(--night-ink);
+  background: var(--graphite);
+  color: var(--graphite-ink);
   font-size: var(--type-code);
   white-space: nowrap;
   overflow-x: auto;
 }
 .cmd::before {
   content: "$ ";
-  color: var(--accent-bright);
+  color: var(--syntax-prompt);
 }
 
 .split {
@@ -444,32 +454,32 @@ pre {
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  background: var(--night);
-  color: var(--night-ink);
+  background: var(--graphite);
+  color: var(--graphite-ink);
 }
 .band h2 em {
-  color: var(--accent-bright);
+  color: var(--graphite-accent);
 }
 .band .contours {
   inset: auto -30% -55% auto;
   width: min(60rem, 110vw);
-  color: var(--night-line);
+  color: var(--graphite-line);
   opacity: 0.6;
 }
 .band .cell {
-  border-top-color: var(--night-line);
+  border-top-color: var(--graphite-line);
 }
 .band .cell p {
-  color: var(--night-muted);
+  color: var(--graphite-muted);
 }
 .refusal {
   margin-top: var(--s-12);
   padding: var(--s-4) var(--s-6);
-  border: 1px solid var(--night-line);
+  border: 1px solid var(--graphite-line);
   border-radius: var(--radius);
   font-size: var(--type-code);
   line-height: 1.7;
-  color: oklch(78% 0.12 50);
+  color: var(--syntax-error);
 }
 
 .start {
@@ -478,8 +488,8 @@ pre {
 .quickstart {
   padding: var(--s-6);
   border-radius: var(--radius-lg);
-  background: var(--night);
-  color: var(--night-ink);
+  background: var(--graphite);
+  color: var(--graphite-ink);
   font-size: var(--type-code);
   line-height: 1.7;
   box-shadow: var(--shadow);
@@ -494,7 +504,7 @@ pre {
   }
   .showcase-tree {
     border-left: 0;
-    border-top: 1px solid var(--night-line);
+    border-top: 1px solid var(--graphite-line);
   }
   .contours g {
     display: none;
