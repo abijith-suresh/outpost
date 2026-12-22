@@ -33,8 +33,10 @@ under [apps/cli/src](apps/cli/src).
    A handler that writes starts with `loadForMutation`, which also takes the lock
    other processes respect.
 
-Test through the CLI or HTTP with a real daemon and Git. Update the
-[skill](apps/cli/skills/outpost/SKILL.md) if the workflow changes. Run
+Test through the CLI or HTTP with a real daemon and Git. When user-facing
+behavior or wording changes, update the CLI, manager,
+[skill](apps/cli/skills/outpost/SKILL.md), [website](apps/website) and docs
+together in the same PR, with the same terms. Run
 `npm run docs:generate -w @abijith-suresh/outpost` and commit the generated
 [command reference](apps/cli/skills/outpost/references/commands.md).
 
@@ -61,7 +63,7 @@ PowerShell with `npm.cmd` if script shims are blocked.
 
 ## Pull requests and releases
 
-Use `feat/`, `fix/`, `chore/` or `docs/` branches and Conventional Commits.
+Use `feat/`, `fix/`, `refactor/`, `chore/` or `docs/` branches and Conventional Commits.
 Keep PR titles within 72 characters, with no trailing period. Include a
 Summary and `Closes #<number>`. Add Evidence for checks only a human can
 make and Merge Danger for irreversible or wide-reaching changes. CI records tests.

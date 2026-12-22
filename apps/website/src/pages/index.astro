@@ -37,7 +37,7 @@ const steps = [
   {
     title: "Clean up",
     command: "outpost remove PROJ-123",
-    body: "Remove the worktrees once the work has landed. Merged branches go too.",
+    body: "Remove the workspace once the work has landed, here or in the manager. Merged branches go too.",
   },
 ];
 
@@ -59,11 +59,11 @@ const agentPoints = [
 const promises = [
   {
     title: "Uncommitted work stops a removal",
-    body: "Outpost checks every repo first. One dirty worktree and nothing gets deleted.",
+    body: "Outpost checks every repository first. Uncommitted, untracked or ignored files stop the whole removal until you approve.",
   },
   {
     title: "It only deletes what it made",
-    body: "If Outpost can't show it created something, or a branch isn't merged, it leaves it alone.",
+    body: "If Outpost can't show it made something, it leaves it alone. An unmerged branch stays unless you approve deleting it.",
   },
   {
     title: "Always the latest base",
@@ -95,10 +95,10 @@ const promises = [
           Running outpost create PROJ-123 creates a folder with one worktree per selected repository.
         </figcaption>
         <pre tabindex="0" aria-label="Terminal output"><span class="t-prompt">$</span> outpost create PROJ-123 --repo api --repo web --repo shared
-<span class="t-ok">Created</span> PROJ-123 at ~/.outpost/worktrees/PROJ-123 on <span class="t-key">feat/PROJ-123</span>
-  api     <span class="t-dim">from origin/main, fetched</span>
-  web     <span class="t-dim">from origin/main, fetched</span>
-  shared  <span class="t-dim">from origin/main, fetched</span></pre>
+<span class="t-ok">Created</span> PROJ-123 on <span class="t-key">feat/PROJ-123</span> in /home/you/.outpost/worktrees/PROJ-123
+  api     <span class="t-dim">from main</span>
+  web     <span class="t-dim">from main</span>
+  shared  <span class="t-dim">from main</span></pre>
         <pre class="showcase-tree" tabindex="0" aria-label="Resulting folders">~/.outpost/worktrees/
 ├── PROJ-123/   <span class="t-key">feat/PROJ-123</span>
 │   ├── AGENTS.md
@@ -162,10 +162,10 @@ const promises = [
         </ul>
       </div>
       <figure class="doc-card" data-reveal style="--i:1">
-        <figcaption>PROJ-123/AGENTS.md</figcaption>
+        <figcaption>PROJ-123/AGENTS.md (excerpt)</figcaption>
         <pre tabindex="0"><span class="h"># Outpost Workspace</span>
 
-This directory holds one ticket workspace.
+This directory holds the PROJ-123 workspace.
 It is not a Git repository.
 
 <span class="h">## Working Rules</span>
@@ -205,8 +205,10 @@ It is not a Git repository.
         }
       </ul>
       <pre class="refusal" data-reveal tabindex="0"><span class="t-prompt">$</span> outpost remove PROJ-123
-PROJ-123: blocked at ~/.outpost/worktrees/PROJ-123
-  blocked: ~/.outpost/worktrees/PROJ-123/web has 2 unstaged entries. Removing them needs --force after the user approves.</pre>
+Can't remove PROJ-123:
+  web  2 modified files
+--force deletes these files, any ignored files (.env, build output, nested repositories) and commits made only in submodules. Only with the user's approval:
+  outpost remove PROJ-123 --force</pre>
     </div>
   </section>
 
@@ -219,7 +221,7 @@ PROJ-123: blocked at ~/.outpost/worktrees/PROJ-123
           <ul role="list">
             <li>Your tickets span several repositories.</li>
             <li>You run several tickets, or coding agents, at once.</li>
-            <li>You want it local, in your terminal, with nothing to sign up for.</li>
+            <li>You want it local, in your terminal or browser, with nothing to sign up for.</li>
           </ul>
         </div>
         <div class="cell no" data-reveal style="--i:1">
@@ -239,7 +241,13 @@ PROJ-123: blocked at ~/.outpost/worktrees/PROJ-123
       <div data-reveal>
         <h2 id="start-title">Get started</h2>
         <Install />
-        <p class="install-note">Prefer a browser? Run <code>outpost ui --open</code>.</p>
+        <p class="install-note">
+          Then ask your agent: <q>Create PROJ-123 for api and web. Tell me which folder to open.</q>
+        </p>
+        <p class="install-note">
+          Prefer a browser? <code>outpost ui</code> opens the manager to add repositories and
+          create, check and remove workspaces.
+        </p>
       </div>
       <pre class="quickstart" data-reveal style="--i:1" tabindex="0" aria-label="First-run commands"><span class="t-dim"># once</span>
 <span class="t-prompt">$</span> outpost repo add ~/code/api
