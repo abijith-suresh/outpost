@@ -80,6 +80,7 @@ export type RemoveBlocker = {
     | "detached"
     | "wrong-branch"
     | "untrusted"
+    | "in-use"
     | "changed";
   message: string;
   /** Whether the user's approval (`force`) overrides it. Never true for locked, foreign or unconfirmed. */
@@ -192,8 +193,8 @@ export type Operations = {
       ticket: string;
       path: string;
       dryRun: boolean;
-      /** Identifies the inspected state, to pass back as `expect`. */
-      fingerprint: string;
+      /** Identifies the inspected state, to pass back as `expect`. Set by dry runs. */
+      fingerprint?: string;
       status: "preview" | "blocked" | "removed" | "partial";
       blockers: readonly RemoveBlocker[];
       members: readonly RemovedMember[];

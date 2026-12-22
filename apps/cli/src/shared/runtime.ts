@@ -46,7 +46,7 @@ export function privateDirectory(create: boolean) {
   if (process.getuid && info.mode & 0o077) chmodSync(directory, 0o700);
 }
 
-export function readPrivate(path: string) {
+export function readPrivate(path: string, retries = 50): string | undefined {
   const info = lstatSync(path, { throwIfNoEntry: false });
   if (!info) return;
   if (!info.isFile() || (process.getuid && (info.uid !== process.getuid() || info.mode & 0o077)))
@@ -54,7 +54,12 @@ export function readPrivate(path: string) {
   try {
     return readFileSync(path, "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT") return;
+    // Windows refuses to open a file while another process is deleting it.
+    if (process.platform !== "win32" || code !== "EPERM" || retries === 0) throw error;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    return readPrivate(path, retries - 1);
   }
 }
 

@@ -15,6 +15,7 @@ import {
   readRefTip,
 } from "./git.js";
 import { COMMIT_HASH } from "./names.js";
+import { findOpenFolder } from "./open-folder.js";
 import { asOutpostError, outpostError } from "./outpost-error.js";
 import { fetchBranch, refreshRemoteHead } from "./repository-store.js";
 import { removeEmptyDirectory } from "./store.js";
@@ -84,6 +85,33 @@ function blockersOf(inspection: WorkspaceInspection, force: boolean) {
       overridable: true,
     });
   return blockers;
+}
+
+function inUse(member: MemberInspection) {
+  return Effect.gen(function* () {
+    const open = member.worktree === "present" && (yield* findOpenFolder(member.path));
+    if (!open) return;
+    const blocker: RemoveBlocker = {
+      member: member.id,
+      code: "in-use",
+      message: `${open} is open in another program, such as a terminal or a coding agent. Close it or move it to another folder first.`,
+      overridable: false,
+    };
+    return blocker;
+  });
+}
+
+function findBlockers(inspection: WorkspaceInspection, force: boolean) {
+  return Effect.gen(function* () {
+    const blockers = blockersOf(inspection, force);
+    // Look inside the folders only once they are known to be this workspace's own.
+    if (blockers.every((blocker) => blocker.overridable))
+      for (const member of inspection.members) {
+        const blocker = yield* inUse(member);
+        if (blocker) blockers.push(blocker);
+      }
+    return blockers;
+  });
 }
 
 const sha256 = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -234,6 +262,8 @@ export function removeWorkspace({
     const reviewed = expect !== undefined && !dryRun;
     const changedSinceReview = (current: WorkspaceInspection) =>
       Effect.gen(function* () {
+        // Fingerprints cost two more Git processes per repository. The CLI never compares them.
+        if (!dryRun && !reviewed) return;
         const found = yield* review(current);
         if (reviewed && found.fingerprint !== expect)
           return yield* Effect.fail(
@@ -256,7 +286,7 @@ export function removeWorkspace({
         );
     let seen = yield* changedSinceReview(inspection);
 
-    let blockers = blockersOf(inspection, force);
+    let blockers = yield* findBlockers(inspection, force);
     const targets = new Map<string, Target>();
     const heads = new Map<string, string>();
     if (!dryRun && blockers.length === 0) {
@@ -293,7 +323,7 @@ export function removeWorkspace({
         );
       // Every member is checked against this state again immediately before it is removed.
       seen = yield* changedSinceReview(inspection);
-      blockers = blockersOf(inspection, force);
+      blockers = yield* findBlockers(inspection, force);
     }
     const { agents } = inspection;
     const merged = yield* Effect.forEach(inspection.members, cachedMerge, { concurrency: 4 });
@@ -318,7 +348,7 @@ export function removeWorkspace({
       ticket,
       path,
       dryRun,
-      fingerprint: seen.fingerprint,
+      ...(seen && { fingerprint: seen.fingerprint }),
       status: blockers.length ? "blocked" : "preview",
       blockers,
       members: reports,
@@ -336,11 +366,11 @@ export function removeWorkspace({
       const report = reports[index];
       // Earlier removals can take time. Confirm this checkout again immediately before changing it.
       const member = yield* inspectMember(state, manifest, record);
-      const changed = memberBlocker(member, force);
+      const changed = memberBlocker(member, force) ?? (yield* inUse(member));
       if (
         changed ||
         member.head !== inspection.members[index].head ||
-        (reviewed && (yield* memberFingerprint(member)) !== seen.members[index])
+        (reviewed && (yield* memberFingerprint(member)) !== seen?.members[index])
       ) {
         blockers.push({
           member: member.id,
@@ -399,7 +429,7 @@ export function removeWorkspace({
     if (removedWorktree || (interrupted && current === "generated")) {
       const fs = yield* FileSystem.FileSystem;
       if (current === "generated" || (current === "modified" && force && agents === "modified")) {
-        if (reviewed && (yield* agentsFingerprint(path)) !== seen.agents) {
+        if (reviewed && (yield* agentsFingerprint(path)) !== seen?.agents) {
           blockers.push({
             member: null,
             code: "changed",

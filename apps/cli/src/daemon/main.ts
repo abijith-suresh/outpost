@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { appendFileSync, linkSync, lstatSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
 import { connect } from "../shared/connection.js";
 import {
   buildId,
@@ -29,10 +30,21 @@ function report(message: string, error?: unknown) {
   }
 }
 
+/** A daemon that is closing resets connections, so ask again until it answers or is gone. */
+async function reach(daemon: Daemon, retries = 20) {
+  try {
+    return await connect(daemon);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ECONNRESET" || retries === 0) throw error;
+    await delay(50);
+    return reach(daemon, retries - 1);
+  }
+}
+
 async function publish(state: Daemon) {
   const previous = readDaemon();
   if (previous) {
-    const live = await connect(previous);
+    const live = await reach(previous);
     if (live) {
       live.close();
       return false;

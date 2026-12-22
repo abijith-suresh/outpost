@@ -55,6 +55,8 @@ Check status, resolve the cause and repeat the [removal dry run](../SKILL.md#rem
   agent made. Ask before moving or removing it.
 - For `foreign`, `unknown` or `locked`, check the path, mounted
   drives and Git worktree registrations. Never unlock or replace work blindly.
+- For `in-use` (Windows), a program has a folder of the worktree open. Leave it
+  if that's your own shell. Ask the user to close anything else.
 - For `untrusted`, verify the repository, its local copy and remote with
   the user. For `changed`, inspect the new state and renew any affected consent.
 - See [interrupted creation](#interrupted-creation) for `unconfirmed` and
