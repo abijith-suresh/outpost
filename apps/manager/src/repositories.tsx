@@ -1,191 +1,282 @@
-import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import type { Repository } from "../../cli/src/protocol.js";
-import { AddRepositoryDialog, Dialog, EditRepositoryDialog } from "./dialogs.js";
-import { copy, ListNotice, notify } from "./feedback.js";
+import { ApiError, call } from "./api.js";
+import { AddRepositoryDialog, EditRepositoryDialog } from "./dialogs.js";
+import { ListNotice, notify } from "./feedback.js";
+import { Icon } from "./icons.js";
 import { useManager } from "./inventory.js";
+import { remoteInfo } from "./remote.js";
+import { Button } from "./ui/button.js";
+import { CopyButton } from "./ui/copy-button.js";
+import { Dialog } from "./ui/dialog.js";
+import { Menu } from "./ui/menu.js";
+import { EmptyState, PageHeader } from "./ui/page.js";
+import { Path } from "./ui/path.js";
 
-type Action = { kind: "add" } | { kind: "edit" | "unregister"; repo: Repository };
+/** Why a repository can't be removed: the workspaces that use it, or Outpost's own words. */
+type InUse = { tickets: readonly string[] } | { message: string };
+type Action =
+  { kind: "add" } | { kind: "edit"; repo: Repository } | { kind: "remove"; repo: Repository };
+
+const and = (items: readonly string[]) =>
+  items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 
 export function RepositoriesView(props: { active: boolean }) {
   const { repos, pending, mutate } = useManager();
   const [search, setSearch] = createSignal("");
-  const [tagFilter, setTagFilter] = createSignal("");
-  const [groupTags, setGroupTags] = createSignal(false);
-  const [detail, setDetail] = createSignal("");
-  const [actions, setActions] = createSignal("");
+  const [selected, setSelected] = createSignal<string[]>([]);
   const [dialog, setDialog] = createSignal<Action>();
   const close = () => setDialog(undefined);
   const disabled = () => !!pending() || !repos.list.items || !!repos.list.error;
+  let searchBox: HTMLInputElement | undefined;
 
-  const groups = createMemo(() => {
-    const terms = tagFilter()
-      .split(",")
-      .map((tag) => tag.trim().toLowerCase())
-      .filter(Boolean);
-    const term = search().toLocaleLowerCase();
-    const result = new Map<string, Repository[]>();
-    for (const repo of repos.list.items ?? []) {
-      if (
-        !repo.id.toLocaleLowerCase().includes(term) ||
-        !terms.every((tag) => repo.tags.includes(tag))
-      )
-        continue;
-      for (const tag of groupTags() && repo.tags.length ? repo.tags : [""]) {
-        const group = result.get(tag);
-        if (group) group.push(repo);
-        else result.set(tag, [repo]);
-      }
-    }
-    return result;
+  const tags = createMemo(() =>
+    [...new Set(repos.list.items?.flatMap((repo) => repo.tags))].sort()
+  );
+  // Editing or removing a repository can remove the last use of a tag.
+  createEffect(() => {
+    const available = tags();
+    setSelected((current) =>
+      current.length ? current.filter((tag) => available.includes(tag)) : current
+    );
   });
-  const headings = () =>
-    [...groups().keys()].sort((a, b) => (!a ? 1 : !b ? -1 : a.localeCompare(b)));
+  const matches = createMemo(() => {
+    const term = search().trim().toLowerCase();
+    return repos.list.items?.filter(
+      (repo) =>
+        selected().every((tag) => repo.tags.includes(tag)) &&
+        (!term ||
+          repo.id.toLowerCase().includes(term) ||
+          repo.tags.some((tag) => tag.includes(term)) ||
+          remoteInfo(repo.remoteUrl)?.url.toLowerCase().includes(term))
+    );
+  });
 
-  async function unregister(id: string) {
-    await mutate("repo remove", { id, dryRun: false }, `Unregistering ${id}…`);
-    notify(`Unregistered ${id}. Its storage was kept.`);
-    close();
+  function clear() {
+    setSearch("");
+    setSelected([]);
+    searchBox?.focus();
+  }
+
+  function Tag(props: { name: string }) {
+    const pressed = () => selected().includes(props.name);
+    return (
+      <button
+        type="button"
+        class="repository-tag"
+        aria-pressed={pressed()}
+        onClick={() =>
+          setSelected(
+            pressed() ? selected().filter((tag) => tag !== props.name) : [...selected(), props.name]
+          )
+        }
+      >
+        <span class="chip">
+          <Show when={pressed()}>
+            <Icon name="check" size={12} />
+          </Show>
+          {props.name}
+        </span>
+      </button>
+    );
+  }
+
+  function AddButton() {
+    return (
+      <Button variant="primary" disabled={disabled()} onClick={() => setDialog({ kind: "add" })}>
+        Add repository
+      </Button>
+    );
   }
 
   function Row(row: { repo: Repository }) {
     const r = row.repo;
-    let toggle!: HTMLButtonElement;
+    const remote = createMemo(() => remoteInfo(r.remoteUrl));
+    const base = () => r.baseBranch ?? r.defaultBranch;
+    let element!: HTMLDivElement;
     onCleanup(() => {
-      if (toggle.closest(".row")?.contains(document.activeElement))
-        document.querySelector("main")?.focus();
+      if (element.contains(document.activeElement)) document.querySelector("main")?.focus();
     });
-    function open(kind: "edit" | "unregister") {
-      if (toggle.getClientRects().length) toggle.focus();
-      setActions("");
-      // Diff against what the user opened, even if a background refresh changes the row.
-      setDialog({ kind, repo: { ...r, tags: [...r.tags] } });
-    }
+    // Diff against what the user opened, even if a background refresh changes the row.
+    const snapshot = () => ({ ...r, tags: [...r.tags] });
     return (
-      <div class="row">
-        <div>
-          <button
-            type="button"
-            class="text"
-            aria-expanded={detail() === r.id}
-            onClick={() => setDetail(detail() === r.id ? "" : r.id)}
-          >
-            {r.id}
-          </button>
-          <div class="meta mono">{r.remoteUrl}</div>
-          <div class="meta">
-            Default base: {r.baseBranch ?? "remote HEAD"} ·{" "}
-            {r.store.initialized ? "Store initialized" : "Store not created yet"}
-            {detail() === r.id && (
-              <>
-                {" "}
-                · Added {r.addedAt}
-                <button type="button" onClick={() => copy(r.remoteUrl)}>
-                  Copy URL
-                </button>
-              </>
+      <div class="row repository-row" ref={element}>
+        <div class="repository-heading">
+          <strong>{r.id}</strong>
+          <For each={r.tags}>{(tag) => <Tag name={tag} />}</For>
+        </div>
+        <Menu
+          label={`Actions for ${r.id}`}
+          disabled={disabled()}
+          items={[
+            { label: "Edit", onSelect: () => setDialog({ kind: "edit", repo: snapshot() }) },
+            "separator",
+            {
+              label: "Remove…",
+              danger: true,
+              onSelect: () => setDialog({ kind: "remove", repo: snapshot() }),
+            },
+          ]}
+        />
+        <div class="repository-remote">
+          <Show when={base()}>
+            {(name) => (
+              <span
+                class="mono repository-base"
+                title={r.baseBranch ? "Base branch" : "The remote's default branch"}
+              >
+                {name()}
+              </span>
             )}
-          </div>
-          <Show when={r.tags.length > 0}>
-            <ul class="chips static" aria-label={`Tags for ${r.id}`}>
-              <For each={r.tags}>{(tag) => <li class="chip">{tag}</li>}</For>
-            </ul>
+          </Show>
+          <Show when={remote()}>
+            {(info) => (
+              <span class="repository-url">
+                <Show
+                  when={info().file}
+                  fallback={
+                    <span class="mono" title={info().url}>
+                      <bdi dir="ltr">{info().label}</bdi>
+                    </span>
+                  }
+                >
+                  <Path path={info().label} />
+                </Show>
+                <CopyButton value={info().url} label={`Copy remote URL for ${r.id}`} />
+              </span>
+            )}
           </Show>
         </div>
-        <fieldset
-          class="repository-actions"
-          aria-label={`Actions for ${r.id}`}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              setActions("");
-              toggle.focus();
-            }
-          }}
-        >
-          <button
-            type="button"
-            ref={toggle}
-            class="mobile-actions-toggle"
-            aria-label={`Actions for ${r.id}`}
-            aria-expanded={actions() === r.id}
-            onClick={() => setActions(actions() === r.id ? "" : r.id)}
-          >
-            Actions
-          </button>
-          <div class="actions" classList={{ "mobile-open": actions() === r.id }}>
-            <button type="button" disabled={disabled()} onClick={() => open("edit")}>
-              Edit
-            </button>
-            <button type="button" disabled={disabled()} onClick={() => open("unregister")}>
-              Unregister
-            </button>
-          </div>
-        </fieldset>
       </div>
+    );
+  }
+
+  /** Opens at once while Outpost checks in the background whether a workspace uses it. */
+  function RemoveDialog(action: { repo: Repository }) {
+    const id = action.repo.id;
+    const [state, setState] = createSignal<"checking" | "ready" | InUse>("checking");
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+
+    /** Shows which workspaces still use the repository when Outpost refuses for that reason. */
+    async function inUse(error: unknown) {
+      if (!(error instanceof ApiError) || error.failure.reason !== "repo-in-use") return false;
+      // The daemon's message is written for the CLI; the workspace list names the users plainly.
+      const listed = await call("list", {}, controller.signal).catch(() => undefined);
+      const tickets = (listed?.workspaces ?? []).flatMap((w) =>
+        w.state === "recorded" && w.members.some((m) => m.id === id) ? [w.ticket] : []
+      );
+      if (!controller.signal.aborted)
+        setState(tickets.length ? { tickets } : { message: error.message });
+      return true;
+    }
+
+    // Any other failed check leaves Remove to report its own failure.
+    call("repo remove", { id, dryRun: true }, controller.signal).then(
+      () => setState("ready"),
+      async (error) => {
+        if (!controller.signal.aborted && !(await inUse(error))) setState("ready");
+      }
+    );
+
+    async function remove() {
+      try {
+        await mutate("repo remove", { id, dryRun: false }, `Removing ${id}…`);
+      } catch (error) {
+        // Another client may have created a workspace with it since the check.
+        if (await inUse(error)) return;
+        throw error;
+      }
+      notify(`Removed ${id}.`);
+      close();
+    }
+
+    const blocked = () => {
+      const current = state();
+      return typeof current === "object" ? current : undefined;
+    };
+    return (
+      <Dialog
+        title="Remove repository"
+        subject={id}
+        confirm={blocked() ? undefined : ["Remove repository", "Removing…"]}
+        danger
+        progress={false}
+        waiting={state() === "checking"}
+        onClose={close}
+        onConfirm={remove}
+      >
+        <Show when={blocked()} fallback={<p>Its local copy and branches stay on disk.</p>}>
+          {(use) => (
+            <p>
+              {(() => {
+                const current = use();
+                if ("message" in current) return current.message;
+                const those = current.tickets.length === 1 ? "that workspace" : "those workspaces";
+                return `Used by ${and(current.tickets)}. Remove ${those} first.`;
+              })()}
+            </p>
+          )}
+        </Show>
+      </Dialog>
     );
   }
 
   return (
     <Show when={props.active}>
-      <div class="title">
-        <h1>Repositories</h1>
-        <div class="actions">
-          <button
-            type="button"
-            class="primary"
-            disabled={disabled()}
-            onClick={() => setDialog({ kind: "add" })}
-          >
-            Add repository
-          </button>
-        </div>
-      </div>
-      <p class="muted">
-        Registered remotes. Each store is created by the first workspace that uses it.
-      </p>
-      <ListNotice list={repos.list} retry={repos.load} />
-      <div class="filters">
-        <label>
-          Search loaded repositories
-          <input value={search()} onInput={(e) => setSearch(e.currentTarget.value)} />
-        </label>
-        <label>
-          Filter by tags
-          <input
-            value={tagFilter()}
-            onInput={(e) => setTagFilter(e.currentTarget.value)}
-            placeholder="tag, another tag"
-          />
-        </label>
-        <button type="button" aria-pressed={groupTags()} onClick={() => setGroupTags(!groupTags())}>
-          Group by tag
-        </button>
-      </div>
-      <div class="list">
+      <PageHeader title="Repositories">
+        <Show when={repos.list.items?.length}>
+          <AddButton />
+        </Show>
+      </PageHeader>
+      <ListNotice what="repositories" list={repos.list} />
+      <Show
+        when={repos.list.items}
+        fallback={!repos.list.error && <p class="muted">Loading repositories…</p>}
+      >
         <Show
-          when={repos.list.items}
-          fallback={!repos.list.error && <p>Loading recorded repositories…</p>}
+          when={repos.list.items?.length}
+          fallback={
+            <EmptyState text="No repositories yet.">
+              <AddButton />
+            </EmptyState>
+          }
         >
-          <For
-            each={headings()}
+          <div class="repository-filters">
+            <input
+              type="search"
+              ref={searchBox}
+              aria-label="Search repositories"
+              placeholder="Search"
+              value={search()}
+              onInput={(e) => setSearch(e.currentTarget.value)}
+            />
+            <Show when={tags().length}>
+              <fieldset class="repository-tags">
+                <legend class="visually-hidden">Filter by tag</legend>
+                <For each={tags()}>{(tag) => <Tag name={tag} />}</For>
+              </fieldset>
+            </Show>
+            <Show when={(selected().length || search()) && matches()?.length}>
+              <Button variant="ghost" size="sm" onClick={clear}>
+                Clear
+              </Button>
+            </Show>
+          </div>
+          <Show
+            when={matches()?.length}
             fallback={
-              <p>
-                {search().trim() || tagFilter().trim()
-                  ? "No repositories match these filters."
-                  : "No repositories registered."}
-              </p>
+              <EmptyState text="No repositories match.">
+                <Button onClick={clear}>Clear filters</Button>
+              </EmptyState>
             }
           >
-            {(heading) => (
-              <>
-                <Show when={groupTags()}>
-                  <h2 class="group-heading">{heading || "Untagged"}</h2>
-                </Show>
-                <For each={groups().get(heading)}>{(repo) => <Row repo={repo} />}</For>
-              </>
-            )}
-          </For>
+            <div class="list repository-list">
+              <For each={matches()}>{(repo) => <Row repo={repo} />}</For>
+            </div>
+          </Show>
         </Show>
-      </div>
+      </Show>
       <Show when={dialog()} keyed>
         {(action) =>
           action.kind === "add" ? (
@@ -193,17 +284,7 @@ export function RepositoriesView(props: { active: boolean }) {
           ) : action.kind === "edit" ? (
             <EditRepositoryDialog repo={action.repo} onClose={close} />
           ) : (
-            <Dialog
-              kind="unregister"
-              subject={action.repo.id}
-              onClose={close}
-              onConfirm={() => unregister(action.repo.id)}
-            >
-              <p>
-                Unregistering keeps the repository store, its branches and objects. A repository
-                used by a workspace cannot be unregistered.
-              </p>
-            </Dialog>
+            <RemoveDialog repo={action.repo} />
           )
         }
       </Show>

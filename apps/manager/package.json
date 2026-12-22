@@ -6,7 +6,8 @@
   "scripts": {
     "build": "node ../../scripts/check-lock.mjs --shell \"vite build\"",
     "typecheck": "node ../../scripts/check-lock.mjs --shell \"tsc --noEmit\"",
-    "verify": "node ../../scripts/check-lock.mjs --shell \"npm run typecheck && npm run build\""
+    "check:tokens": "node scripts/check-tokens.mjs",
+    "verify": "node ../../scripts/check-lock.mjs --shell \"npm run check:tokens && npm run typecheck && npm run build\""
   },
   "dependencies": {
     "@outpost/design": "*",

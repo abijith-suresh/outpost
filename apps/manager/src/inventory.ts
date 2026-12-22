@@ -13,12 +13,7 @@ import { ApiError, call, errorMessage } from "./api.js";
 export type Section = "repositories" | "workspaces" | "settings";
 
 function createList<T>(read: (signal: AbortSignal) => Promise<readonly T[]>, key: string) {
-  const [list, setList] = createStore<{
-    items?: readonly T[];
-    error?: string;
-    disconnected?: boolean;
-    observedAt?: string;
-  }>({});
+  const [list, setList] = createStore<{ items?: readonly T[]; error?: string }>({});
   let request: AbortController | undefined;
   onCleanup(() => request?.abort());
 
@@ -31,13 +26,11 @@ function createList<T>(read: (signal: AbortSignal) => Promise<readonly T[]>, key
       if (controller.signal.aborted) return;
       // Keep focused rows mounted across background refreshes.
       setList("items", reconcile(items, { key }));
-      setList({ error: undefined, disconnected: false, observedAt: new Date().toISOString() });
+      setList("error", undefined);
     } catch (error) {
       if (controller.signal.aborted) return;
-      setList({
-        error: errorMessage(error),
-        disconnected: !(error instanceof ApiError) || error.failure.reason === "daemon-unavailable",
-      });
+      // A lost connection replaces the whole page, so only real read failures land here.
+      if (error instanceof ApiError) setList("error", errorMessage(error));
     } finally {
       if (request === controller) request = undefined;
     }
@@ -51,7 +44,8 @@ function createList<T>(read: (signal: AbortSignal) => Promise<readonly T[]>, key
   };
 }
 
-type Mutation = "repo add" | "repo set" | "repo remove" | "create" | "config set" | "guidance set";
+type Mutation =
+  "repo add" | "repo set" | "repo remove" | "create" | "remove" | "config set" | "guidance set";
 
 export function createManager(section: () => Section) {
   const repos = createList(
@@ -67,21 +61,6 @@ export function createManager(section: () => Section) {
     progress: string;
     controller: AbortController;
   }>();
-  const [initialized, setInitialized] = createSignal(true);
-
-  createEffect(() => {
-    if (repos.list.items?.length !== 0) {
-      setInitialized(true);
-      return;
-    }
-    const request = new AbortController();
-    onCleanup(() => request.abort());
-    void call("config show", {}, request.signal).then(
-      (config) => setInitialized(config.initialized),
-      () => setInitialized(true)
-    );
-  });
-
   const [visible, setVisible] = createSignal(!document.hidden);
   const visibilityChanged = () => setVisible(!document.hidden);
   document.addEventListener("visibilitychange", visibilityChanged);
@@ -91,7 +70,6 @@ export function createManager(section: () => Section) {
     const active = section();
     if (active === "settings" || !visible()) return;
     const current = active === "repositories" ? repos : workspaces;
-    if (current.list.disconnected) return;
     function refresh() {
       if (!pending()) current.refresh();
     }
@@ -124,9 +102,7 @@ export function createManager(section: () => Section) {
     setPending({ name, progress, controller });
     window.addEventListener("beforeunload", warn);
     try {
-      const result = await call(name, input, controller.signal);
-      setInitialized(true);
-      return result;
+      return await call(name, input, controller.signal);
     } finally {
       window.removeEventListener("beforeunload", warn);
       setPending(undefined);
@@ -137,7 +113,7 @@ export function createManager(section: () => Section) {
     }
   }
 
-  return { repos, workspaces, pending, mutate, initialized };
+  return { repos, workspaces, pending, mutate };
 }
 
 export const Manager = createContext<ReturnType<typeof createManager>>();

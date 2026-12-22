@@ -1,325 +1,487 @@
-import { createMemo, createSignal, For, type JSX, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
+import { createStore } from "solid-js/store";
 import type { Repository } from "../../cli/src/protocol.js";
-import { ApiError, errorMessage, session } from "./api.js";
+import { ApiError, errorMessage } from "./api.js";
 import { BranchPicker } from "./branches.js";
-import { notify, type Problem, ProblemNotice, Progress, setPageProblem } from "./feedback.js";
+import { notify } from "./feedback.js";
+import { Icon } from "./icons.js";
 import { useManager } from "./inventory.js";
-import { createTagField, TagInput, tagWords } from "./tags.js";
-
-type DialogKind = "add" | "create" | "edit" | "unregister" | "clear" | "stop";
-
-const DIALOGS: Record<
-  DialogKind,
-  { title: string; confirm: readonly [string, string]; danger?: boolean }
-> = {
-  add: { title: "Add repository", confirm: ["Add repository", "Adding…"] },
-  create: { title: "Create workspace", confirm: ["Create workspace", "Creating…"] },
-  edit: { title: "Edit repository", confirm: ["Save changes", "Saving…"] },
-  unregister: {
-    title: "Unregister repository",
-    confirm: ["Unregister", "Unregistering…"],
-    danger: true,
-  },
-  clear: { title: "Remove guidance", confirm: ["Remove guidance", "Removing…"], danger: true },
-  stop: { title: "Stop the manager", confirm: ["Stop manager", "Stop manager"], danger: true },
-};
+import { remoteInfo } from "./remote.js";
+import { createTagField, TagInput } from "./tags.js";
+import { Dialog, DialogButton } from "./ui/dialog.js";
+import { Field } from "./ui/field.js";
+import { Path } from "./ui/path.js";
 
 const optional = (value: string) => value.trim() || undefined;
 
 type DialogProps = { onClose: () => void };
 
-export function Dialog(
-  props: DialogProps & {
-    kind: DialogKind;
-    subject?: string;
-    submitDisabled?: boolean;
-    onConfirm: () => Promise<void>;
-    children: JSX.Element;
-  }
-) {
-  const { pending } = useManager();
-  const chrome = DIALOGS[props.kind];
-  const [problem, setProblem] = createSignal<Problem>();
-  const [submitting, setSubmitting] = createSignal(false);
-  let dialog!: HTMLDialogElement;
-  const trigger = document.activeElement;
-  onMount(() => dialog.showModal());
-  onCleanup(() => {
-    dialog.close();
-    queueMicrotask(() => {
-      if (trigger instanceof HTMLElement && trigger.isConnected && !trigger.matches(":disabled"))
-        trigger.focus();
-      else document.querySelector("main")?.focus();
-    });
-  });
-
-  async function confirm() {
-    setProblem(undefined);
-    setPageProblem(undefined);
-    setSubmitting(true);
-    try {
-      await props.onConfirm();
-    } catch (error) {
-      if (!session()) return;
-      if (error instanceof DOMException && error.name === "AbortError") {
-        notify("Cancelled.");
-        return;
-      }
-      const text = errorMessage(error);
-      if (!dialog.open) return setPageProblem({ text });
-      const reason = error instanceof ApiError && error.failure.reason;
-      const action =
-        reason === "fetch-failed"
-          ? { label: "Retry", run: confirm }
-          : reason === "base-missing"
-            ? {
-                label: "Choose another branch",
-                run: () => dialog.querySelector<HTMLInputElement>('[role="combobox"]')?.focus(),
-              }
-            : undefined;
-      setProblem({ text, action });
-      dialog.scrollTop = 0;
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  return (
-    <dialog aria-labelledby="action-title" ref={dialog} onCancel={props.onClose}>
-      <h2 id="action-title">{chrome.title}</h2>
-      <Show when={props.subject}>
-        <p class="dialog-subject">{props.subject}</p>
-      </Show>
-      <ProblemNotice problem={problem()} />
-      {props.children}
-      <Show when={submitting()}>
-        <Progress />
-      </Show>
-      <div class="dialog-actions">
-        <button type="button" onClick={props.onClose}>
-          {submitting() ? "Close" : "Cancel"}
-        </button>
-        <button
-          type="button"
-          class="primary"
-          classList={{ danger: !!chrome.danger }}
-          aria-busy={submitting()}
-          disabled={!!pending() || submitting() || props.submitDisabled}
-          onClick={confirm}
-        >
-          <Show when={submitting()}>
-            <span class="spinner" aria-hidden="true" />
-          </Show>
-          {chrome.confirm[submitting() ? 1 : 0]}
-        </button>
-      </div>
-    </dialog>
-  );
-}
+/** An absolute local path, on POSIX or Windows. */
+const ABSOLUTE = /^(?:\/|[A-Za-z]:[\\/]|\\\\)/;
 
 export function AddRepositoryDialog(props: DialogProps) {
   const { mutate } = useManager();
   const [source, setSource] = createSignal("");
-  let repoId!: HTMLInputElement;
+  const [repoId, setRepoId] = createSignal("");
+  /** Shown only when the clone path has several remotes; undefined until then. */
+  const [remotes, setRemotes] = createSignal<string[]>();
   const [remoteName, setRemoteName] = createSignal("");
   const [baseBranch, setBaseBranch] = createSignal("");
   const [fieldError, setFieldError] = createSignal("");
   const tags = createTagField();
 
-  const confirm = async () => {
+  const trimmed = () => source().trim();
+  const valid = () => !!remoteInfo(trimmed()) || ABSOLUTE.test(trimmed());
+
+  function sourceChanged(value: string) {
+    setSource(value);
+    setFieldError("");
+    setRemotes(undefined);
+    setRemoteName("");
+  }
+
+  function noticeRemotes(error: unknown) {
+    if (!(error instanceof ApiError) || error.failure.reason !== "ambiguous-remote") return;
+    const names = error.failure.remotes ?? [];
+    setRemotes([...names]);
+    if (names.includes("origin")) setRemoteName("origin");
+    return true;
+  }
+
+  async function add(offline: boolean) {
     if (!tags.commit()) return document.getElementById("add-tags")?.focus();
     const control = [...source()].some(
       (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127
     );
-    const error =
-      !source().trim() || control ? "Enter a remote URL or an absolute clone path." : "";
+    const error = !trimmed() || control ? "Enter a remote URL or an absolute clone path." : "";
     setFieldError(error);
     if (error) return queueMicrotask(() => document.getElementById("source")?.focus());
+    if (remotes() && !remoteName().trim()) return document.getElementById("add-remote")?.focus();
     const base = optional(baseBranch());
-    const { action, repository } = await mutate(
-      "repo add",
-      {
-        dryRun: false,
-        source: source().trim(),
-        id: optional(repoId.value),
-        remote: optional(remoteName()),
-        base,
-        tags: tags.tags(),
-      },
-      base ? `Checking ${base} on the remote and adding the repository…` : "Adding repository…"
-    );
-    notify(
-      action === "already-registered"
-        ? `${repository.id} is already registered.`
-        : `Registered ${repository.id}.`
-    );
-    props.onClose();
-  };
+    try {
+      const { action, repository } = await mutate(
+        "repo add",
+        {
+          dryRun: false,
+          source: trimmed(),
+          id: optional(repoId()),
+          remote: optional(remoteName()),
+          base,
+          tags: tags.tags(),
+          ...(offline ? { offline } : {}),
+        },
+        offline ? "Adding…" : "Checking the remote…"
+      );
+      notify(
+        action === "already-registered"
+          ? `${repository.id} is already added.`
+          : `Added ${repository.id}.`
+      );
+      props.onClose();
+    } catch (error) {
+      if (!noticeRemotes(error)) throw error;
+      queueMicrotask(() => document.getElementById("add-remote")?.focus());
+    }
+  }
 
   return (
-    <Dialog kind="add" onClose={props.onClose} onConfirm={confirm}>
-      <p>
-        Records the remote only. Nothing is cloned or fetched until a workspace uses it. A clone
-        path is read once for its remote URL and is not changed. A default base is checked once on
-        the remote before it is saved.
-      </p>
-      <label for="source">Remote URL or clone path</label>
-      <input
-        id="source"
-        spellcheck={false}
-        aria-invalid={!!fieldError()}
-        aria-describedby={fieldError() ? "source-error" : undefined}
-        value={source()}
-        onInput={(e) => setSource(e.currentTarget.value)}
-      />
-      <Show when={fieldError()}>
-        <p id="source-error" class="field-error" role="alert">
-          {fieldError()}
-        </p>
+    <Dialog
+      title="Add repository"
+      confirm={["Add repository", "Adding…"]}
+      onClose={props.onClose}
+      onConfirm={() => add(false)}
+      input={() => JSON.stringify([trimmed(), remoteName(), repoId(), baseBranch(), tags.tags()])}
+      recover={(error) =>
+        // Never automatic: the user chooses to skip the check.
+        error.failure.reason === "fetch-failed"
+          ? { label: "Add without checking", run: () => add(true) }
+          : undefined
+      }
+    >
+      <Field id="source" label="Remote URL or clone path" error={fieldError()}>
+        {(aria) => (
+          <input
+            {...aria}
+            autofocus
+            spellcheck={false}
+            autocomplete="off"
+            value={source()}
+            onInput={(e) => sourceChanged(e.currentTarget.value)}
+          />
+        )}
+      </Field>
+      <Show when={remotes()}>
+        {(names) => (
+          <Field id="add-remote" label="Remote">
+            {(aria) => (
+              <Show
+                when={names().length}
+                fallback={
+                  <input
+                    {...aria}
+                    spellcheck={false}
+                    value={remoteName()}
+                    onInput={(e) => setRemoteName(e.currentTarget.value)}
+                  />
+                }
+              >
+                <select
+                  {...aria}
+                  value={remoteName()}
+                  onChange={(e) => setRemoteName(e.currentTarget.value)}
+                >
+                  <option value="" disabled>
+                    Choose a remote
+                  </option>
+                  <For each={names()}>{(name) => <option value={name}>{name}</option>}</For>
+                </select>
+              </Show>
+            )}
+          </Field>
+        )}
       </Show>
-      <label for="repo-id">Repository id (optional)</label>
-      <input id="repo-id" ref={repoId} spellcheck={false} />
-      <label for="remote">Remote name (optional)</label>
-      <input
-        id="remote"
-        aria-describedby="remote-hint"
-        spellcheck={false}
-        value={remoteName()}
-        onInput={(e) => setRemoteName(e.currentTarget.value)}
-      />
-      <p id="remote-hint" class="hint">
-        Only needed when a clone path has more than one remote.
-      </p>
+      <Field id="repo-id" label="ID">
+        {(aria) => (
+          <input
+            {...aria}
+            value={repoId()}
+            onInput={(e) => setRepoId(e.currentTarget.value)}
+            placeholder={remoteInfo(trimmed())?.id}
+            spellcheck={false}
+            autocomplete="off"
+          />
+        )}
+      </Field>
+      <TagInput id="add-tags" label="Tags" field={tags} />
       <BranchPicker
         id="base"
-        label="Default base branch (optional)"
+        label="Base branch"
         value={baseBranch()}
         onChange={setBaseBranch}
         query={
-          source().trim() ? { source: source().trim(), remote: optional(remoteName()) } : undefined
+          valid() && (!remotes() || remoteName().trim())
+            ? { source: trimmed(), remote: optional(remoteName()) }
+            : undefined
         }
-        hint="New workspaces start from this branch. Leave it on the remote default to follow the remote HEAD. A single workspace can still use another base."
+        onFail={noticeRemotes}
       />
-      <TagInput id="add-tags" label="Tags (optional)" field={tags} />
     </Dialog>
   );
 }
 
+type CreateField = "ticket" | "repositories" | "branch" | "submit";
+type CreateIssue = {
+  field: CreateField;
+  message: string;
+  /** The repository whose base is wrong. */
+  repo?: string;
+  /** A fetch failed, so creating from bases fetched earlier may work. */
+  offline?: boolean;
+  /** The full message, when the shown one is shortened. */
+  detail?: string;
+};
+
 export function CreateWorkspaceDialog(
   props: DialogProps & { repos: readonly Repository[]; root: string }
 ) {
-  const { mutate } = useManager();
-  const [issue, setIssue] = createSignal("");
-  let ticket!: HTMLInputElement;
-  let type!: HTMLInputElement;
-  let branch!: HTMLInputElement;
-  let base!: HTMLInputElement;
-  let offline!: HTMLInputElement;
-  const [selectedRepos, setSelectedRepos] = createSignal<string[]>([]);
-  const tags = createTagField();
+  const { mutate, pending } = useManager();
+  const [ticket, setTicket] = createSignal("");
+  const [selected, setSelected] = createSignal<string[]>([]);
+  const [type, setType] = createSignal("feat");
+  const [branch, setBranch] = createSignal("");
+  /** What the user typed or chose as each repository's base. Empty uses its usual base. */
+  const [bases, setBases] = createStore<Record<string, string>>({});
+  /** The remote's default branch, learned in the background for repositories that never saw it. */
+  const [heads, setHeads] = createStore<Record<string, string>>({});
+  const [issue, setIssue] = createSignal<CreateIssue>();
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
 
-  const required = createMemo(() => [...tags.tags(), ...tagWords(tags.draft())]);
-  const matches = createMemo(() => {
-    const selected = new Set(selectedRepos());
-    return props.repos
-      .filter(
-        (r) => (!selected.size || selected.has(r.id)) && required().every((t) => r.tags.includes(t))
-      )
-      .map((r) => r.id);
-  });
-
-  const confirm = async () => {
-    if (!tags.commit()) return document.getElementById("create-tags")?.focus();
-    const name = ticket.value.trim();
-    const exactBranch = optional(branch.value);
-    let error = "";
-    if (!name) error = "Enter a ticket.";
-    else if (!optional(type.value) && !exactBranch)
-      error = "Enter a branch type or an exact branch.";
-    else if (!selectedRepos().length && !tags.tags().length)
-      error = "Select repositories or enter tags.";
-    else if (!matches().length) error = "No repositories match the selection and tags.";
-    setIssue(error);
-    if (error) return;
-
-    const creating = mutate(
-      "create",
-      {
-        ticket: name,
-        repos: matches(),
-        tags: [],
-        ...(exactBranch ? { branch: exactBranch } : { type: optional(type.value) }),
-        base: optional(base.value),
-        offline: offline.checked,
-        dryRun: false,
-      },
-      offline.checked
-        ? `Creating ${name} from bases fetched earlier…`
-        : `Creating ${name}: fetching the latest bases and adding worktrees…`
-    );
-    props.onClose();
-    const result = await creating;
-    const count = result.members.length;
-    notify(
-      `Created ${result.ticket} on ${result.branch} with ${count} ${count === 1 ? "repository" : "repositories"}.`
-    );
+  const tags = createMemo(() => [...new Set(props.repos.flatMap((r) => r.tags))].sort());
+  const name = () => ticket().trim();
+  const custom = () => type() === "other";
+  const branchName = () => (custom() ? branch().trim() : `${type()}/${name()}`);
+  const path = () => {
+    const separator = props.root.startsWith("/") ? "/" : "\\";
+    return props.root.replace(/[\\/]+$/, "") + separator + name();
   };
+  /** The live remote default, once listed, is newer than the name saved when it was added. */
+  const usualBase = (repo: Repository) => repo.baseBranch ?? heads[repo.id] ?? repo.defaultBranch;
+  /** Every base the user chose for a selected repository, even one that matches its usual base. */
+  const chosen = () =>
+    Object.fromEntries(
+      selected().flatMap((id) => {
+        const base = bases[id]?.trim();
+        return base ? [[id, base]] : [];
+      })
+    );
+  const input = createMemo(() => ({
+    ticket: name(),
+    repos: selected(),
+    tags: [],
+    ...(custom() ? { branch: branchName() } : { type: type() }),
+    bases: chosen(),
+    dryRun: false,
+  }));
+  createEffect(on(input, () => setIssue(undefined)));
 
-  return (
-    <Dialog kind="create" onClose={props.onClose} onConfirm={confirm}>
-      <p>
-        Worktrees and guidance will be created under {props.root}. Creating fetches the latest base
-        from each remote unless offline is selected.
-      </p>
-      <ProblemNotice problem={issue() ? { text: issue() } : undefined} />
-      <label for="create-ticket">Ticket</label>
-      <input id="create-ticket" ref={ticket} spellcheck={false} />
-      <label for="create-type">Branch type</label>
-      <input id="create-type" ref={type} spellcheck={false} value="feat" />
-      <fieldset class="create-repos">
-        <legend>Repositories</legend>
-        <For each={props.repos}>
-          {(r) => (
-            <label>
-              <input
-                type="checkbox"
-                checked={selectedRepos().includes(r.id)}
-                onChange={(e) =>
-                  setSelectedRepos((old) =>
-                    e.currentTarget.checked ? [...old, r.id] : old.filter((id) => id !== r.id)
-                  )
-                }
-              />{" "}
-              {r.id}
-            </label>
-          )}
-        </For>
-      </fieldset>
-      <TagInput
-        id="create-tags"
-        label="Require tags (optional)"
-        field={tags}
-        hint="Only repositories with every tag listed here are used. Press Enter or comma to add a tag."
-      />
-      <Show when={required().length}>
-        <p class="hint" role="status">
-          Selected repositories: {matches().join(", ") || "none"}
+  function select(ids: string[], checked: boolean) {
+    setSelected((old) =>
+      checked ? [...new Set([...old, ...ids])] : old.filter((id) => !ids.includes(id))
+    );
+  }
+
+  function invalid(problem: CreateIssue) {
+    setIssue(problem);
+    queueMicrotask(() => {
+      const target = document.getElementById(
+        problem.repo ? `create-base-${problem.repo}` : `create-${problem.field}`
+      );
+      const control =
+        target?.querySelector<HTMLInputElement>("input:checked, input[type=checkbox]") ?? target;
+      control?.focus();
+      document.getElementById(`create-${problem.field}-error`)?.scrollIntoView({ block: "center" });
+    });
+  }
+
+  function FieldError(props: { field: CreateField }) {
+    return (
+      <Show when={issue()?.field === props.field}>
+        <p class="field-error" role="alert" id={`create-${props.field}-error`}>
+          {issue()?.message}
         </p>
       </Show>
-      <details>
-        <summary>Base and branch options</summary>
-        <label for="create-branch">Exact branch (optional, replaces the branch type)</label>
-        <input id="create-branch" ref={branch} spellcheck={false} />
-        <label for="create-base">Base branch (optional)</label>
-        <input id="create-base" ref={base} spellcheck={false} />
-        <p>
-          Without a base, each repository uses its default base or the remote HEAD. A base here
-          applies to this workspace only, for example master for a hotfix.
-        </p>
-        <label class="check">
-          <input type="checkbox" ref={offline} /> Offline: start from bases fetched earlier
-        </label>
-      </details>
+    );
+  }
+
+  function report(error: unknown, offline: boolean) {
+    const message = errorMessage(error);
+    if (error instanceof ApiError) {
+      // Base errors name the repository: "The remote of api has no branch main."
+      const words = message.split(/\s+/).map((word) => word.replace(/[.:,]$/, ""));
+      const repo = selected().find((id) => words.includes(id));
+      switch (error.failure.reason) {
+        case "workspace-exists":
+          return invalid({
+            field: "ticket",
+            message: "This ticket or folder already exists. Choose another ticket.",
+          });
+        case "repo-missing":
+          return invalid({ field: "repositories", message });
+        case "branch-exists":
+          return invalid({
+            field: "branch",
+            message: "This branch already exists. Choose another branch name.",
+          });
+        case "base-missing":
+          return invalid({ field: "repositories", message, repo });
+        case "fetch-failed": {
+          // "Couldn't reach the remote of api: <git's reason, with the URL>." The URL is long
+          // and the repository is what matters.
+          const what = message.split(": ")[0];
+          return invalid({
+            field: "submit",
+            message: offline
+              ? `${what}.`
+              : `${what}. Check your connection and access, then try again.`,
+            detail: message,
+            offline: !offline,
+          });
+        }
+        case "invalid-arguments":
+          // The daemon validates names in order and returns no field identifier.
+          if (message.startsWith("Ticket "))
+            return invalid({ field: "ticket", message: `${message} ${error.failure.action}` });
+          if (message.startsWith("Base branch "))
+            return invalid({ field: "repositories", message: "Enter a valid Git branch name." });
+          // "--type …" means the branch made from the type and ticket is invalid.
+          if (message.startsWith("Branch ") || message.startsWith("--type "))
+            return invalid({
+              field: "branch",
+              message: `${JSON.stringify(branchName())} isn't a valid Git branch name. ${
+                custom() ? "Choose another branch name." : "Change the ticket."
+              }`,
+            });
+      }
+    }
+    invalid({ field: "submit", message });
+  }
+
+  async function submit(offline: boolean) {
+    if (!name()) return invalid({ field: "ticket", message: "Enter a ticket." });
+    if (!selected().length)
+      return invalid({ field: "repositories", message: "Select at least one repository." });
+    if (!branchName()) return invalid({ field: "branch", message: "Enter a branch name." });
+    setIssue(undefined);
+    try {
+      const result = await mutate(
+        "create",
+        { ...input(), offline },
+        offline
+          ? `Creating ${name()} from bases fetched earlier…`
+          : `Fetching bases and creating ${name()}…`
+      );
+      notify(`Created ${result.ticket}.`);
+      if (!controller.signal.aborted) props.onClose();
+    } catch (error) {
+      if (
+        controller.signal.aborted ||
+        (error instanceof DOMException && error.name === "AbortError")
+      )
+        throw error;
+      report(error, offline);
+    }
+  }
+
+  return (
+    <Dialog
+      title="Create workspace"
+      confirm={["Create", "Creating…"]}
+      onClose={props.onClose}
+      onConfirm={() => submit(false)}
+      submitDisabled={!props.repos.length}
+    >
+      <fieldset class="create-fields" disabled={!!pending()}>
+        <Field
+          id="create-ticket"
+          label="Ticket"
+          error={issue()?.field === "ticket" && issue()?.message}
+        >
+          {(aria) => (
+            <input
+              {...aria}
+              autofocus
+              spellcheck={false}
+              autocomplete="off"
+              value={ticket()}
+              onInput={(e) => setTicket(e.currentTarget.value)}
+            />
+          )}
+        </Field>
+        <fieldset
+          id="create-repositories"
+          aria-describedby={
+            issue()?.field === "repositories" ? "create-repositories-error" : undefined
+          }
+        >
+          <legend>Repositories</legend>
+          <Show when={tags().length}>
+            <div class="create-tags">
+              Select by tag
+              <For each={tags()}>
+                {(tag) => {
+                  const ids = props.repos.filter((r) => r.tags.includes(tag)).map((r) => r.id);
+                  const all = () => ids.every((id) => selected().includes(id));
+                  return (
+                    <button
+                      type="button"
+                      class="chip"
+                      aria-pressed={all()}
+                      onClick={() => select(ids, !all())}
+                    >
+                      {tag}
+                    </button>
+                  );
+                }}
+              </For>
+            </div>
+          </Show>
+          <Show
+            when={props.repos.length}
+            fallback={<p>Add a repository in Repositories to create a workspace.</p>}
+          >
+            <div class="create-repos">
+              <For each={props.repos}>
+                {(repo) => (
+                  <div class="create-repo">
+                    <label class="check">
+                      <input
+                        type="checkbox"
+                        checked={selected().includes(repo.id)}
+                        onChange={(e) => select([repo.id], e.currentTarget.checked)}
+                      />
+                      {repo.id}
+                    </label>
+                    <Show when={selected().includes(repo.id)}>
+                      <span class="create-base">
+                        <span aria-hidden="true">from</span>
+                        <BranchPicker
+                          compact
+                          id={`create-base-${repo.id}`}
+                          label={`Base branch for ${repo.id}`}
+                          value={bases[repo.id] ?? ""}
+                          onChange={(value) => setBases(repo.id, value)}
+                          placeholder={usualBase(repo) ?? "default branch"}
+                          query={{ id: repo.id }}
+                          onLoad={(listing) => listing.head && setHeads(repo.id, listing.head)}
+                          error={issue()?.repo === repo.id}
+                        />
+                      </span>
+                    </Show>
+                  </div>
+                )}
+              </For>
+            </div>
+          </Show>
+          <FieldError field="repositories" />
+        </fieldset>
+        <fieldset
+          aria-describedby={issue()?.field === "branch" ? "create-branch-error" : undefined}
+        >
+          <legend>Branch type</legend>
+          <div class="segmented" id={custom() ? undefined : "create-branch"}>
+            <For each={["feat", "fix", "chore", "other"]}>
+              {(value) => (
+                <label>
+                  <input
+                    type="radio"
+                    name="branch-type"
+                    value={value}
+                    checked={type() === value}
+                    onChange={() => setType(value)}
+                  />
+                  {value === "other" ? "other…" : value}
+                </label>
+              )}
+            </For>
+          </div>
+          <Show when={custom()}>
+            <label for="create-branch">Branch name</label>
+            <input
+              id="create-branch"
+              spellcheck={false}
+              value={branch()}
+              onInput={(e) => setBranch(e.currentTarget.value)}
+              aria-invalid={issue()?.field === "branch"}
+              aria-describedby={issue()?.field === "branch" ? "create-branch-error" : undefined}
+            />
+          </Show>
+          <FieldError field="branch" />
+        </fieldset>
+      </fieldset>
+      <div id="create-submit" tabindex="-1">
+        <Show when={issue()?.field === "submit" && issue()}>
+          {(problem) => (
+            <div class="notice problem" role="alert" id="create-submit-error">
+              <Icon name="alert" />
+              <p title={problem().detail}>{problem().message}</p>
+              <Show when={problem().offline}>
+                <div class="notice-actions">
+                  {/* Never automatic: the user chooses to use what was fetched before. */}
+                  <DialogButton size="sm" run={() => submit(true)}>
+                    Create from bases fetched earlier
+                  </DialogButton>
+                </div>
+              </Show>
+            </div>
+          )}
+        </Show>
+        <Show when={name() && branchName()}>
+          <p class="create-summary">
+            Creates <code>{branchName()}</code> in <Path path={path()} />
+          </p>
+        </Show>
+      </div>
     </Dialog>
   );
 }
@@ -328,6 +490,8 @@ export function EditRepositoryDialog(props: DialogProps & { repo: Repository }) 
   const { mutate } = useManager();
   const repo = props.repo;
   const [baseBranch, setBaseBranch] = createSignal(repo.baseBranch ?? "");
+  /** The saved name of the remote's default branch, replaced by the live one once listed. */
+  const [head, setHead] = createSignal(repo.defaultBranch);
   const tags = createTagField(repo.tags);
 
   const changes = createMemo(() => {
@@ -350,31 +514,31 @@ export function EditRepositoryDialog(props: DialogProps & { repo: Repository }) 
     await mutate(
       "repo set",
       input,
-      input.base
-        ? `Checking ${input.base} on the remote and saving ${repo.id}…`
-        : `Saving changes to ${repo.id}…`
+      input.base ? `Checking ${input.base} on the remote…` : `Saving ${repo.id}…`
     );
-    notify(`Updated ${repo.id} for future workspaces.`);
+    notify(`Updated ${repo.id}.`);
     props.onClose();
   }
 
   return (
     <Dialog
-      kind="edit"
+      title="Edit repository"
+      confirm={["Save changes", "Saving…"]}
       subject={repo.id}
       submitDisabled={unchanged() && !tags.draft().trim()}
+      input={() => JSON.stringify(changes())}
       onClose={props.onClose}
       onConfirm={confirm}
     >
-      <p>Changes apply to future workspaces. Existing workspaces keep their bases.</p>
       <BranchPicker
         id="edit-base"
-        label="Default base branch"
+        label="Base branch"
         value={baseBranch()}
         onChange={setBaseBranch}
         query={{ id: repo.id }}
-        saved={repo.baseBranch}
-        hint="Choose “Use remote default” to follow the remote HEAD. A new base is checked on the remote when you save; tag changes never contact it."
+        placeholder={head()}
+        onLoad={(listing) => listing.head && setHead(listing.head)}
+        follow
       />
       <TagInput id="edit-tags" label="Tags" field={tags} />
     </Dialog>

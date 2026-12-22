@@ -1,7 +1,49 @@
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+} from "solid-js";
 import type { Data, Input } from "../../cli/src/protocol.js";
-import { ApiError, call, errorMessage } from "./api.js";
-import { Icon } from "./icons.js";
+import { call, errorMessage } from "./api.js";
+import { IconButton } from "./ui/button.js";
+
+/**
+ * Shows a list in the top layer under its text box, or above it when there is more room there.
+ * It covers what follows instead of pushing it down, so nothing moves under the pointer, and no
+ * scrolling container clips it.
+ */
+function float(list: HTMLElement, anchor: HTMLElement | undefined) {
+  const box = anchor?.parentElement;
+  if (!box) return;
+  const target = box;
+  function place() {
+    const rect = target.getBoundingClientRect();
+    const gap = 4;
+    const below = innerHeight - rect.bottom - gap * 2;
+    const above = rect.top - gap * 2;
+    const up = below < 160 && above > below;
+    list.style.left = `${rect.left}px`;
+    list.style.width = `${rect.width}px`;
+    list.style.maxHeight = `min(15rem, ${Math.max(up ? above : below, 96)}px)`;
+    list.style.top = up ? "auto" : `${rect.bottom + gap}px`;
+    list.style.bottom = up ? `${innerHeight - rect.top + gap}px` : "auto";
+  }
+  onMount(() => {
+    list.showPopover();
+    place();
+    addEventListener("scroll", place, true);
+    addEventListener("resize", place);
+  });
+  onCleanup(() => {
+    removeEventListener("scroll", place, true);
+    removeEventListener("resize", place);
+  });
+}
 
 const SHOWN = 50;
 
@@ -13,53 +55,77 @@ export function BranchPicker(props: {
   value: string;
   onChange: (value: string) => void;
   query?: Input<"repo branches">;
-  hint: string;
-  saved?: string;
+  error?: boolean;
+  /** A small picker inside a row: the label names it for assistive technology only. */
+  compact?: boolean;
+  /**
+   * The branch an empty value uses. It shows as the placeholder and is marked in the list.
+   * Defaults to the remote's default branch once the listing arrives.
+   */
+  placeholder?: string;
+  /** Lists "Follow the remote's default" first, so the user can go back to an empty value. */
+  follow?: boolean;
+  /** Receives each listing, for callers that show the remote's default branch. */
+  onLoad?: (listing: Data<"repo branches">) => void;
+  /** Receives a failed listing, for callers that act on the reason. */
+  onFail?: (error: unknown) => void;
 }) {
   const [listing, setListing] = createSignal<Data<"repo branches">>();
-  const [loading, setLoading] = createSignal<AbortController>();
-  const [error, setError] = createSignal<{ text: string; retry: boolean }>();
+  const [loading, setLoading] = createSignal(false);
+  const [error, setError] = createSignal("");
   const [open, setOpen] = createSignal(false);
+  /** Load failures stay quiet until the user looks at the list. */
+  const [looked, setLooked] = createSignal(false);
   const [active, setActive] = createSignal(0);
   /** True while the text is a search; false after a choice, so reopening shows every branch. */
   const [filtering, setFiltering] = createSignal(false);
   let input: HTMLInputElement | undefined;
-  // A listing belongs to the source and remote name that were visible when it was requested.
+  let request: AbortController | undefined;
+  onCleanup(() => request?.abort());
+
+  async function load() {
+    const query = props.query;
+    request?.abort();
+    if (!query) return;
+    const controller = new AbortController();
+    request = controller;
+    setLoading(true);
+    setError("");
+    try {
+      const data = await call("repo branches", query, controller.signal);
+      if (!controller.signal.aborted) {
+        setListing(data);
+        props.onLoad?.(data);
+      }
+    } catch (e) {
+      if (!controller.signal.aborted) {
+        setError(errorMessage(e));
+        props.onFail?.(e);
+      }
+    } finally {
+      if (request === controller) {
+        request = undefined;
+        setLoading(false);
+      }
+    }
+  }
+
+  // Branches load in the background whenever the source is known. A typed source settles first.
   createEffect(
     on(
       () => props.query,
-      () => {
+      (query) => {
+        request?.abort();
         setListing(undefined);
-        setError(undefined);
-        onCleanup(() => {
-          loading()?.abort();
-          setLoading(undefined);
-        });
+        setError("");
+        setLooked(false);
+        setLoading(false);
+        if (!query) return;
+        const timer = window.setTimeout(load, "source" in query ? 400 : 0);
+        onCleanup(() => clearTimeout(timer));
       }
     )
   );
-
-  async function load() {
-    if (!props.query) {
-      setError({ text: "Enter the remote URL or clone path first.", retry: false });
-      return;
-    }
-    const request = new AbortController();
-    setLoading(request);
-    setError(undefined);
-    try {
-      const data = await call("repo branches", props.query, request.signal);
-      if (!request.signal.aborted) setListing(data);
-    } catch (e) {
-      if (!request.signal.aborted)
-        setError({
-          text: errorMessage(e),
-          retry: !(e instanceof ApiError) || e.failure.retryable,
-        });
-    } finally {
-      if (!request.signal.aborted) setLoading(undefined);
-    }
-  }
 
   const matches = createMemo(() => {
     const data = listing();
@@ -69,38 +135,34 @@ export function BranchPicker(props: {
       ? data.branches.filter((branch) => branch.toLocaleLowerCase().includes(term))
       : data.branches;
   });
+  /** The branch an empty value uses: the caller's, else the remote's default once known. */
+  const usual = () => props.placeholder ?? listing()?.head ?? undefined;
   const options = createMemo<Option[]>(() => {
     const head = listing()?.head;
-    const fallback: Option = {
-      value: "",
-      label: "Use remote default",
-      note: head ? `follows the remote HEAD, now ${head}` : "follows the remote HEAD",
-    };
     const shown = matches()
       .slice(0, SHOWN)
-      .map((branch) => {
-        const notes = [
-          branch === props.saved ? "saved" : "",
-          branch === head ? "remote default" : "",
-        ].filter(Boolean);
-        return {
-          value: branch,
-          label: branch,
-          note: notes.join(", "),
-        };
-      });
-    return [fallback, ...shown];
+      .map((branch) => ({
+        value: branch,
+        label: branch,
+        note: branch === usual() ? "default" : undefined,
+      }));
+    if (!props.follow) return shown;
+    const follow = head ? `Follow the remote's default (${head})` : "Follow the remote's default";
+    return [{ value: "", label: follow }, ...shown];
   });
+  /** The option Enter picks, or -1 when the user hasn't highlighted one. */
   const highlighted = () => Math.min(active(), options().length - 1);
+  /** The option in effect. With a follow option, an empty value selects it. */
+  const current = () => props.value.trim() || (props.follow ? "" : (usual() ?? ""));
   const optionId = (index: number) => `${props.id}-option-${index}`;
 
   function show() {
-    if (!open()) {
-      const selected = options().findIndex((option) => option.value === props.value.trim());
-      setActive(Math.max(0, selected));
-      setOpen(true);
-    }
-    if (!listing() && !loading() && !error()) void load();
+    setLooked(true);
+    if (open()) return;
+    setActive(options().findIndex((option) => option.value === current()));
+    setOpen(true);
+    // A failed listing is retried only when the list transitions from closed to open.
+    if (error() && !loading()) void load();
   }
   function choose(option: Option) {
     props.onChange(option.value);
@@ -111,7 +173,9 @@ export function BranchPicker(props: {
   function move(delta: number) {
     if (!open()) return show();
     const count = options().length;
-    const next = (highlighted() + delta + count) % count;
+    if (!count) return;
+    const from = highlighted();
+    const next = from < 0 ? (delta > 0 ? 0 : count - 1) : (from + delta + count) % count;
     setActive(next);
     queueMicrotask(() =>
       document.getElementById(optionId(next))?.scrollIntoView({ block: "nearest" })
@@ -121,12 +185,23 @@ export function BranchPicker(props: {
   const typedUnknown = () => {
     const data = listing();
     const value = props.value.trim();
-    return !!data && !!value && !data.branches.includes(value);
+    return !!data && !data.truncated && !!value && !data.branches.includes(value);
+  };
+  const openStatus = () => {
+    if (!open()) return "";
+    if (!props.query) return "Enter the remote URL or clone path first.";
+    if (loading() && !listing()) return "Loading branches…";
+    if (listing() && matches().length === 0) return "No matching branch.";
+    if (matches().length > SHOWN)
+      return `Showing ${SHOWN} of ${matches().length}. Type to narrow the list.`;
+    return "";
   };
 
   return (
-    <div>
-      <label for={props.id}>{props.label}</label>
+    <div class={props.compact ? "branch-picker compact" : "branch-picker"}>
+      <Show when={!props.compact}>
+        <label for={props.id}>{props.label}</label>
+      </Show>
       <div class="branch-input">
         <input
           ref={input}
@@ -135,18 +210,21 @@ export function BranchPicker(props: {
           aria-autocomplete="list"
           aria-expanded={open()}
           aria-controls={`${props.id}-list`}
-          aria-activedescendant={open() ? optionId(highlighted()) : undefined}
-          aria-describedby={`${props.id}-hint ${props.id}-status`}
+          aria-label={props.compact ? props.label : undefined}
+          aria-activedescendant={open() && highlighted() >= 0 ? optionId(highlighted()) : undefined}
+          aria-invalid={props.error}
+          aria-describedby={`${props.id}-status`}
           autocomplete="off"
           autocapitalize="off"
           spellcheck={false}
-          placeholder="Remote default"
+          placeholder={usual()}
           value={props.value}
           onInput={(event) => {
             props.onChange(event.currentTarget.value);
             setFiltering(true);
-            setActive(event.currentTarget.value.trim() ? 1 : 0);
             show();
+            // Typed text is the value; Enter picks an option only after the user highlights one.
+            setActive(-1);
           }}
           onClick={show}
           onBlur={() => setOpen(false)}
@@ -159,9 +237,7 @@ export function BranchPicker(props: {
               move(-1);
             } else if (event.key === "Enter") {
               event.preventDefault();
-              // Typed text with no match yet must not turn into the remote default.
-              const typed = active() !== highlighted();
-              const option = open() && !typed ? options()[highlighted()] : undefined;
+              const option = open() ? options()[highlighted()] : undefined;
               if (option) choose(option);
               else setOpen(false);
             } else if (event.key === "Escape" && open()) {
@@ -171,11 +247,12 @@ export function BranchPicker(props: {
             } else if (event.key === "Tab") setOpen(false);
           }}
         />
-        <button
-          type="button"
+        <IconButton
+          icon="chevron"
+          iconSize={14}
           class="branch-toggle"
           tabindex={-1}
-          aria-label={open() ? "Hide branches" : "Show branches"}
+          label={open() ? "Hide branches" : "Show branches"}
           aria-controls={`${props.id}-list`}
           aria-expanded={open()}
           // Keeps focus in the text box, so the list stays open until the click lands.
@@ -188,11 +265,14 @@ export function BranchPicker(props: {
             }
             input?.focus();
           }}
-        >
-          <Icon name="chevron" size={14} />
-        </button>
+        />
         <Show when={open()}>
-          <div class="branch-list" onPointerDown={(event) => event.preventDefault()}>
+          <div
+            class="branch-list"
+            popover="manual"
+            ref={(list) => float(list, input)}
+            onPointerDown={(event) => event.preventDefault()}
+          >
             <div id={`${props.id}-list`} role="listbox" aria-label="Remote branches">
               <For each={options()}>
                 {(option, index) => (
@@ -200,7 +280,7 @@ export function BranchPicker(props: {
                     id={optionId(index())}
                     role="option"
                     tabindex={-1}
-                    aria-selected={option.value === props.value.trim()}
+                    aria-selected={option.value === current()}
                     classList={{ active: index() === highlighted(), fallback: option.value === "" }}
                     onPointerMove={() => setActive(index())}
                     onClick={() => choose(option)}
@@ -221,16 +301,16 @@ export function BranchPicker(props: {
             </div>
             {/* Visual only: the status line below announces the same facts. */}
             <div aria-hidden="true">
-              <Show when={loading()}>
+              <Show when={!props.query}>
+                <p class="branch-status">Enter the remote URL or clone path first.</p>
+              </Show>
+              <Show when={loading() && !listing()}>
                 <p class="branch-status">
                   <span class="spinner" /> Loading branches…
                 </p>
               </Show>
               <Show when={listing() && matches().length === 0}>
-                <p class="branch-status">
-                  No loaded branch matches. You can still save this name; it is checked on the
-                  remote.
-                </p>
+                <p class="branch-status">No matching branch.</p>
               </Show>
               <Show when={matches().length > SHOWN}>
                 <p class="branch-status">
@@ -241,42 +321,19 @@ export function BranchPicker(props: {
           </div>
         </Show>
       </div>
-      <p id={`${props.id}-hint`} class="hint">
-        {props.hint}
-      </p>
       <div id={`${props.id}-status`} class="branch-meta" role="status">
         <Show
-          when={error()}
+          when={looked() && error()}
           fallback={
-            <Show
-              when={listing()}
-              fallback={
-                <Show when={loading()}>
-                  <span class="spinner" aria-hidden="true" /> Loading branches from the remote…
-                </Show>
-              }
-            >
-              {(data) => (
-                <span>
-                  {data().truncated
-                    ? `First ${data().branches.length} branches loaded`
-                    : `${data().branches.length} ${data().branches.length === 1 ? "branch" : "branches"} loaded`}
-                  {data().head ? `. Remote default: ${data().head}.` : "."}
-                  <Show when={typedUnknown()}>
-                    {" "}
-                    {props.value.trim()} is not in the list; saving checks it on the remote.
-                  </Show>
-                </span>
-              )}
+            <Show when={typedUnknown()}>
+              <span class="branch-unknown">{props.value.trim()} isn't on the remote.</span>
             </Show>
           }
         >
-          {(problem) => <span class="field-error">{problem().text}</span>}
+          <span class="field-error">{error()}</span>
         </Show>
-        <Show when={props.query && (!error() || error()?.retry)}>
-          <button type="button" class="link-button" disabled={!!loading()} onClick={load}>
-            {error() ? "Retry" : listing() ? "Refresh branches" : "Load branches"}
-          </button>
+        <Show when={openStatus()}>
+          {(status) => <span class="visually-hidden">{status()}</span>}
         </Show>
       </div>
     </div>

@@ -1,6 +1,8 @@
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { Portal } from "solid-js/web";
 import { Icon } from "./icons.js";
 import { useManager } from "./inventory.js";
+import { Button, IconButton } from "./ui/button.js";
 
 export type Problem = { text: string; action?: { label: string; run: () => void } };
 type Toast = { text: string };
@@ -12,15 +14,11 @@ export function notify(text: string) {
   setToasts((old) => [...old.slice(-2), { text }]);
 }
 
-export async function copy(value: string) {
-  try {
-    await navigator.clipboard.writeText(value);
-    notify("Copied.");
-  } catch {
-    setPageProblem({
-      text: "Clipboard unavailable. Select the recorded value and copy it manually.",
-    });
-  }
+const [announcement, setAnnouncement] = createSignal("");
+/** Tells screen reader users about a change that shows only as a small visual cue. */
+export function announce(text: string) {
+  setAnnouncement("");
+  queueMicrotask(() => setAnnouncement(text));
 }
 
 export function ProblemNotice(props: { problem?: Problem; onDismiss?: () => void }) {
@@ -33,16 +31,16 @@ export function ProblemNotice(props: { problem?: Problem; onDismiss?: () => void
           <div class="notice-actions">
             <Show when={problem().action}>
               {(action) => (
-                <button type="button" onClick={() => action().run()}>
+                <Button size="sm" onClick={() => action().run()}>
                   {action().label}
-                </button>
+                </Button>
               )}
             </Show>
             <Show when={props.onDismiss}>
               {(dismiss) => (
-                <button type="button" onClick={() => dismiss()()}>
+                <Button size="sm" onClick={() => dismiss()()}>
                   Dismiss
-                </button>
+                </Button>
               )}
             </Show>
           </div>
@@ -52,30 +50,13 @@ export function ProblemNotice(props: { problem?: Problem; onDismiss?: () => void
   );
 }
 
-export function ListNotice(props: {
-  list: { error?: string; observedAt?: string };
-  retry: () => void;
-}) {
-  const { initialized } = useManager();
+/** A failed background read. Polling retries on its own, so there is nothing to click. */
+export function ListNotice(props: { what: string; list: { error?: string } }) {
   return (
-    <Show
-      when={props.list.error}
-      fallback={
-        <Show when={!initialized()}>
-          <div class="notice">
-            Nothing is recorded in this Outpost home yet. Adding a repository or saving a setting
-            creates its metadata.
-          </div>
-        </Show>
-      }
-    >
-      <div class="notice" role="alert">
-        Could not update recorded metadata.{" "}
-        {props.list.observedAt && `Last observed ${props.list.observedAt}.`} {props.list.error}
-        <button type="button" onClick={props.retry}>
-          Try again
-        </button>
-      </div>
+    <Show when={props.list.error}>
+      <p class="notice" role="alert">
+        Couldn't load {props.what}. {props.list.error}
+      </p>
     </Show>
   );
 }
@@ -88,13 +69,24 @@ export function Progress() {
         <div class="progress" role="status">
           <span class="spinner" aria-hidden="true" />
           <span>{action().progress}</span>
-          <button type="button" onClick={() => action().controller.abort()}>
+          <Button size="sm" onClick={() => action().controller.abort()}>
             Cancel
-          </button>
+          </Button>
         </div>
       )}
     </Show>
   );
+}
+
+const [hosts, setHosts] = createSignal<readonly HTMLElement[]>([]);
+
+/**
+ * Shows toasts inside a modal dialog while it is open. Everything outside a modal is inert, so
+ * toasts there would sit under the backdrop and ignore clicks.
+ */
+export function hostToasts(element: HTMLElement) {
+  setHosts((old) => [...old, element]);
+  onCleanup(() => setHosts((old) => old.filter((host) => host !== element)));
 }
 
 export function Toasts() {
@@ -103,16 +95,19 @@ export function Toasts() {
     setPageProblem(undefined);
   });
   return (
-    <div class="toasts" role="status" aria-live="polite">
-      <For each={toasts()}>
-        {(toast) => (
-          <ToastItem
-            toast={toast}
-            onDismiss={() => setToasts((old) => old.filter((t) => t !== toast))}
-          />
-        )}
-      </For>
-    </div>
+    <Portal mount={hosts().at(-1) ?? document.body}>
+      <div class="toasts" role="status" aria-live="polite">
+        <span class="visually-hidden">{announcement()}</span>
+        <For each={toasts()}>
+          {(toast) => (
+            <ToastItem
+              toast={toast}
+              onDismiss={() => setToasts((old) => old.filter((t) => t !== toast))}
+            />
+          )}
+        </For>
+      </div>
+    </Portal>
   );
 }
 
@@ -132,11 +127,8 @@ function ToastItem(props: { toast: Toast; onDismiss: () => void }) {
       onFocusIn={() => clearTimeout(timer)}
       onFocusOut={() => start(3000)}
     >
-      <Icon name="check" />
       <span>{props.toast.text}</span>
-      <button type="button" class="icon-button" aria-label="Dismiss" onClick={props.onDismiss}>
-        <Icon name="x" size={14} />
-      </button>
+      <IconButton icon="x" label="Dismiss" size="sm" iconSize={14} onClick={props.onDismiss} />
     </div>
   );
 }
