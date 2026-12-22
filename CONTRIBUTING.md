@@ -47,7 +47,7 @@ The manager and [Astro website](apps/website) share [design tokens and fonts](pa
 
 | Command | Purpose |
 | --- | --- |
-| `npm run verify` | Check formatting, lint, types, tests and generated docs before pushing. |
+| `npm run verify` | Check formatting, lint, types, tests, generated docs and the website build before pushing. |
 | `npm test` | Run workspace tests. |
 | `npm run test:smoke` | Pack and install the CLI in a temporary prefix and exercise the manager. Install Chromium first with `npm exec -- playwright install chromium`. |
 | `npm run build` | Build all workspaces. |
