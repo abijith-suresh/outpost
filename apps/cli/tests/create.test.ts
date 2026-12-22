@@ -8,7 +8,7 @@ import {
   mkdirSync,
   ok,
   path,
-  pauseGit,
+  pauseCheckout,
   preserved,
   type Remote,
   readFileSync,
@@ -343,28 +343,26 @@ fi
     expect(existsSync(path.join(home, "workspaces", "H-1.json"))).toBe(false);
   });
 
-  it.skipIf(process.platform === "win32")(
-    "finishes the checkout in progress when interrupted, then rolls everything back",
-    async () => {
-      const { home } = await registered("a", "b");
-      const gate = pauseGit("b");
-      const { child, result } = start(["create", "I-1", "--repo", "a", "--repo", "b"]);
-      try {
-        await gate.wait();
-        expect(existsSync(path.join(home, "worktrees", "I-1", "a"))).toBe(true);
-        child.kill("SIGINT");
-        expect((await result).code).toBe(130);
-        expect(existsSync(path.join(home, ".mutation.lock"))).toBe(true);
-      } finally {
-        gate.release();
-      }
-      await vi.waitFor(() => expect(existsSync(path.join(home, ".mutation.lock"))).toBe(false), {
-        timeout: 5000,
-      });
-      for (const id of ["a", "b"]) expect(branches(storeOf(home, id))).toEqual([]);
-      expect(existsSync(path.join(home, "worktrees", "I-1"))).toBe(false);
-      expect(existsSync(path.join(home, "workspaces", "I-1.json"))).toBe(false);
-      expect(existsSync(path.join(home, ".mutation.lock"))).toBe(false);
+  it("finishes the checkout in progress when interrupted, then rolls everything back", async () => {
+    const { home } = await registered("a", "b");
+    const gate = pauseCheckout("b");
+    const { child, result } = start(["create", "I-1", "--repo", "a", "--repo", "b"]);
+    try {
+      await gate.wait();
+      expect(existsSync(path.join(home, "worktrees", "I-1", "a"))).toBe(true);
+      child.kill("SIGINT");
+      // Windows has no signals: Ctrl+C there ends the process, like this kill does.
+      expect((await result).code).toBe(process.platform === "win32" ? null : 130);
+      expect(existsSync(path.join(home, ".mutation.lock"))).toBe(true);
+    } finally {
+      gate.release();
     }
-  );
+    await vi.waitFor(() => expect(existsSync(path.join(home, ".mutation.lock"))).toBe(false), {
+      timeout: 15000,
+    });
+    for (const id of ["a", "b"]) expect(branches(storeOf(home, id))).toEqual([]);
+    expect(existsSync(path.join(home, "worktrees", "I-1"))).toBe(false);
+    expect(existsSync(path.join(home, "workspaces", "I-1.json"))).toBe(false);
+    expect(existsSync(path.join(home, ".mutation.lock"))).toBe(false);
+  });
 });

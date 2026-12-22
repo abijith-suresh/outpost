@@ -171,14 +171,10 @@ export async function call<T>(path: string, body: unknown): Promise<T> {
         child.unref();
         launched = true;
       }
-      const latest = readPrivate(log);
-      if (failed || latest !== previousLog)
-        throw new Error(
-          latest
-            ?.slice(previousLog?.length ?? 0)
-            .trim()
-            .split("\n", 1)[0] || "Outpost failed to start."
-        );
+      // A line without its newline is still being written.
+      const added = readPrivate(log)?.slice(previousLog?.length ?? 0) ?? "";
+      if (failed || added.includes("\n"))
+        throw new Error(added.trim().split("\n", 1)[0] || "Outpost failed to start.");
       await delay(10);
     }
   } while (Date.now() < deadline);
