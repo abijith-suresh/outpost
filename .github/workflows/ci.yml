@@ -7,121 +7,31 @@ on:
 permissions: {}
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
   ci:
-    name: CI
+    name: ci
     permissions:
       contents: read
-    uses: abijith-suresh/workflows/.github/workflows/ci.yml@c334dcfa9d4b80c568c59045af16fa95d192d8f5 # v0.13.0
+    uses: abijith-suresh/workflows/.github/workflows/ci.yml@dde2d301c2baee314923d0bb8c6dfb5a3096b3da # v0.15.0
     with:
-      browser-tests: false
-
-  dependency-review:
-    name: dependency-review
-    permissions:
-      contents: read
-    uses: abijith-suresh/workflows/.github/workflows/dependency-review.yml@c334dcfa9d4b80c568c59045af16fa95d192d8f5 # v0.13.0
-    with:
-      fail-on-severity: high
-
-  changeset:
-    name: changeset
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - name: Require a changeset for changed versioned packages
-        uses: abijith-suresh/workflows/.github/actions/changeset@c334dcfa9d4b80c568c59045af16fa95d192d8f5 # v0.13.0
-
-  cli-windows:
-    name: cli-windows
-    runs-on: windows-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    defaults:
-      run:
-        # Git Bash puts the real git.exe first on PATH. Elsewhere it is a launcher, twice as slow.
-        shell: bash
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # Node's own npm is enough here. The Linux jobs cover the version in mise.toml.
-      - name: Setup Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: mise.toml
-          package-manager-cache: false
-      - name: Install dependencies
-        run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Test the CLI and daemon
-        run: npm test --workspace @abijith-suresh/outpost
-      - name: Build and smoke-test the installed CLI
-        run: npm run test:smoke
-
-  cli-minimum-runtime:
-    name: cli-minimum-runtime
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Read versions from mise.toml
-        run: |
-          set -euo pipefail
-          for tool in node npm; do
-            version="$(sed -nE "s/^${tool}[[:space:]]*=[[:space:]]*\"([0-9.]+)\".*/\1/p" mise.toml)"
-            test -n "$version"
-            echo "${tool}_version=$version" >> "$GITHUB_ENV"
-          done
-      - name: Set up development Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: ${{ env.node_version }}
-          cache: npm
-      - name: Build and pack with the development toolchain
-        run: |
-          set -euo pipefail
-          npm install --global "npm@${npm_version}"
-          npm ci --ignore-scripts
-          npm run build --workspace @abijith-suresh/outpost
-          tarball="$(npm pack --ignore-scripts --workspace @abijith-suresh/outpost --pack-destination "$RUNNER_TEMP")"
-          echo "OUTPOST_TARBALL=$RUNNER_TEMP/$tarball" >> "$GITHUB_ENV"
-      - name: Install Chromium for the browser smoke test
-        run: npm exec -- playwright install chromium
-      - name: Set up minimum Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24.19.0"
-          package-manager-cache: false
-      - name: Install and check the tarball with npm 11
-        env:
-          npm_config_engine_strict: "true"
-        run: |
-          npm install --global npm@11
-          test "$(node --version)" = v24.19.0
-          [[ "$(npm --version)" == 11.* ]]
-          npm run test:smoke -- --tarball "$OUTPOST_TARBALL"
+      browser-jobs: 0
+      test-windows: true
+      test-macos: true
+      npm-package: true
+      changesets: true
 
   gate:
     name: gate
-    if: ${{ !cancelled() }}
-    needs: [ci, dependency-review, changeset, cli-windows, cli-minimum-runtime]
+    if: always()
+    needs: [ci]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
     steps:
       - name: Require every job to succeed
-        uses: abijith-suresh/workflows/.github/actions/gate@c334dcfa9d4b80c568c59045af16fa95d192d8f5 # v0.13.0
+        uses: abijith-suresh/workflows/.github/actions/gate@dde2d301c2baee314923d0bb8c6dfb5a3096b3da # v0.15.0
         with:
           needs: ${{ toJSON(needs) }}

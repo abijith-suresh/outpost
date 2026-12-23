@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "@playwright/test";
 import { runNpm } from "../../../scripts/npm-command.mjs";
 
@@ -54,6 +54,12 @@ function pack() {
   return join(root, packed.filename);
 }
 
+function installBrowser() {
+  // CI machines start without Chromium. This does nothing when it is already there.
+  const playwright = fileURLToPath(import.meta.resolve("@playwright/test/cli"));
+  execFileSync(process.execPath, [playwright, "install", "chromium"], { stdio: "inherit" });
+}
+
 async function checkBrowser(worktree) {
   // Every Windows machine has Edge, so nothing needs downloading there.
   const browser = await chromium.launch(
@@ -94,6 +100,8 @@ async function checkBrowser(worktree) {
 }
 
 try {
+  process.stdout.write(`Checking the package with ${process.env.npm_config_user_agent}\n`);
+  if (process.env.CI && process.platform !== "win32") installBrowser();
   runNpm(
     [
       "install",
