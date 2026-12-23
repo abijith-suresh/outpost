@@ -1,5 +1,53 @@
 # @abijith-suresh/outpost
 
+## 1.0.0
+
+### Major Changes
+
+- 74ef7ae: **CLI wording and commands.** Output, help and errors use one vocabulary with the manager: workspace, add and remove, local copy, worktrees folder, guidance, and Outpost for the background process.
+  
+  - `outpost config show` is now `outpost config list`. Use `outpost config get worktrees-root` to print one setting, and `outpost config set worktrees-root <path>` in place of `config set worktreesRoot`.
+  - `outpost ui` opens the manager in your browser. `--print` prints the private link instead, and `--open` is gone. If no browser opens, `outpost ui` prints the link when run in a terminal and otherwise exits 1 without printing it.
+  - JSON: `extraInstructions` is now `guidance` in `config list`, and a new workspace's AGENTS.md heads that text `## Guidance`. A dry run's `base` is the real branch name, or `null` when the remote's default branch was never seen. `status` adds `commits` per repository and reports a locked worktree as a `locked` blocker, so a workspace with a locked worktree now returns `ready: false` and exits 1. Removal blockers add `overridable` and, for `dirty`, the `files` that would be lost. `ambiguous-remote` errors list the clone's remotes in `remotes`. The new error reason `workspace-changed` means a workspace changed after its removal plan was reviewed.
+  - `outpost remove` exits 0 when a branch is kept only because it isn't merged, and prints the exact `--discard-branch` command to delete it. It exits 1 when it couldn't fetch a base or the base no longer exists.
+  - `outpost repo add` checks the remote once and refuses one it can't reach. `--offline` adds it without checking.
+  - `config.json` and `repos.json` use new format versions. Outpost reports earlier homes as `unsupported-state` and never migrates them. Set `OUTPOST_HOME` to a new folder, add your repositories again and set your worktrees folder and guidance again.
+- dffd5a8: **Upgrading from 0.0.x.** Use Node.js 24.19.0+ and Git 2.36+. Outpost leaves unsupported data untouched. Finish old workspaces with Git or the release that created them. Set `OUTPOST_HOME` to a new directory and add your repositories again. The same steps apply to dev builds that report `unsupported-state`.
+  
+  - Skip `init`. Use `create <ticket> --repo <id>` in place of `create --ticket`. The default branch is `feat/<ticket>`.
+  - Replace `workspace list`, `workspace show` and `workspace remove` with `list`, `status` and `remove`. Use `repo list` in place of `repo show`. Creation fetches the base automatically, so `repo fetch` is gone.
+  - Commands no longer prompt. Use the CLI instead of importing `runCli`. JSON errors now have `reason`, `message`, `retryable` and `action`. Read the process exit status instead of `exitCode`.
+- 7dbe1ec: **Ticket workspaces.** Add a remote URL or clone path with `outpost repo add`. Each ticket gets a new branch and worktree per repository. Online creation stops if a fetch fails. Use `--offline` only when a base fetched earlier is acceptable.
+  
+  Removal, from the CLI or the manager, checks every repository. Ignored files, uncommitted work and edited guidance block removal by default. Removal deletes a branch only when its exact tip is in the freshly fetched base or you approve that tip with `--discard-branch`. Otherwise Outpost keeps the branch and its record.
+- 7dbe1ec: **Changes since the dev builds.** The CLI and browser share one background Outpost process per home. Sandboxes must allow loopback access to `127.0.0.1`.
+  
+  - Use `outpost ui` instead of `manage`, `outpost daemon stop` instead of `ui stop` and `outpost daemon run --port <port>` instead of `ui --port`. The `OUTPOST_NO_DAEMON` bypass is gone.
+  - Replace `repo register` and `repo restore` with `repo add`, and `repo tag` with `repo set`. The `--retained` filter is gone. Removing a repository still keeps its local copy.
+  - Replace `new` with `create` and `workspace resume` with `status`. Creation always uses Outpost's local copies and new branches. It drops `--remote`, `--base-source` and `--reuse-branch`.
+  - The `skill` and `update` commands are gone. Install or update with `npm install -g @abijith-suresh/outpost` followed by `npx skills add abijith-suresh/outpost`.
+  - Use `help` and `describe` for command syntax. The `docs` command, man page and generated JSON schemas are gone. Use `error.reason` instead of `error.code`.
+
+### Minor Changes
+
+- 74ef7ae: **Manager.**
+  
+  - Workspaces is the first page. Status updates on its own and shows only real changes: commits, local changes and anything that would stop removal.
+  - Remove a workspace from the manager. It shows the plan first, lists files that would be lost before you choose Remove anyway, and deletes an unmerged branch only when you tick it.
+  - Creating a workspace shows each repository's real base branch, which you can change per repository. If a fetch fails, you can create from bases fetched earlier.
+  - Repositories show their real base branch and a short remote. Each row has Edit and Remove…, and Remove checks first whether a workspace uses the repository. Adding a repository checks the remote and offers Add without checking when it can't be reached.
+  - Settings is a two-column form for the worktrees folder and guidance, with Save and Discard when something changed, plus appearance.
+  - The footer shows the Outpost version. A paired browser stays signed in across reloads and new tabs until Outpost stops. Stop it with `outpost daemon stop`; the manager no longer has a Stop button.
+
+### Patch Changes
+
+- ff23569: **Windows reliability.**
+  
+  - `outpost remove` refuses to start while a terminal, coding agent or other program is working in one of the workspace's folders, and names the folder. Before, Git deleted part of the worktree, and Outpost could no longer finish the removal. The blocker's code is `in-use`.
+  - `outpost daemon stop` and other commands no longer fail with `EPERM` when they run while Outpost is stopping.
+  
+  **On every platform.** Commands no longer fail with `ECONNRESET` when several of them start Outpost while an older one is closing. Outpost reports why it couldn't start even when the reason is still being written. `outpost remove` runs fewer Git commands, and its JSON includes `fingerprint` only for `--dry-run`.
+
 ## 0.0.26
 
 ### Patch Changes
