@@ -47,9 +47,10 @@ The manager and [Astro website](apps/website) share [design tokens and fonts](pa
 
 | Command | Purpose |
 | --- | --- |
-| `npm run verify` | Check formatting, lint, types, tests, generated docs and the website build before pushing. |
+| `npm run verify` | Check formatting, lint, types, tests, generated docs and the website build. The pre-push hook runs it. |
 | `npm test` | Run workspace tests. |
-| `npm run test:smoke` | Pack and install the CLI in a temporary prefix and exercise the manager. Install Chromium first with `npm exec -- playwright install chromium`. Windows uses the installed Edge instead. |
+| `npm run pack:check` | Pack and install the CLI in a temporary prefix and exercise the manager. Run it before opening a PR. Install Chromium first with `npm exec -- playwright install chromium`. Windows uses the installed Edge instead. |
+| `npm run test:platform` | Run what CI checks on Windows and macOS: the CLI tests, then `pack:check`. |
 | `npm run build` | Build all workspaces. |
 | `npm run dev -w outpost-website` | Run the site locally. |
 
@@ -58,7 +59,7 @@ A lock prevents concurrent local checks from interfering. Set
 
 On native Windows, test accepted and refused paths, including spaces,
 Unicode and junctions. Check both literal and canonical paths against
-[Git path limits](apps/cli/src/domain/windows-git-path.ts). Run smoke tests in
+[Git path limits](apps/cli/src/domain/windows-git-path.ts). Run `pack:check` in
 PowerShell with `npm.cmd` if script shims are blocked.
 
 ## Pull requests and releases
