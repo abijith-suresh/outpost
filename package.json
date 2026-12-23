@@ -20,7 +20,6 @@
     "lint:fix": "biome lint --write .",
     "pack:check": "node scripts/check-lock.mjs npm run test:smoke --",
     "prepare": "husky",
-    "publish:release": "changeset publish",
     "test": "node scripts/check-lock.mjs npm run test --workspaces --if-present",
     "test:platform": "node scripts/check-lock.mjs --shell \"npm test --workspace @abijith-suresh/outpost && npm run pack:check\"",
     "test:scripts": "node scripts/check-lock.mjs node --test scripts/check-lock.test.mjs",
