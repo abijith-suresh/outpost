@@ -11,7 +11,7 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "node scripts/check-lock.mjs npm run build --workspaces --if-present",
+    "build": "node scripts/check-lock.mjs npm run build --workspace @abijith-suresh/outpost --workspace outpost-website",
     "changeset": "changeset",
     "clean": "npm run clean --workspaces --if-present",
     "format": "biome format --write .",
@@ -25,7 +25,7 @@
     "test:scripts": "node scripts/check-lock.mjs node --test scripts/check-lock.test.mjs",
     "test:smoke": "node scripts/check-lock.mjs npm run test:smoke --workspace @abijith-suresh/outpost --",
     "typecheck": "node scripts/check-lock.mjs npm run typecheck --workspaces --if-present",
-    "verify": "node scripts/check-lock.mjs --shell \"npm run format:check && npm run lint && npm run test:scripts && npm run verify --workspace @abijith-suresh/outpost --workspace @outpost/manager --workspace outpost-website && npm run build --workspace outpost-website\"",
+    "verify": "node scripts/check-lock.mjs --shell \"npm run format:check && npm run lint && npm run test:scripts && npm run verify --workspace @abijith-suresh/outpost --workspace outpost-website && npm run check:tokens --workspace @outpost/manager && npm run typecheck --workspace @outpost/manager && npm run build --workspace outpost-website\"",
     "version:packages": "changeset version && npm install --package-lock-only --ignore-scripts"
   },
   "lint-staged": {
