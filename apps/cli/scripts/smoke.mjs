@@ -57,7 +57,9 @@ function pack() {
 function installBrowser() {
   // CI machines start without Chromium. This does nothing when it is already there.
   const playwright = fileURLToPath(import.meta.resolve("@playwright/test/cli"));
-  execFileSync(process.execPath, [playwright, "install", "chromium"], { stdio: "inherit" });
+  execFileSync(process.execPath, [playwright, "install", "--only-shell", "chromium"], {
+    stdio: "inherit",
+  });
 }
 
 async function checkBrowser(worktree) {
