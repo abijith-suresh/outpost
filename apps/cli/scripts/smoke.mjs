@@ -9,8 +9,10 @@ import { runNpm } from "../../../scripts/npm-command.mjs";
 
 const [flag, provided, ...extra] = process.argv.slice(2);
 assert(
-  !flag || (flag === "--tarball" && provided && isAbsolute(provided) && !extra.length),
-  "Expected --tarball /absolute/path.tgz"
+  !flag ||
+    (flag === "--with-tests" && provided === undefined) ||
+    (flag === "--tarball" && provided && isAbsolute(provided) && !extra.length),
+  "Expected --with-tests or --tarball /absolute/path.tgz"
 );
 const root = mkdtempSync(join(tmpdir(), "outpost smoke "));
 const prefix = join(root, "global");
@@ -45,7 +47,8 @@ function data(...args) {
 }
 
 function pack() {
-  runNpm(["run", "build"], { stdio: "inherit" });
+  // The CLI test runner builds first. Pack the same files it just exercised.
+  runNpm(flag === "--with-tests" ? ["test"] : ["run", "build"], { stdio: "inherit" });
   const output = runNpm(["pack", "--json", "--ignore-scripts", "--pack-destination", root], {
     encoding: "utf8",
   });

@@ -21,7 +21,7 @@
     "pack:check": "node scripts/check-lock.mjs npm run test:smoke --",
     "prepare": "husky",
     "test": "node scripts/check-lock.mjs npm run test --workspaces --if-present",
-    "test:platform": "node scripts/check-lock.mjs --shell \"npm test --workspace @abijith-suresh/outpost && npm run pack:check\"",
+    "test:platform": "node scripts/check-lock.mjs npm run test:smoke --workspace @abijith-suresh/outpost -- --with-tests",
     "test:scripts": "node scripts/check-lock.mjs node --test scripts/check-lock.test.mjs",
     "test:smoke": "node scripts/check-lock.mjs npm run test:smoke --workspace @abijith-suresh/outpost --",
     "typecheck": "node scripts/check-lock.mjs npm run typecheck --workspaces --if-present",
