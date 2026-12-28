@@ -51,12 +51,12 @@
     "docs:check": "node ../../scripts/check-lock.mjs --shell \"node scripts/build.mjs --client && node scripts/generate-docs.mjs --check\""
   },
   "devDependencies": {
-    "@effect/platform-node": "4.2.1",
-    "@effect/platform-node-shared": "4.2.1",
+    "@effect/platform-node": "4.2.2",
+    "@effect/platform-node-shared": "4.2.2",
     "@outpost/manager": "*",
     "@types/node": "24.19.4",
-    "effect": "4.2.1",
-    "rolldown": "1.5.1",
+    "effect": "4.2.2",
+    "rolldown": "1.6.0",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   }
